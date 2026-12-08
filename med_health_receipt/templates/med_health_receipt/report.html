@@ -1,0 +1,9 @@
+{% extends "skeleton/web/base.html" %}{% load i18n med_health_receipt_format %}{% block title %}{% translate "Relatório do mês" %} · {% translate "Receita Saúde" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Receita Saúde" %}</p><h1>{% translate "Relatório do mês" %}</h1><p class="page-description">{% translate "Os recibos do profissional no mês, para conferir com o Carnê-Leão." %}</p></div></div>
+{% with section="report" %}{% include "med_health_receipt/_nav.html" %}{% endwith %}
+<form method="get" class="filter-bar"><div class="field"><label for="id_professional">{% translate "Profissional" %}</label><select id="id_professional" name="professional">{% for item in professionals %}<option value="{{ item.sysid }}"{% if item.sysid == professional_id %} selected{% endif %}>{{ item.display_name }}</option>{% endfor %}</select></div><div class="field"><label for="id_month">{% translate "Mês" %}</label><input id="id_month" name="month" type="month" value="{{ month }}"></div><div class="filter-actions"><button type="submit" class="btn btn-secondary">{% translate "Ver" %}</button></div></form>
+{% if report %}<dl class="stats mb-6"><div><dt>{% translate "Emitido" %}</dt><dd>{{ report.issued_total|reais }}</dd></div><div><dt>{% translate "Recebido de pessoa física" %}</dt><dd>{{ report.received_total|reais }}</dd></div>{% for label, count in counts %}{% if count %}<div><dt>{{ label }}</dt><dd>{{ count }}</dd></div>{% endif %}{% endfor %}</dl>
+<p><a class="btn btn-secondary" href="{% url 'med_health_receipt:report_csv' organization_id %}?professional={{ professional_id }}&amp;month={{ month }}">{% translate "Baixar CSV" %}</a></p>
+{% else %}<p>{% translate "Nenhum profissional visível." %}</p>{% endif %}
+{% endblock %}

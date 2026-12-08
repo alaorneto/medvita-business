@@ -1,0 +1,120 @@
+{
+  "app_config": "applications.med_health_receipt.apps.MedHealthReceiptConfig",
+  "app_id": "io.medvita.health_receipt",
+  "app_label": "med_health_receipt",
+  "compatibility": {
+    "django": ">=6.1,<6.2",
+    "python": ">=3.12,<3.15",
+    "skeleton": ">=0.21.0,<0.22.0"
+  },
+  "conflicts": {},
+  "dependencies": {
+    "io.medvita.finance": ">=0.9.0,<0.10.0",
+    "io.medvita.patients": ">=0.9.0,<0.10.0",
+    "io.medvita.scheduling": ">=0.9.0,<0.10.0"
+  },
+  "description": "Recibo do Receita Saúde de cada consulta paga por pessoa física: conferência do pagamento, lote para o Carnê-Leão Web, registro da emissão e do cancelamento.",
+  "files": [],
+  "kind": "app",
+  "lifecycle": {
+    "backup": true,
+    "data_retention": "retain",
+    "maintenance": true
+  },
+  "manifest_version": 2,
+  "migrations": {
+    "from_versions": ">=0.0.0",
+    "labels": [
+      "med_health_receipt"
+    ],
+    "leaves": [
+      "0002_record_infrastructure"
+    ]
+  },
+  "name": "Receita Saúde",
+  "package_name": "med_health_receipt",
+  "publisher": "katua-tech",
+  "python_dependencies": [],
+  "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_finance.finance",
+        "table_permissions": [
+          {
+            "table_key": "med_health_receipt.healthreceiptbook",
+            "actions": [
+              "read",
+              "update"
+            ]
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.physician",
+        "table_permissions": [
+          {
+            "table_key": "med_health_receipt.healthreceiptbook",
+            "actions": [
+              "read",
+              "update"
+            ]
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.health_professional",
+        "table_permissions": [
+          {
+            "table_key": "med_health_receipt.healthreceiptbook",
+            "actions": [
+              "read",
+              "update"
+            ]
+          }
+        ]
+      }
+    ],
+    "administration": {
+      "configuration_sections": [],
+      "screens": [
+        {
+          "id": "settings",
+          "kind": "custom",
+          "label": "Receita Saúde",
+          "order": 20,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_health_receipt:settings"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
+    },
+    "configuration_fields": [],
+    "default_enabled": false,
+    "documentation_root": "docs",
+    "model_ui": [],
+    "navigation": [
+      {
+        "action": "read",
+        "label": "Receita Saúde",
+        "table_key": "med_health_receipt.healthreceiptbook",
+        "url_name": "med_health_receipt:home"
+      }
+    ],
+    "service_api": {
+      "classes": [
+        "HealthReceiptService"
+      ],
+      "module": "applications.med_health_receipt.service_api"
+    },
+    "urls": "applications.med_health_receipt.urls"
+  },
+  "version": "0.0.0"
+}

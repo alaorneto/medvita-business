@@ -1,0 +1,4 @@
+{% load i18n %}<nav class="link-tabs" aria-label="{% translate "Receita Saúde" %}">
+<a href="{% url 'med_health_receipt:home' organization_id %}"{% if section == "home" %} aria-current="page"{% endif %}>{% translate "Recibos" %}</a>
+<a href="{% url 'med_health_receipt:report' organization_id %}"{% if section == "report" %} aria-current="page"{% endif %}>{% translate "Relatório do mês" %}</a>
+</nav>

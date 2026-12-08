@@ -1,0 +1,4 @@
+{% extends "med_health_receipt/settings_page.html" %}{% load i18n %}{% block title %}{{ professional.display_name }} · {% translate "Receita Saúde" %} · {{ site_name }}{% endblock %}
+{% block eyebrow %} · <a href="{% url 'med_health_receipt:settings_professionals' organization_id %}">{% translate "Profissionais" %}</a>{% endblock %}
+{% block heading %}{{ professional.display_name }}{% endblock %}
+{% block body %}<form method="post" class="card max-w-xl">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "med_health_receipt/_fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar" %}</button><a class="btn btn-secondary" href="{% url 'med_health_receipt:settings_professionals' organization_id %}">{% translate "Cancelar" %}</a></div></form>{% endblock %}

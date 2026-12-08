@@ -1,0 +1,108 @@
+# Receita Saúde
+
+O recibo do Receita Saúde de cada consulta paga por pessoa física, do pagamento no caixa ao número do recibo emitido. As decisões de desenho e de canal estão em [adr.md](adr.md); o contrato do serviço em [service-api.md](service-api.md).
+
+## Contract
+
+**Dependências.** Financeiro (pagamento, conta, caixa e dados fiscais), Agenda médica (o profissional da consulta) e Pacientes (registries). Todas pelo `service_api`.
+
+**Tabelas.**
+
+- `HealthReceiptBook`: contêiner, um por organização.
+- `IssuerSettings`: configuração por profissional.
+- `PaymentNotice`: pagamento avisado pelo financeiro.
+- `HealthReceipt`: o recibo, com o retrato dos dados fiscais.
+- As três últimas derivam do livro. Nomes e CPFs do recibo estão em `personal_fields`.
+
+**Acesso.**
+
+- **Livro.** O passo "Receita Saúde" do assistente de configuração cria o livro e dá leitura e alteração aos grupos escolhidos. Vêm marcados os dos perfis Financeiro, Médico e Profissional de saúde, que o manifesto alcança pela tabela do livro.
+- **Ler um recibo.** Pede o livro e, além dele, ler o caixa do pagamento ou ser o profissional do recibo.
+- **Alterar.** Configurar um profissional, aprovar, gerar o lote e registrar a emissão ou o cancelamento pedem alteração no livro e ser o próprio profissional ou escrever um caixa.
+
+**Configuração (#78).** Cada profissional tem:
+
+- emissão ligada ou desligada;
+- modo: "Com revisão" (o recibo espera aprovação) ou "Automático" (vai direto para o lote);
+- data de início;
+- descrição padrão;
+- ocupação do Carnê-Leão, sugerida pelo conselho.
+
+Sem configuração ligada, nenhum pagamento do profissional gera recibo.
+
+**Elegibilidade (#79).**
+
+- **Aviso.** O consumidor de `med_finance.payment_registered` guarda um aviso por pagamento.
+- **Conferência.** "Conferir pagamentos" (`review_payments`) lê os dados fiscais de cada aviso como o ator e cria o recibo: "pendente", ou "em revisão" no modo com revisão. Quando não cria, registra o motivo em código:
+
+  | Código | Quando |
+  |---|---|
+  | `payment_reversed` | O pagamento foi estornado |
+  | `issuer_is_company` | O emitente é CNPJ: o documento é a NFS-e |
+  | `no_professional` | A consulta não tem profissional |
+  | `issuer_not_professional` | O emitente não é o profissional da consulta |
+  | `issuance_off` | A emissão do profissional está desligada |
+  | `before_start` | O pagamento é anterior à data de início |
+  | `payer_is_company` | O pagador é pessoa jurídica |
+  | `payer_without_cpf` | O pagador não tem CPF válido |
+  | `no_amount` | O pagamento não tem valor |
+
+- **Caixa de outro.** Um pagamento de caixa que o ator não lê fica para quem o lê.
+- **Painel.** O painel "Receita Saúde" na página da conta (`med_finance.charge_panels`) mostra a situação do recibo de cada pagamento.
+
+**Emissão (#80, #81, ADR 2).**
+
+- **Lote.** "Gerar o lote" baixa o CSV oficial do Carnê-Leão Web com os recibos pendentes do profissional no ano (até 1.000), e eles passam a "enviado" com a chave do lote. O arquivo leva o nome do lote, nunca o de uma pessoa.
+- **Número.** Importado o arquivo no e-CAC, o número de cada recibo é registrado e o recibo passa a "emitido", com quem registrou e quando. O mesmo vale para o recibo emitido um a um no app oficial (modo assistido).
+- **Lote não importado.** Volta a "pendente" com "Desfazer o lote".
+- **Credencial.** Nenhuma credencial do profissional é guardada.
+
+**Estorno (#82).** O consumidor de `med_finance.payment_reversed` age conforme o estado do pagamento:
+
+- aviso não conferido: fica sem recibo;
+- recibo em revisão, pendente ou recusado: vira "descartado";
+- recibo enviado ou emitido: vira "cancelamento pendente", até o profissional cancelar no app oficial (em até 10 dias da emissão) e registrar o cancelamento.
+
+O evento repetido não muda nada.
+
+**Relatório (#83).** Mostra, por profissional e mês:
+
+- a contagem por situação;
+- o total emitido;
+- o total recebido de pessoa física (todo recibo que não foi descartado nem cancelado).
+
+O CSV (`receita-saude-<ano>-<mês>.csv`) traz data, pagador, CPF, valor, situação e número.
+
+**Retenção e titular (#84).** A guarda de retenção veta anonimizar o paciente que tem recibo enviado, emitido ou cancelado ainda no prazo fiscal: 5 anos contados do primeiro dia do ano seguinte ao do pagamento (CTN, art. 173). O relatório do titular lista o número e a situação de cada recibo.
+
+**Situações.**
+
+| Situação | Segue para |
+|---|---|
+| Em revisão | Pendente, Descartado |
+| Pendente | Enviado, Emitido, Descartado |
+| Enviado | Emitido, Recusado, Pendente, Cancelamento pendente |
+| Recusado | Pendente, Descartado |
+| Emitido | Cancelamento pendente |
+| Cancelamento pendente | Cancelado, Emitido |
+
+Nada é apagado fisicamente.
+
+## Acceptance
+
+- A app ativa sobre o financeiro e a agenda, e o assistente de configuração cria o livro.
+- Um segundo recibo para o mesmo pagamento é recusado pelo banco, inclusive na corrida.
+- **Quem lê.**
+  - Quem não lê o livro, ou é de outra organização, não lê nenhum recibo.
+  - Quem lê o livro só vê os recibos dos caixas que lê ou os seus, como profissional.
+- **Conferência.**
+  - Sem configuração ligada, nenhum recibo nasce.
+  - No modo com revisão, o recibo nasce "em revisão".
+  - Pagador CNPJ fica sem recibo, com `payer_is_company`.
+  - O evento entregue duas vezes gera um só aviso.
+- **Configuração.** Só o profissional ou quem escreve um caixa altera a configuração; a alteração usa revisão (CAS).
+- **Lote.** Sai no formato do manual, e os recibos passam a "enviado".
+- **Número.** Registrar o número muda para "emitido" com CAS; revisão desatualizada é recusada.
+- **Estorno.** Estorno de pendente descarta o recibo; estorno de emitido leva a "cancelamento pendente".
+- **Relatório.** Os totais do mês batem com os recibos.
+- **Retenção.** Anonimizar paciente com recibo emitido há 2 anos é vetado com o motivo; fora do prazo, não.

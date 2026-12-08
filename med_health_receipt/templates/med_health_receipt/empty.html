@@ -1,0 +1,5 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Receita Saúde" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Receita Saúde" %}</h1><p class="page-description">{% translate "O Receita Saúde ainda não foi configurado nesta organização, ou você não tem acesso a ele." %}</p></div></div>
+<p><a class="btn btn-secondary" href="{% url 'med_health_receipt:setup' organization_id %}">{% translate "Configurar o Receita Saúde" %}</a></p>
+{% endblock %}
