@@ -146,11 +146,11 @@ require_analysis = false
 # Onde a versão é escrita. `search` é texto literal com {current}; a troca padrão põe {new} no
 # lugar. Use `regex` + `replace` quando o texto não contém a versão corrente inteira.
 # Marcadores: {current} {new} e, para cada um, _pep440 _core _major _minor _patch _next_minor _next_major.
-# As apps andam num só trem de versão. Nenhuma app existe ainda: cada uma entra aqui no epic dela,
-# com o "version" do manifesto e as faixas de dependência entre as apps do pacote.
-# [[versioning.files]]
-# path = "med_<nome>/manifest.json"
-# search = '"version": "{current}"'
+# As apps andam num só trem de versão: cada uma entra aqui no epic dela, com o "version" do
+# manifesto e as faixas de dependência entre as apps do pacote.
+[[versioning.files]]
+path = "med_health_receipt/manifest.json"
+search = '"version": "{current}"'
 
 # Contratos que outras apps consomem. Remover um arquivo pede major (minor em 0.x).
 [[versioning.public_surfaces]]

@@ -1,0 +1,7 @@
+{% extends "med_patients/setup_step.html" %}{% load i18n %}{% block title %}{% translate "Receita Saúde" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
+{% block heading %}{% translate "Receita Saúde" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "Cria o livro dos recibos do Receita Saúde. Depois, cada profissional liga a emissão em Configurações › Receita Saúde." %}</p>{% endblock %}
+{% block body %}{% if done %}<section class="card max-w-3xl mb-6"><p>{% translate "O Receita Saúde está configurado." %}</p></section>
+{% else %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "med_health_receipt/_fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
+{% include "med_patients/_setup_actions.html" %}
+{% endblock %}

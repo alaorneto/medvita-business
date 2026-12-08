@@ -23,7 +23,7 @@ As bases citam a LGPD: art. 7º para dado pessoal, art. 11 para dado de saúde. 
 
 | App | Dados que trata | Base legal esperada | Retenção esperada | Fecha em |
 |---|---|---|---|---|
-| Receita Saúde | Pagador, paciente, profissional e valor do recibo fiscal | Obrigação legal (art. 7º, II; art. 11, II, a) | 5 anos do recibo (prazo fiscal); trava de retenção no paciente (#84) | #76 |
+| Receita Saúde | Nome e CPF do pagador, do paciente e do profissional, valor e data do recibo fiscal | Obrigação legal (art. 7º, II; art. 11, II, a) | Até 1º de janeiro do sexto ano depois do pagamento (CTN, art. 173); a trava de retenção veta a anonimização do paciente nesse prazo; nenhum recibo é excluído | #76 (ADR 2 da app) |
 | Mensagens | Telefone e email do paciente (do Core), mensagens enviadas e recebidas, situação de entrega | Lembrete e confirmação: consentimento de contato do Core (`med_patients.contact`); campanhas: consentimento de marketing próprio, separado e revogável em um toque | Registro de envio e entrega: 5 anos; conteúdo da conversa da central: a definir na spec, nunca maior que o do registro | #86, #125 |
 | Assinatura digital | Certificado ICP-Brasil do profissional, evidências da assinatura | Execução de contrato com o profissional (art. 7º, V) | Certificado: até revogado ou vencido, cifrado e fora de log; evidências: as do documento assinado (prontuário) | #94 |
 | Prescrição | Medicamentos, posologia, alergias consultadas | Tutela da saúde (art. 11, II, f) | Prontuário | #102 |

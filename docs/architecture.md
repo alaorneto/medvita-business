@@ -35,7 +35,7 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
 
 | Pacote e label | `app_id` | Nome exibido | Depende de |
 |---|---|---|---|
-| `med_health_receipt` | `io.medvita.health_receipt` | Receita Saúde | Financeiro |
+| `med_health_receipt` | `io.medvita.health_receipt` | Receita Saúde | Financeiro, Agenda médica, Pacientes |
 | `med_messages` | `io.medvita.messages` | Mensagens | Pacientes, Agenda médica |
 | `med_signature` | `io.medvita.signature` | Assinatura digital | Prontuário |
 | `med_prescription` | `io.medvita.prescription` | Prescrição | Prontuário, Assinatura digital |
