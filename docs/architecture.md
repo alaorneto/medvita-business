@@ -23,8 +23,11 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
   AGENTS.md  LICENSE  README.md  pyproject.toml
   .github/             <- dev-workflow, CI, modelos de issue e PR
   .claude/skills/dev-workflow/
+  conftest.py          <- harness de testes: banco descartável por worker e a fixture clinic
   docs/                <- documentação do pacote
-  tools/  tests/       <- chegam com o epic de bootstrap
+  tools/               <- scripts de desenvolvimento e de CI; nunca entram num pacote
+  tests/               <- harness, cenários que cruzam apps e a app de referência (tests/apps/)
+  var/                 <- checkout do Medvita Core na tag fixada (ignorado pelo Git)
   med_<nome>/          <- uma app por diretório, no formato das apps do Medvita Core
 ```
 

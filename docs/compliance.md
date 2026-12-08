@@ -1,0 +1,48 @@
+# Conformidade
+
+> Este documento não é parecer jurídico. Confira o texto oficial antes de afirmar conformidade.
+
+O que as apps do Medvita Business tratam, com que base legal e por quanto tempo guardam. As regras da suíte (classes de dado pessoal e de saúde, nada apagado fisicamente, eventos sem dado pessoal, trilha de leitura do prontuário, consentimento, direitos do titular) são as do [`docs/compliance.md` do Medvita Core](https://github.com/alaorneto/medvita-core/blob/v0.9.0/docs/compliance.md) e valem aqui sem repetição. Cada epic atualiza a linha da app que entregou e acrescenta uma seção com o que ela cobre de fato.
+
+## Normas de referência
+
+Além das do Medvita Core (CFM 2.299/2021 e 2.314/2022, Lei 13.787/2018, LGPD, RDC Anvisa 1.000/2025, Padrão TISS):
+
+| Norma | Assunto | Apps |
+|---|---|---|
+| Código Tributário Nacional, arts. 173 e 174 | Prazo de 5 anos para constituir e cobrar crédito tributário: guarda dos documentos fiscais | Receita Saúde, NFS-e, Pagamento online, Repasse, Pacotes |
+| LC 214/2025 | IBS e CBS na transição da reforma tributária | NFS-e |
+| MP 2.200-2/2001 (ICP-Brasil) | Validade jurídica da assinatura digital | Assinatura digital, Prescrição |
+| Lei 12.965/2014 (Marco Civil), art. 15 | Guarda dos registros de acesso a aplicação por 6 meses | Portal do paciente, Recepção |
+| Lei 10.048/2000 | Atendimento prioritário | Recepção |
+| Padrão TISS (ANS) | Guias, lotes e demonstrativos com as operadoras | Convênios |
+
+## Base legal e retenção por app
+
+As bases citam a LGPD: art. 7º para dado pessoal, art. 11 para dado de saúde. "Prontuário" quer dizer que o registro faz parte do prontuário e segue a guarda dele (20 anos a partir do último registro, Lei 13.787/2018), com a trava de retenção da app. A coluna "Fecha em" diz a issue que confirma a linha antes da primeira entrega; até lá, a linha é a expectativa do plano.
+
+| App | Dados que trata | Base legal esperada | Retenção esperada | Fecha em |
+|---|---|---|---|---|
+| Receita Saúde | Pagador, paciente, profissional e valor do recibo fiscal | Obrigação legal (art. 7º, II; art. 11, II, a) | 5 anos do recibo (prazo fiscal); trava de retenção no paciente (#84) | #76 |
+| Mensagens | Telefone e email do paciente (do Core), mensagens enviadas e recebidas, situação de entrega | Lembrete e confirmação: consentimento de contato do Core (`med_patients.contact`); campanhas: consentimento de marketing próprio, separado e revogável em um toque | Registro de envio e entrega: 5 anos; conteúdo da conversa da central: a definir na spec, nunca maior que o do registro | #86, #125 |
+| Assinatura digital | Certificado ICP-Brasil do profissional, evidências da assinatura | Execução de contrato com o profissional (art. 7º, V) | Certificado: até revogado ou vencido, cifrado e fora de log; evidências: as do documento assinado (prontuário) | #94 |
+| Prescrição | Medicamentos, posologia, alergias consultadas | Tutela da saúde (art. 11, II, f) | Prontuário | #102 |
+| Pagamento online | Pagador, valor, identificador do PSP; nunca número de cartão | Execução de contrato (art. 7º, V) | 5 anos (prazo fiscal) | #113 |
+| Portal do paciente | Conta do paciente ou responsável, registros de acesso, pré-consulta, aceite de termos | Execução de contrato; pré-consulta: tutela da saúde (art. 11, II, f); termos: consentimento | Registros de acesso: 6 meses (Marco Civil); pré-consulta e aceites: prontuário | #45 |
+| NFS-e | Tomador, prestador, valor e tributos da nota | Obrigação legal (art. 7º, II) | 5 anos da nota (prazo fiscal); trava de retenção no paciente | #10 |
+| Repasse | Produção e valores por profissional | Execução de contrato com o profissional (art. 7º, V) | 5 anos (prazo fiscal) | #55 |
+| Convênios | Carteirinha (do Core), guias com CID e procedimentos, glosas | Execução de contrato e tutela da saúde (art. 11, II, f) | Guias com dado clínico: prontuário; faturamento e demonstrativos: 5 anos | #106 |
+| Pacotes | Contrato, sessões e saldo do paciente | Execução de contrato (art. 7º, V) | 5 anos do fim do pacote ou plano | #61 |
+| Telemedicina | Sala, presença e consentimento da teleconsulta | Tutela da saúde (art. 11, II, f); consentimento livre e esclarecido da CFM 2.314/2022 | Consentimento e registro do atendimento: prontuário; gravação só se o ADR (#23) a admitir, com prazo próprio | #18, #23 |
+| Recepção | Senha ou iniciais no painel, chegada, check-in por link e totem | Execução de contrato (art. 7º, V); prioridade legal: a regra do Core (dado sensível) | Chamadas e check-ins: 6 meses (Marco Civil); a chegada fica na consulta do Core | #121 |
+| Indicadores | Agregados da agenda, do financeiro e dos convênios | Não trata dado pessoal novo: lê agregados pelos serviços | Sem guarda própria além dos agregados | #25 |
+| Estoque | Itens, lotes, validade e consumo por atendimento (referência opaca) | Obrigação regulatória e legítimo interesse (art. 7º, II e IX) | Rastreabilidade de lote: 5 anos | #32 |
+| Interoperabilidade | Prontuário enviado à RNDS ou exportado em FHIR | Obrigação legal quando o envio é obrigatório; direito do titular (portabilidade) na exportação | Protocolos de envio: prontuário | #39 |
+| Assistente | Áudio e texto da consulta enviados ao modelo, rascunho das seções | Tutela da saúde (art. 11, II, f), com aviso ao paciente | Áudio: não guardado depois da transcrição; rascunho: só entra no prontuário assinado pelo médico | #51 |
+
+## Regras próprias do Business
+
+- **Credenciais.** Certificado, token de provedor e chave de PSP ficam cifrados ou fora do banco e nunca aparecem em log, evento, mensagem de erro, URL ou nome de arquivo. Senha gov.br de usuário nunca é guardada (`AGENTS.md`).
+- **Integrações externas.** Toda integração começa por um ADR com o canal oficial, a credencial, o custo, os limites e o que fica fora; o CI nunca chama serviço real.
+- **O que sai para o provedor.** Mensagem, nota, guia ou pedido de pagamento leva o mínimo que o serviço externo exige; dado de saúde só sai quando é o objeto do serviço (receita, guia TISS, envio à RNDS) e o ADR o registra.
+- **Telas públicas.** Painel de chamada, totem, link de confirmação, check-in e página de verificação nunca mostram nome completo, CPF nem dado clínico; links são de uso único ou expiram.
