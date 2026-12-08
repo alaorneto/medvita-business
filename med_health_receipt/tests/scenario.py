@@ -23,6 +23,7 @@ SP = ZoneInfo("America/Sao_Paulo")
 DOCTOR_CPF = "52998224725"
 PATIENT_CPF = "11144477735"
 PAYER_CPF = "39053344705"
+SECOND_DOCTOR_CPF = "12345678909"
 
 
 def next_monday() -> date:
@@ -102,6 +103,42 @@ class Scenario:
             )
         run_pending_jobs()
         return payment
+
+    def second_professional(self) -> tuple[Any, Any]:
+        """Dr. Bruno: a member of the professionals and physicians groups with his own professional record.
+
+        Returns the user and the professional. He reads the book, as Dra. Ana does, and no cash desk.
+        """
+        from allauth.account.models import EmailAddress
+
+        from skeleton.access.models import AccessGroup, Role
+        from skeleton.access.services import add_group_member, provision_membership
+        from skeleton.accounts.services import create_identity
+        from skeleton.tenancy.context import system_context
+        from skeleton.tenancy.models import Membership
+
+        email = "bruno-a@clinic.example.test"
+        with system_context(reason="test:second-professional"):
+            user = create_identity(email=email, password=self.clinic.password)
+            EmailAddress.objects.create(user=user, email=email, verified=True, primary=True)
+        organization = self.clinic.org_a
+        with system_context(reason="test:second-professional", organization_id=organization.pk):
+            provision_membership(organization=organization, user=user, role=Role.objects.get(code="member"))
+        with self.clinic.as_user(self.side.admin) as admin:
+            membership = Membership.objects.get(user=user, is_active=True)
+            for key in ("professionals", "physicians"):
+                group = AccessGroup.objects.get(pk=self.side.groups[key])
+                add_group_member(user=admin, data={"group": group, "membership": membership})
+            professional = SchedulingService().register_professional(
+                actor=admin,
+                display_name="Dr. Bruno",
+                council_number="654321",
+                council_state="SP",
+                tax_id=SECOND_DOCTOR_CPF,
+                membership_user_id=user.pk,
+                idempotency_key="second-doctor",
+            )
+        return user, professional
 
     def review(self, user: Any | None = None) -> Any:
         with self.clinic.as_user(user or self.side.finance) as actor:

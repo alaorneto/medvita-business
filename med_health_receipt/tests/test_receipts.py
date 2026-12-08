@@ -284,6 +284,21 @@ def test_registering_the_number_issues_the_receipt_with_cas(scenario):
     assert (issued.status, issued.protocol, issued.issued_at is not None) == ("issued", "RS-2026-0001", True)
 
 
+def test_a_professional_sees_and_issues_only_its_own_receipts(scenario):
+    scenario.configure()
+    scenario.pay(scenario.patient())
+    scenario.review()
+    (receipt,) = _receipts(scenario)
+    bruno, _ = scenario.second_professional()
+    with scenario.clinic.as_user(bruno) as actor:
+        assert HealthReceiptService().receipts(actor=actor) == ()
+        with pytest.raises(NotFound):
+            HealthReceiptService().register_issuance(
+                actor=actor, receipt_id=receipt.sysid, protocol="X", expected_revision=receipt.revision
+            )
+    assert len(_receipts(scenario, scenario.side.doctor)) == 1
+
+
 def test_another_professional_does_not_issue(scenario, clinic):
     scenario.configure()
     scenario.pay(scenario.patient())
@@ -366,6 +381,28 @@ def test_the_monthly_report_adds_up_the_receipts(scenario):
     counts = dict(report.counts)
     assert (counts["issued"], counts["pending"]) == (1, 1)
     assert (report.issued_total, report.received_total) == (25000, 50000)
+
+
+def test_the_desk_manager_sees_every_report_and_a_professional_only_its_own(scenario):
+    scenario.configure()
+    scenario.pay(scenario.patient())
+    scenario.review()
+    (receipt,) = _receipts(scenario)
+    paid = timezone.localtime(receipt.paid_at)
+    period = {"year": paid.year, "month": paid.month}
+    with scenario.clinic.as_user(scenario.side.finance) as actor:
+        report = HealthReceiptService().monthly_report(
+            actor=actor, professional_id=scenario.professional.sysid, **period
+        )
+    assert dict(report.counts)["pending"] == 1
+    # Another professional reads the report through what he sees: none of Dra. Ana's receipts.
+    bruno, _ = scenario.second_professional()
+    with scenario.clinic.as_user(bruno) as actor:
+        other = HealthReceiptService().monthly_report(
+            actor=actor, professional_id=scenario.professional.sysid, **period
+        )
+    assert sum(count for _, count in other.counts) == 0
+    assert (other.issued_total, other.received_total) == (0, 0)
 
 
 def test_fiscal_deadline_counts_five_years_from_the_next_year():
