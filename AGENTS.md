@@ -7,8 +7,6 @@ Valem integralmente aqui, e não são repetidos:
 - o `AGENTS.md` do Skeleton, na tag da release do núcleo instalada (`SKELETON_REF` em `.github/workflows/ci.yml`): <https://github.com/alaorneto/skeleton/blob/v0.6.0/AGENTS.md>;
 - o `AGENTS.md` do Medvita Core, na tag da release instalada (`MEDVITA_CORE_REF` em `.github/workflows/ci.yml`): <https://github.com/alaorneto/medvita-core/blob/v0.1.0/AGENTS.md>. As regras da suíte (camadas, acesso por contêiner, relações entre apps, dinheiro, datas, texto visível, interface, dados pessoais e de saúde, retenção, testes) são as de lá.
 
-O contrato do Medvita Pro (`AGENTS.md` de <https://github.com/alaorneto/medvita-pro>) também vale aqui, porque as apps daqui usam o cofre de certificados e a assinatura do Pro.
-
 Em divergência, vale o do núcleo; depois, o do Medvita Core. Este arquivo guarda só o que é próprio do Medvita Business.
 
 ## Ordem de leitura
@@ -21,7 +19,7 @@ Em divergência, vale o do núcleo; depois, o do Medvita Core. Este arquivo guar
 ## Fronteiras do repositório
 
 - A raiz não é pacote Python. Cada app é um diretório com o nome do pacote (`med_<nome>`) e o `manifest.json` na raiz dele; `app_id` `io.medvita.<nome>`, `publisher` `katua-tech`.
-- As apps daqui dependem das apps do Medvita Core e do Medvita Pro (o cofre de certificados e a assinatura são do Pro) e, entre si, só no sentido declarado em `docs/architecture.md`.
+- As apps daqui dependem das apps do Medvita Core e, entre si, só no sentido declarado em `docs/architecture.md` (o cofre de certificados e a assinatura, por exemplo, são da Assinatura digital e servem à Prescrição, à NFS-e e à Interoperabilidade).
 - Uma app só importa de outra o `service_api` dela. O sentido contrário é feito por eventos de domínio do núcleo e pelos registries exportados no `service_api`.
 - Quando uma app precisa de um ponto de extensão que o Medvita Core não tem, a mudança é uma issue no Medvita Core; nunca se contorna lendo modelo de outra app.
 - `tests/` da raiz guarda os cenários que cruzam apps; `tools/` guarda scripts de desenvolvimento, que nunca entram num pacote.
