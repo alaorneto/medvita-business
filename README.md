@@ -6,23 +6,24 @@ Medvita Business é o pacote da suíte Medvita que reúne tudo o que vai além d
 
 ## Apps planejadas
 
-Nenhuma app foi implementada ainda: cada uma nasce no epic dela (veja as issues `epic`).
+Nenhuma app foi implementada ainda: cada uma nasce no epic dela (veja as issues `epic`). A tabela segue a ordem do roteiro em `docs/roadmap.md`: fase 1 (consultório) até Portal do paciente, fase 2 (clínica) até Indicadores, fase 3 (ampliação) no fim.
 
 | Pacote e label | `app_id` | Nome exibido | Para quê |
 |---|---|---|---|
 | `med_health_receipt` | `io.medvita.health_receipt` | Receita Saúde | Recibo do Receita Saúde emitido para cada consulta paga por pessoa física |
-| `med_reminders` | `io.medvita.reminders` | Lembretes | Lembrete, confirmação e lista de espera por WhatsApp, SMS e e-mail |
+| `med_messages` | `io.medvita.messages` | Mensagens | Lembrete, confirmação, aviso de retorno, campanhas e caixa de entrada por WhatsApp, SMS e e-mail |
 | `med_signature` | `io.medvita.signature` | Assinatura digital | Cofre de certificados e assinatura ICP-Brasil sobre o selo dos registros |
-| `med_prescription` | `io.medvita.prescription` | Prescrição | Receita eletrônica, inclusive de controle especial |
+| `med_prescription` | `io.medvita.prescription` | Prescrição | Receita eletrônica, inclusive de controle especial, com favoritos e protocolos |
+| `med_online_payments` | `io.medvita.online_payments` | Pagamento online | Link de Pix e cartão, TEF, conciliação bancária e régua de cobrança |
+| `med_portal` | `io.medvita.portal` | Portal do paciente | Agendamento online, pré-consulta, documentos, recibos, renovação de receita e termos |
 | `med_nfse` | `io.medvita.nfse` | NFS-e | Nota fiscal de serviço eletrônica no padrão nacional |
 | `med_payout` | `io.medvita.payout` | Repasse | Repasse ao profissional por regra, com fechamento por período |
-| `med_online_payments` | `io.medvita.online_payments` | Pagamento online | Link de Pix e cartão, TEF e conciliação bancária |
 | `med_insurance` | `io.medvita.insurance` | Convênios | Guias e lotes TISS, glosas e conciliação com as operadoras |
-| `med_insights` | `io.medvita.insights` | Indicadores | Indicadores de gestão a partir dos eventos das apps |
-| `med_telehealth` | `io.medvita.telehealth` | Telemedicina | Teleconsulta conforme a Resolução CFM 2.314/2022 |
 | `med_packages` | `io.medvita.packages` | Pacotes | Pacotes de sessões, planos recorrentes e orçamentos |
+| `med_telehealth` | `io.medvita.telehealth` | Telemedicina | Teleconsulta conforme a Resolução CFM 2.314/2022 |
+| `med_reception` | `io.medvita.reception` | Recepção | Painel de chamada, check-in por link ou QR code e totem |
+| `med_insights` | `io.medvita.insights` | Indicadores | Indicadores de gestão a partir dos eventos das apps |
 | `med_inventory` | `io.medvita.inventory` | Estoque | Materiais, medicamentos e vacinas com lote e validade |
-| `med_portal` | `io.medvita.portal` | Portal do paciente | Agendamento online, pré-consulta, documentos e recibos |
 | `med_interop` | `io.medvita.interop` | Interoperabilidade | RNDS, exportação FHIR e resultados de laboratório |
 | `med_assistant` | `io.medvita.assistant` | Assistente | Transcrição e rascunho do atendimento (opcional, depois de decisão de LGPD) |
 
@@ -30,7 +31,7 @@ O núcleo e as apps do Medvita Core não são copiados para cá: entram no ambie
 
 ## Como desenvolver
 
-As regras para agentes e desenvolvedores estão no `AGENTS.md`; a arquitetura em `docs/architecture.md`. O guia de ambiente e testes (`docs/development.md`) chega com o epic de bootstrap.
+As regras para agentes e desenvolvedores estão no `AGENTS.md`; a arquitetura em `docs/architecture.md`; as fases de entrega em `docs/roadmap.md`. O ambiente, os testes e o que o CI roda estão em `docs/development.md`; por onde uma app se pluga e o checklist de toda app nova, em `docs/extension-points.md`; a base legal e a retenção de cada app, em `docs/compliance.md`.
 
 ## Licença
 

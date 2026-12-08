@@ -1,0 +1,58 @@
+# Pontos de extensão
+
+Guia de quem escreve uma app daqui ou um add-on de especialidade por cima do Medvita Business: por onde as apps daqui se plugam no Medvita Core, o que toda app nova precisa ter e o que cada app planejada vai oferecer a quem vem por cima.
+
+Os mecanismos (API de serviços, eventos de domínio, encaixes de interface, registries de regra, perfis de acesso, configurações, trilha de leitura e selo) são os do Medvita Core e não se repetem aqui: a referência é o [`docs/extension-points.md` do Medvita Core](https://github.com/alaorneto/medvita-core/blob/v0.9.0/docs/extension-points.md), na tag `MEDVITA_CORE_REF` do CI. As regras gerais (importar só o `service_api` de outra app, dados pessoais e de saúde fora de URL, log e evento) estão no [`AGENTS.md`](../AGENTS.md).
+
+## Como as apps daqui se relacionam
+
+- Uma app daqui depende das apps do Medvita Core e das outras apps daqui só no sentido de [arquitetura](architecture.md#apps-planejadas), declarado em `dependencies` do manifesto.
+- Ela chama outra app só pelo `service_api` dela. O sentido contrário (a Assinatura digital avisar a Prescrição que a receita foi assinada, por exemplo) vai por evento de domínio do núcleo ou por um registry exportado no `service_api` de quem é chamado.
+- Dependência opcional (o Pagamento online para o Portal, por exemplo) é usada só por registry, evento ou encaixe, nunca por import obrigatório: a app funciona sem a outra ativa.
+- Quando falta um ponto de extensão no Medvita Core, abre-se uma issue lá; nunca se lê modelo de outra app.
+
+A app de referência [`tests/apps/med_business_example/`](../tests/apps/med_business_example/) mostra o mínimo: depende de Pacientes pelo manifesto, chama `PatientService` pelo `service_api` e roda nos testes com as quatro apps do Medvita Core ativas, sem nunca ser empacotada para publicação.
+
+## Checklist de uma app nova
+
+Cada item vale "quando couber": a `docs/spec.md` da app diz quais se aplicam e por quê, e o epic dela tem uma issue para cada um que se aplica.
+
+| Item | Mecanismo | Cabe quando |
+|---|---|---|
+| Perfis de acesso | `runtime.access_profile_contributions` no manifesto (permissões das próprias tabelas aos perfis da suíte, pelo `id`) e, se preciso, `runtime.access_profiles` com perfis próprios `med_<nome>.<perfil>` | A app tem contêineres próprios. Conteúdo clínico só vai para Profissional de saúde, Médico ou perfil próprio, nunca para Recepção, Financeiro ou Administrador da clínica |
+| Passo de configuração | `register_setup_step(SetupStep(...))` de `med_patients` | A app precisa de cadastro antes do primeiro uso (cadastro fiscal, certificado, provedor de mensagem). `order` entre os da suíte, `is_done(actor=...)` pelo serviço da app |
+| Tela de administração | Uma tela em `runtime.administration.screens` (`scope: "organization"`, `kind: "custom"`, `url_name` = `med_<nome>:settings`), abas em `settings/…` | A app tem configuração da organização. Credencial de provedor nunca aparece de volta na tela depois de gravada |
+| Finalidade de consentimento | `register_consent_purpose(ConsentPurpose(...))` de `med_patients` | O tratamento tem como base o consentimento (marketing, gravação, contato fora do lembrete). Contato de lembrete usa a finalidade `med_patients.contact` do Core |
+| Trava de retenção | `register_retention_guard(code, guard)` de `med_patients` | A app guarda registro que tem prazo legal (fiscal, prontuário, TISS) e impede anonimizar o paciente antes dele. O prazo está em [conformidade](compliance.md) |
+| Dados do titular | `register_patient_data_provider(code, provider)` de `med_patients` | A app guarda dado pessoal do paciente que o relatório do titular precisa mostrar |
+| Leitura na trilha | `RecordsService().record_read(...)` de `med_records` | A app mostra conteúdo clínico próprio (receita, transcrição, guia com CID) |
+| Origem de conta | `register_charge_origin` ou `register_bill_origin` de `med_finance` | A app cria contas a receber (pacote, convênio) ou a pagar (repasse) |
+| Encaixes | `SlotContribution` nos encaixes das telas do Core, provada com `assert_slot_contract` | A app põe painel, aba ou ação nas telas do paciente, da agenda, do prontuário ou do caixa |
+| Consumidores de evento | `register_consumer(...)` no `ready()`, idempotente pelo `sysid` | A app reage ao que acontece em outra app; o consumidor roda sem ator e registra o pendente, que uma ação de quem lê completa |
+| Integração externa | Interface de backend da app, dublê nos testes, job do núcleo com idempotência e nova tentativa | A app fala com governo, operadora, provedor ou PSP; antes, uma issue de investigação que termina num ADR (`AGENTS.md`) |
+| Conformidade | Linha da app em [`docs/compliance.md`](compliance.md) | Sempre |
+
+## O que as apps daqui vão oferecer
+
+O contrato de cada superfície se fecha na `docs/spec.md` e na `docs/service-api.md` da app, no epic dela; a tabela abaixo é o plano, para quem escreve por cima saber onde se plugar. Nome de evento, registry e encaixe é contrato público: renomear exige depreciação e versão *major*.
+
+| App | Para quem vem por cima | Epic |
+|---|---|---|
+| Receita Saúde (`med_health_receipt`) | Situação do recibo fiscal de um pagamento, pelo serviço; trava de retenção pelo prazo fiscal | #75 |
+| Mensagens (`med_messages`) | Envio de mensagem a um paciente por finalidade e modelo, pelo serviço, respeitando o canal e o consentimento de contato do Core; registry de modelos de mensagem de outras apps; eventos de entrega e, na central, de mensagem recebida | #85, #120 |
+| Assinatura digital (`med_signature`) | Assinatura ICP-Brasil de um documento selado (`seal_digest`), pelo serviço, com o certificado do profissional no cofre da app; evento de documento assinado; página pública de verificação | #93 |
+| Prescrição (`med_prescription`) | Receita estruturada emitida, pelo serviço e por evento; envio ao paciente pela Mensagens quando ativa | #99 |
+| Pagamento online (`med_online_payments`) | Link de pagamento de uma conta do Financeiro, pelo serviço; o pagamento confirmado entra no Core como `payment_registered` | #112 |
+| Portal do paciente (`med_portal`) | Identidade do paciente externo (`register_portal_patients` do Core); encaixes no portal para outras apps (teleconsulta, renovação de receita, termos, pagamento) | #44 |
+| NFS-e (`med_nfse`) | Situação da nota de um pagamento, pelo serviço; trava de retenção pelo prazo fiscal | #9 |
+| Repasse (`med_payout`) | Demonstrativo do profissional; contas a pagar pelo `register_bill_origin` do Core | #54 |
+| Convênios (`med_insurance`) | Operadora, plano e tabela de preço de uma consulta, pelo serviço; contas a receber de convênio | #105 |
+| Pacotes (`med_packages`) | Saldo de sessões do paciente, pelo serviço e por encaixe na página do paciente | #60 |
+| Telemedicina (`med_telehealth`) | Sala da teleconsulta de uma consulta `telehealth`; evento de teleconsulta encerrada | #17 |
+| Recepção (`med_reception`) | Ação de chamada no encaixe `med_scheduling.appointment_actions`; painel por sala sem dado pessoal | #119 |
+| Indicadores (`med_insights`) | Só leitura; registry de indicadores de outras apps, se o ADR da fonte de dados (#25) pedir | #24 |
+| Estoque (`med_inventory`) | Itens consumíveis pelo `register_consumable_provider` do Core; exportação para add-ons de especialidade | #31 |
+| Interoperabilidade (`med_interop`) | Exportação FHIR do prontuário; envio à RNDS | #38 |
+| Assistente (`med_assistant`) | Rascunho de seções para o médico revisar; nada é gravado no prontuário sem a assinatura do médico | #50 |
+
+Toda superfície nova de uma app daqui entra nesta tabela no PR que a cria. O `service_api.py`, o manifesto e as migrations de cada app já são superfícies públicas em `[[versioning.public_surfaces]]` de `.github/dev-workflow.toml`: remover um deles pede versão *major* (*minor* em 0.x).

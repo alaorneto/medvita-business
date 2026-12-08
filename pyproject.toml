@@ -1,8 +1,20 @@
 # Só configuração de ferramentas: o repositório não é um pacote pip. Cada app é publicada em .skapp.
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "skeleton.testing.host.settings"
+# Os testes de cada app (med_*/tests e a app de referência) e os do próprio repositório (tests/harness);
+# os cenários que cruzam apps entram em tests/integration quando existirem.
+testpaths = ["med_*/tests", "tests/apps/*/tests", "tests/harness"]
+# var/ guarda o checkout do Medvita Core, que tem os próprios testes.
+norecursedirs = ["var", ".*", "node_modules", "*.egg", "venv", ".venv"]
+# Importa os testes de cada app como applications.<pacote>.tests.*, o nome com que o Django carregou a app.
+addopts = "-p skeleton.testing.host.pytest_plugin"
+# WhiteNoise procura os estáticos coletados, que os testes nunca coletam.
+filterwarnings = ["ignore:No directory at:UserWarning"]
+
 [tool.ruff]
 target-version = "py312"
 line-length = 120
-extend-exclude = [".claude"]
+extend-exclude = [".claude", "var"]
 
 [tool.ruff.lint]
 select = ["F", "E9", "B", "UP", "DJ", "I", "DTZ", "BLE", "S"]

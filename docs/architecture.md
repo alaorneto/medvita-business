@@ -7,7 +7,7 @@ Medvita Business é um repositório com várias apps do Skeleton. Cada app é um
 ```text
 add-ons de especialidade
         ▲
-Medvita Business   (tudo além do core: fiscal, assinatura, comunicação, convênios, pagamento, clínica)
+Medvita Business   (tudo além do core: fiscal, assinatura, mensagens, convênios, pagamento, clínica)
         ▲
 Medvita Core       (pacientes, agenda, prontuário, financeiro)
         ▲
@@ -23,8 +23,11 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
   AGENTS.md  LICENSE  README.md  pyproject.toml
   .github/             <- dev-workflow, CI, modelos de issue e PR
   .claude/skills/dev-workflow/
+  conftest.py          <- harness de testes: banco descartável por worker e a fixture clinic
   docs/                <- documentação do pacote
-  tools/  tests/       <- chegam com o epic de bootstrap
+  tools/               <- scripts de desenvolvimento e de CI; nunca entram num pacote
+  tests/               <- harness, cenários que cruzam apps e a app de referência (tests/apps/)
+  var/                 <- checkout do Medvita Core na tag fixada (ignorado pelo Git)
   med_<nome>/          <- uma app por diretório, no formato das apps do Medvita Core
 ```
 
@@ -33,21 +36,22 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
 | Pacote e label | `app_id` | Nome exibido | Depende de |
 |---|---|---|---|
 | `med_health_receipt` | `io.medvita.health_receipt` | Receita Saúde | Financeiro |
-| `med_reminders` | `io.medvita.reminders` | Lembretes | Pacientes, Agenda médica |
+| `med_messages` | `io.medvita.messages` | Mensagens | Pacientes, Agenda médica |
 | `med_signature` | `io.medvita.signature` | Assinatura digital | Prontuário |
 | `med_prescription` | `io.medvita.prescription` | Prescrição | Prontuário, Assinatura digital |
+| `med_online_payments` | `io.medvita.online_payments` | Pagamento online | Financeiro, Mensagens (opcional) |
+| `med_portal` | `io.medvita.portal` | Portal do paciente | Pacientes, Agenda médica, Prontuário, Financeiro, Pagamento online (opcional), Prescrição (opcional) |
 | `med_nfse` | `io.medvita.nfse` | NFS-e | Financeiro, Assinatura digital |
 | `med_payout` | `io.medvita.payout` | Repasse | Financeiro, Agenda médica |
-| `med_online_payments` | `io.medvita.online_payments` | Pagamento online | Financeiro |
-| `med_insurance` | `io.medvita.insurance` | Convênios | Financeiro, Agenda médica |
-| `med_insights` | `io.medvita.insights` | Indicadores | Agenda médica, Financeiro, Convênios (opcional) |
-| `med_telehealth` | `io.medvita.telehealth` | Telemedicina | Agenda médica, Prontuário, Prescrição |
+| `med_insurance` | `io.medvita.insurance` | Convênios | Pacientes, Financeiro, Agenda médica |
 | `med_packages` | `io.medvita.packages` | Pacotes | Financeiro, Agenda médica |
+| `med_telehealth` | `io.medvita.telehealth` | Telemedicina | Agenda médica, Prontuário, Prescrição, Portal do paciente (opcional) |
+| `med_reception` | `io.medvita.reception` | Recepção | Pacientes, Agenda médica, Mensagens (opcional) |
+| `med_insights` | `io.medvita.insights` | Indicadores | Agenda médica, Financeiro, Convênios (opcional) |
 | `med_inventory` | `io.medvita.inventory` | Estoque | Prontuário, Financeiro |
-| `med_portal` | `io.medvita.portal` | Portal do paciente | Pacientes, Agenda médica, Prontuário, Financeiro, Pagamento online (opcional) |
 | `med_interop` | `io.medvita.interop` | Interoperabilidade | Pacientes, Prontuário, Assinatura digital |
 | `med_assistant` | `io.medvita.assistant` | Assistente | Prontuário |
 
-Pacientes, Agenda médica, Prontuário e Financeiro são apps do Medvita Core; as demais são daqui. A ordem da tabela é a ordem sugerida dos epics (epic #3), que respeita essas dependências.
+Pacientes, Agenda médica, Prontuário e Financeiro são apps do Medvita Core; as demais são daqui. A ordem da tabela é a do roteiro (`docs/roadmap.md`, epic #3), que respeita essas dependências. Dependência opcional é usada só quando a outra app está ativa, por registry ou evento, nunca por import obrigatório.
 
 Cada dependência é declarada em `dependencies` do manifesto da app, com a faixa da versão instalada.
