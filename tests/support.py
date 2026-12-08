@@ -91,6 +91,34 @@ class Clinic:
             activate_app(app_label, organization.pk)
             reconcile_app_profiles(organization_id=organization.pk)
 
+    def deactivate(self, app_label: str, organization: Any) -> None:
+        """Turn ``app_label`` off in ``organization``, as its administrator would; the tables stay."""
+        from skeleton.system.models import AppInstallation
+        from skeleton.tenancy.context import system_context
+
+        with system_context(reason="fixture:clinic-deactivate", organization_id=organization.pk):
+            row = AppInstallation.all_objects.get(organization_id=organization.pk, app_label=app_label)
+            row.enabled = False
+            row.save(update_fields={"enabled"})
+
+    def add_member(self, side: Side, email: str, *group_keys: str) -> Any:
+        """A new person of ``side``'s organization, verified, in the groups of ``group_keys``; returns the user."""
+        from skeleton.access.models import AccessGroup, Role
+        from skeleton.access.services import add_group_member, provision_membership
+        from skeleton.tenancy.context import system_context
+        from skeleton.tenancy.models import Membership
+
+        with system_context(reason="fixture:clinic-identities"):
+            user = _identity(email)
+        with system_context(reason="fixture:clinic-members", organization_id=side.pk):
+            provision_membership(organization=side.organization, user=user, role=Role.objects.get(code="member"))
+        with self.as_user(side.admin, side.organization) as admin:
+            membership = Membership.objects.get(user=user, is_active=True)
+            for key in group_keys:
+                group = AccessGroup.objects.get(pk=side.groups[key])
+                add_group_member(user=admin, data={"group": group, "membership": membership})
+        return user
+
 
 def _identity(email: str) -> Any:
     from allauth.account.models import EmailAddress

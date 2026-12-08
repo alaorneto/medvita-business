@@ -109,26 +109,8 @@ class Scenario:
 
         Returns the user and the professional. He reads the book, as Dra. Ana does, and no cash desk.
         """
-        from allauth.account.models import EmailAddress
-
-        from skeleton.access.models import AccessGroup, Role
-        from skeleton.access.services import add_group_member, provision_membership
-        from skeleton.accounts.services import create_identity
-        from skeleton.tenancy.context import system_context
-        from skeleton.tenancy.models import Membership
-
-        email = "bruno-a@clinic.example.test"
-        with system_context(reason="test:second-professional"):
-            user = create_identity(email=email, password=self.clinic.password)
-            EmailAddress.objects.create(user=user, email=email, verified=True, primary=True)
-        organization = self.clinic.org_a
-        with system_context(reason="test:second-professional", organization_id=organization.pk):
-            provision_membership(organization=organization, user=user, role=Role.objects.get(code="member"))
+        user = self.clinic.add_member(self.side, "bruno-a@clinic.example.test", "professionals", "physicians")
         with self.clinic.as_user(self.side.admin) as admin:
-            membership = Membership.objects.get(user=user, is_active=True)
-            for key in ("professionals", "physicians"):
-                group = AccessGroup.objects.get(pk=self.side.groups[key])
-                add_group_member(user=admin, data={"group": group, "membership": membership})
             professional = SchedulingService().register_professional(
                 actor=admin,
                 display_name="Dr. Bruno",

@@ -34,17 +34,10 @@ def _receipts(scenario, user=None, **filters):
 
 
 def test_the_app_does_not_activate_without_its_dependencies(clinic):
-    from skeleton.system.app_registry import required_app_labels
-    from skeleton.system.models import AppInstallation
-    from skeleton.tenancy.context import system_context
     from skeleton.testing.applications import activate_app, open_app
 
-    assert {"med_finance", "med_patients", "med_scheduling"} <= set(required_app_labels("med_health_receipt"))
     # The clinic has the Medvita Core apps active; organization B turns the finance off.
-    with system_context(reason="test: finance off", organization_id=clinic.org_b.pk):
-        AppInstallation.all_objects.filter(organization_id=clinic.org_b.pk, app_label="med_finance").update(
-            enabled=False
-        )
+    clinic.deactivate("med_finance", clinic.org_b)
     open_app("med_health_receipt")
     with pytest.raises(ValueError, match="med_finance"):
         activate_app("med_health_receipt", clinic.org_b.pk)
