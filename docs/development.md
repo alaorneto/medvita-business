@@ -1,0 +1,102 @@
+# Desenvolvimento
+
+Como preparar o ambiente, rodar os testes e conferir os pacotes das apps do Medvita Business. As regras de implementação estão no `AGENTS.md`; este guia é só o procedimento.
+
+## Ambiente
+
+```text
+medvita-business/     <- raiz do repositório git; não é pacote Python
+  .venv/              <- virtualenv só deste repositório, com o núcleo instalado
+  var/medvita-core/   <- checkout do Medvita Core na tag fixada (ignorado pelo Git)
+  med_<nome>/         <- uma app por diretório
+  tests/apps/med_business_example/   <- a app de referência, que nunca é publicada
+```
+
+Duas coisas vêm de fora, nunca por cópia de código:
+
+- **O núcleo (Skeleton)** entra no virtualenv pelos wheels anexados à release `SKELETON_REF` de `.github/workflows/ci.yml` (hoje `v0.21.0`): o do núcleo e o da biblioteca de protocolo (`skeleton-protocol`, fora do PyPI), conferidos contra o `SHA256SUMS` da release.
+- **As apps do Medvita Core** (Pacientes, Agenda médica, Prontuário, Financeiro) vêm de um checkout da tag `MEDVITA_CORE_REF` do mesmo arquivo (hoje `v0.9.0`) e entram como apps de desenvolvimento, como no CI.
+
+```bash
+uv venv --python 3.14 .venv
+. .venv/Scripts/activate        # no Linux e no macOS: . .venv/bin/activate
+bash tools/install_core.sh pytest==9.2.0 pytest-django==4.14.0 pytest-xdist==3.8.0 ruff==0.17.4
+git clone --depth 1 --branch v0.9.0 https://github.com/alaorneto/medvita-core var/medvita-core
+```
+
+`tools/install_core.sh` lê `SKELETON_REF` do `ci.yml` quando a variável não está definida. Sem `uv`, `python -m venv .venv` serve. Para pôr o Medvita Core em outro lugar, defina `MEDVITA_CORE_PATH`.
+
+Quando as tags sobem no `ci.yml`, reinstale o núcleo e troque o checkout: apague `var/medvita-core` e clone a tag nova. `tools/devenv.py` avisa, num comentário, quando o checkout falta ou está em outra tag.
+
+## Variáveis
+
+`tools/devenv.py` imprime as variáveis de desenvolvimento, com os caminhos absolutos calculados:
+
+```bash
+eval "$(python tools/devenv.py)"
+```
+
+No PowerShell: `python tools/devenv.py --powershell | Invoke-Expression`. O CI usa `--dotenv`, no formato do `$GITHUB_ENV`.
+
+| Variável | Valor |
+|---|---|
+| `DJANGO_SETTINGS_MODULE` | `skeleton.testing.host.settings`: o projeto hospedeiro do núcleo |
+| `SKELETON_DEV_APPS` | na ordem de carga: as quatro apps do Medvita Core, as apps daqui (`med_*` com `manifest.json`, uma dependência antes de quem depende dela) e a app de referência |
+| `SKELETON_BUNDLED_APPS` | `calendar,ledger`: as apps first-party de que a agenda e o financeiro dependem |
+| `SKELETON_TEST_ALLOW_SCHEMA_RESET` | `1`: autoriza recriar o schema do banco de teste |
+| `TEST_DATABASE_URL` | banco de teste com a role `skeleton_runtime` (asserções) |
+| `TEST_MIGRATION_DATABASE_URL` | o mesmo banco com a role `skeleton_owner` (migrations) |
+| `SKELETON_TEST_PG_DUMP` | opcional: caminho do `pg_dump` da mesma versão do servidor |
+
+As duas URLs têm senha: ficam no ambiente ou num `.env` na raiz, que o Git ignora (`set -a; . ./.env; set +a` no bash). O script nunca as imprime.
+
+## Banco de teste
+
+O nome do banco termina em `_skeleton_test`, as migrations rodam como `skeleton_owner` e toda asserção roda como `skeleton_runtime`; o `conftest.py` recusa outro nome. Para provisionar num PostgreSQL que você administra, com um banco por worker do `pytest -n`:
+
+```bash
+SKELETON_TEST_ADMIN_DATABASE_URL=postgres://postgres:<senha>@127.0.0.1:5432/postgres \
+SKELETON_TEST_OWNER_PASSWORD=<senha do owner> SKELETON_TEST_RUNTIME_PASSWORD=<senha do runtime> \
+python -m skeleton.testing.database provision --database med_skeleton_test --workers 4
+```
+
+Sem PostgreSQL instalado, `python tools/dev_postgres.py start --workers 4`, na pasta de um clone do Skeleton, sobe um servidor descartável (sem Docker) com `local_skeleton_test` e um banco por worker; `python tools/dev_postgres.py env` mostra as URLs a copiar para o `.env`.
+
+A fixture `skeleton_db` escolhe o banco do worker (`<base>_gwN_skeleton_test`), migra o schema uma vez por execução (o primeiro worker migra e os outros leem o `pg_dump` dele) e, antes de cada teste, o recria a partir desse `pg_dump`. Sem `pg_dump`, ou com `MED_TEST_SCHEMA_TEMPLATE=0`, cada teste migra do zero. A fixture `clinic` monta duas organizações (A e B) com os perfis da suíte e as quatro apps do Medvita Core ativas; `clinic.activate("<label>")` ativa uma app daqui nas duas.
+
+## Comandos
+
+Todos a partir da raiz, com o virtualenv e as variáveis carregados.
+
+| Para | Comando |
+|---|---|
+| Checks do Django e do núcleo | `python tools/system_checks.py`: o `django check --fail-level WARNING` que tolera só o `skeleton.W063` (as apps do Medvita Core declaram a suíte, que só existe numa instalação). Reprova o W019, import de outra app fora do `service_api` |
+| Criar migration | `python -m django makemigrations <label>`, depois `python -m django record_infrastructure <label> --write`, depois `migrations.leaves` do manifesto |
+| Conferir que não falta migration | `python -m django makemigrations --check --dry-run` |
+| Testes de uma app | `python -m pytest med_<nome>/tests -q` |
+| Suíte inteira | `python -m pytest -q -n auto --dist loadfile` |
+| Lint | `ruff check .` e `ruff format --check .` |
+| Diagnóstico de um pacote | `python -m skeleton.system.packages doctor med_<nome> --git-ref HEAD` (só enxerga o que está commitado; sem `--git-ref`, reprova o `.gitattributes` da app, que é `export-ignore`) |
+| Conteúdo de um `.skapp` | `python tools/check_package.py <arquivo>.skapp med_<nome>`: reprova arquivo de desenvolvimento, do repositório ou de outra app, e pacote sem `LICENSE` |
+
+O `build` do pacote precisa de um sistema de arquivos POSIX (`os.O_NOFOLLOW`); no Windows, ele roda só no CI ou no WSL.
+
+## O que o CI roda
+
+`.github/workflows/ci.yml`, em todo PR e na `main`:
+
+| Job | O que faz |
+|---|---|
+| `lint` | `ruff check .` e `ruff format --check .` |
+| `test` (Python 3.12 e 3.14) | PostgreSQL 16 descartável, o núcleo pelos wheels da release, o Medvita Core pelo checkout da tag em `var/medvita-core`, os bancos por worker, `tools/system_checks.py`, `makemigrations --check` e a suíte com `pytest -n 4` |
+| `packages` | Para cada app daqui e a de referência, a partir da árvore commitada: `doctor`, `build` com uma chave descartável do job, `tools/check_package.py`, `validate`, `inspect` e `extract` |
+| `CI` | O agregador que o ruleset da `main` exige: falha se qualquer job acima falhar |
+
+O CI nunca chama serviço externo real: as integrações usam um dublê do backend da app (`AGENTS.md`).
+
+## Uma app nova
+
+1. Crie `med_<nome>/` no formato da app de referência (`tests/apps/med_business_example/`): `manifest.json` com `app_id` `io.medvita.<nome>`, `publisher` `katua-tech` e as apps de que ela depende em `dependencies`; `LICENSE`; `.gitattributes` com `export-ignore` para os arquivos de desenvolvimento; `AGENTS.md`; `docs/spec.md` (com `## Contract` e `## Acceptance`), `docs/adr.md` e, com `service_api`, `docs/service-api.md`.
+2. Acrescente o manifesto em `[[versioning.files]]` de `.github/dev-workflow.toml`, no epic da app: todas andam num só trem de versão.
+3. Siga o checklist de [pontos de extensão](extension-points.md#checklist-de-uma-app-nova) e acrescente a linha da app em [conformidade](compliance.md).
+4. `tools/devenv.py`, os testes e o job `packages` passam a incluí-la sozinhos.

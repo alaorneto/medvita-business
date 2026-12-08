@@ -1,5 +1,8 @@
-# CI: por enquanto só o lint. Os jobs de teste (PostgreSQL, núcleo e Medvita Core instalados) e de
-# pacote entram com o epic de bootstrap, junto da primeira app.
+# CI do Medvita Business: lint, checks do Django, testes no PostgreSQL com a role runtime e ensaio
+# dos pacotes. O núcleo vem dos wheels da release SKELETON_REF do Skeleton (tools/install_core.sh);
+# as apps do Medvita Core vêm do checkout da tag MEDVITA_CORE_REF em var/medvita-core, carregadas
+# como apps de desenvolvimento (tools/devenv.py). O repositório não contém cópia de nenhum dos dois.
+# As senhas abaixo são de um container descartável do próprio job, não segredos.
 name: CI
 
 on:
@@ -18,8 +21,9 @@ concurrency:
 env:
   # Tag da release do núcleo e do Medvita Core contra as quais as apps são escritas; são também as
   # referências do AGENTS.md e as versões mínimas dos manifestos.
-  SKELETON_REF: v0.6.0
-  MEDVITA_CORE_REF: v0.1.0
+  SKELETON_REF: v0.21.0
+  SKELETON_REPOSITORY: alaorneto/skeleton
+  MEDVITA_CORE_REF: v0.9.0
   RUFF_VERSION: "0.17.4"
 
 jobs:
@@ -35,13 +39,123 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
 
-  # Agregador para o ruleset da main: falha se qualquer job acima falhar.
+  test:
+    name: test (${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+    services:
+      postgres:
+        image: postgres:16.15
+        env:
+          POSTGRES_PASSWORD: ci-superuser-only
+          # Container descartável: não espera o disco nem guarda WAL para réplica, e a tabela de
+          # locks comporta um worker por vCPU recriando o schema ao mesmo tempo a partir do modelo.
+          POSTGRES_INITDB_ARGS: >-
+            -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+            -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=4GB
+            -c max_locks_per_transaction=2048
+        ports: ["5432:5432"]
+        options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=6g
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      SKELETON_TEST_ADMIN_DATABASE_URL: postgres://postgres:ci-superuser-only@127.0.0.1:5432/postgres
+      SKELETON_TEST_OWNER_PASSWORD: ci-owner
+      SKELETON_TEST_RUNTIME_PASSWORD: ci-runtime
+      TEST_DATABASE_URL: postgres://skeleton_runtime:ci-runtime@127.0.0.1:5432/ci_skeleton_test
+      TEST_MIGRATION_DATABASE_URL: postgres://skeleton_owner:ci-owner@127.0.0.1:5432/ci_skeleton_test
+      WORKERS: "4"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Medvita Core na tag fixada
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: alaorneto/medvita-core
+          ref: ${{ env.MEDVITA_CORE_REF }}
+          path: var/medvita-core
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: .github/workflows/ci.yml
+      - name: Cliente PostgreSQL (pg_dump do modelo do schema)
+        # Sem ele, cada teste migraria do zero. O cliente pode ser mais novo que o servidor: o conftest
+        # descarta o ajuste de sessão que o servidor 16 não conhece.
+        run: |
+          if ! command -v pg_dump > /dev/null; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+          fi
+          pg_dump --version
+      - name: Instalar o núcleo (wheel da release) e as ferramentas de teste
+        run: bash tools/install_core.sh pytest==9.2.0 pytest-django==4.14.0 pytest-xdist==3.8.0
+      - name: Apps de desenvolvimento (Medvita Core, apps daqui e a app de referência)
+        run: python tools/devenv.py --dotenv >> "${GITHUB_ENV}"
+      - name: Provisionar os bancos de teste (um por worker)
+        run: python -m skeleton.testing.database provision --database ci_skeleton_test --workers "${WORKERS}"
+      - name: Checks do Django e do núcleo
+        # tools/system_checks.py é o django check --fail-level WARNING, tolerando só o W063: as apps do
+        # Medvita Core declaram a suíte, que só existe numa instalação.
+        run: |
+          python tools/system_checks.py
+          python -m django makemigrations --check --dry-run
+      - name: Testes
+        run: python -m pytest -q -n "${WORKERS}" --dist loadfile --durations=10
+
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: .github/workflows/ci.yml
+      - run: bash tools/install_core.sh
+      - name: Diagnóstico, pacote e ensaio de publicação de cada app
+        # Toda app daqui (med_*) e a app de referência, a partir da árvore commitada (git archive, que
+        # respeita o export-ignore). A chave é descartável, do próprio job: os pacotes não são
+        # publicados, só conferidos. check_package.py reprova arquivo de desenvolvimento, do
+        # repositório ou de outra app, e pacote sem LICENSE.
+        run: |
+          python -m skeleton.system.packages keygen --private-key "${RUNNER_TEMP}/ci.pem" --public-key "${RUNNER_TEMP}/ci.pub.pem"
+          printf '{"katua-tech": "ci.pub.pem"}' > "${RUNNER_TEMP}/trust.json"
+          built=0
+          for root in med_*/ tests/apps/*/; do
+            [ -f "${root}manifest.json" ] || continue
+            package="$(basename "${root}")"
+            file="${RUNNER_TEMP}/dist/${package}.skapp"
+            mkdir -p "${RUNNER_TEMP}/dist"
+            python -m skeleton.system.packages doctor "${root}" --git-ref HEAD --bundled-app calendar --bundled-app ledger
+            python -m skeleton.system.packages build --app-root "${root}" --git-ref HEAD --output "${file}" \
+              --private-key "${RUNNER_TEMP}/ci.pem"
+            python tools/check_package.py "${file}" "${package}"
+            python -m skeleton.system.packages validate --trust-store "${RUNNER_TEMP}/trust.json" "${file}"
+            python -m skeleton.system.packages inspect --trust-store "${RUNNER_TEMP}/trust.json" "${file}" > /dev/null
+            python -m skeleton.system.packages extract --trust-store "${RUNNER_TEMP}/trust.json" \
+              --destination "${RUNNER_TEMP}/extracted/${package}" "${file}" > /dev/null
+            find "${RUNNER_TEMP}/extracted/${package}" -name manifest.json | grep -q .
+            built=$((built + 1))
+          done
+          test "${built}" -gt 0
+          ls -l "${RUNNER_TEMP}/dist"
+
+  # Agregador exigido pelo ruleset da main: falha se qualquer job acima falhar.
   ci:
     name: CI
     if: always()
-    needs: [lint]
+    needs: [lint, test, packages]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Resultado dos jobs
-        run: test "${{ needs.lint.result }}" = success
+        run: |
+          test "${{ needs.lint.result }}" = success
+          test "${{ needs.test.result }}" = success
+          test "${{ needs.packages.result }}" = success
