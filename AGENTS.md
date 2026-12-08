@@ -12,7 +12,7 @@ Em divergência, vale o do núcleo; depois, o do Medvita Core. Este arquivo guar
 ## Ordem de leitura
 
 1. `README.md` e este arquivo.
-2. `docs/architecture.md`.
+2. `docs/architecture.md` e `docs/roadmap.md`, que diz a fase e a ordem dos epics.
 3. Os `AGENTS.md` acima e o `docs/extension-points.md` do Medvita Core, que diz por onde uma app se pluga.
 4. O `AGENTS.md` e a `docs/spec.md` da app em que vai trabalhar, quando ela existir.
 
