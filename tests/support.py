@@ -1,0 +1,144 @@
+"""The shared clinic of the tests: organizations A and B with the Medvita Core apps and four people each.
+
+The core test kit has no public helper to create identities, memberships and groups outside
+``build_service_scenario``. Until it has one, this module uses the same core provisioning functions
+the kit itself uses, as Medvita Core does. It lives at the root of the repository and never ships in
+a package; app code and app tests use only the ``clinic`` fixture.
+
+The Business apps are not activated here: a test opens and activates the app it exercises
+(``open_app`` and ``activate_app`` of ``skeleton.testing.applications``), as an organization that
+contracts it would.
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Any
+from uuid import UUID
+
+# Load order of the Medvita Core apps: a dependency comes first.
+CORE_APPS = ("med_patients", "med_scheduling", "med_records", "med_finance")
+PASSWORD = "clinic-fixture-password"  # noqa: S105 - disposable identity of the test database
+ROLES = ("admin", "reception", "doctor", "finance")
+# The groups of the Core's access profiles, by key: the organization gets them when the apps are
+# activated, and the fixture only puts the people in. The doctor is a health professional and a
+# physician; the administrator of the organization is also in the profile of the clinic's administrators.
+PROFILES = {
+    "reception": "med_patients.reception",
+    "professionals": "med_patients.health_professional",
+    "physicians": "med_patients.physician",
+    "finance": "med_finance.finance",
+    "clinic_admins": "med_patients.clinic_admin",
+}
+GROUP_MEMBERS = {
+    "reception": ("reception",),
+    "professionals": ("doctor",),
+    "physicians": ("doctor",),
+    "finance": ("finance",),
+    "clinic_admins": ("admin",),
+}
+
+
+@dataclass(frozen=True)
+class Side:
+    """One organization of the clinic: its people (by role) and its groups (by key, sysid)."""
+
+    organization: Any
+    admin: Any
+    reception: Any
+    doctor: Any
+    finance: Any
+    groups: dict[str, UUID] = field(default_factory=dict)
+
+    @property
+    def pk(self) -> UUID:
+        return self.organization.pk
+
+
+@dataclass(frozen=True)
+class Clinic:
+    a: Side
+    b: Side
+    password: str = PASSWORD
+
+    @property
+    def org_a(self) -> Any:
+        return self.a.organization
+
+    @property
+    def org_b(self) -> Any:
+        return self.b.organization
+
+    def side(self, organization: Any) -> Side:
+        return self.a if organization.pk == self.a.pk else self.b
+
+    @contextmanager
+    def as_user(self, user: Any, organization: Any | None = None):
+        """Request and tenant context of ``user`` in ``organization`` (A by default); yields the actor."""
+        from skeleton.testing.service_api import acting_as
+
+        with acting_as(user, organization or self.org_a, source="test:clinic") as actor:
+            yield actor
+
+    def activate(self, app_label: str, *organizations: Any) -> None:
+        """Open ``app_label`` and activate it in ``organizations`` (A and B by default), as a contract would."""
+        from skeleton.access.profiles import reconcile_app_profiles
+        from skeleton.testing.applications import activate_app, open_app
+
+        open_app(app_label)
+        for organization in organizations or (self.org_a, self.org_b):
+            activate_app(app_label, organization.pk)
+            reconcile_app_profiles(organization_id=organization.pk)
+
+
+def _identity(email: str) -> Any:
+    from allauth.account.models import EmailAddress
+
+    from skeleton.accounts.services import create_identity
+
+    user = create_identity(email=email, password=PASSWORD)
+    EmailAddress.objects.create(user=user, email=email, verified=True, primary=True)
+    return user
+
+
+def _side(key: str, slug: str) -> Side:
+    from skeleton.access.models import AccessGroup, Role
+    from skeleton.access.profiles import reconcile_app_profiles
+    from skeleton.access.services import add_group_member, provision_membership
+    from skeleton.tenancy.context import system_context
+    from skeleton.tenancy.models import Membership
+    from skeleton.tenancy.services import create_organization
+    from skeleton.testing.applications import activate_app
+    from skeleton.testing.service_api import acting_as
+
+    with system_context(reason="fixture:clinic-identities"):
+        people = {role: _identity(f"{role}-{key}@{slug}.example.test") for role in ROLES}
+    organization = create_organization(owner=people["admin"], slug=f"{slug}-{key}", name=f"Clínica {key.upper()}")
+    with system_context(reason="fixture:clinic-members", organization_id=organization.pk):
+        member = Role.objects.get(code="member")
+        for role in ROLES[1:]:
+            provision_membership(organization=organization, user=people[role], role=member)
+    for label in CORE_APPS:
+        activate_app(label, organization.pk)
+    # activate_app writes the installation directly; the reconciliation is what an activation by
+    # the organization's administrator (or the catalog sync after migrate) runs in the same step.
+    reconcile_app_profiles(organization_id=organization.pk)
+    groups = {}
+    with acting_as(people["admin"], organization, source="fixture:clinic-groups") as admin:
+        for group_key, profile_id in PROFILES.items():
+            group = AccessGroup.objects.get(profile_id=profile_id)
+            for role in GROUP_MEMBERS[group_key]:
+                membership = Membership.objects.get(user=people[role], is_active=True)
+                add_group_member(user=admin, data={"group": group, "membership": membership})
+            groups[group_key] = group.pk
+    return Side(organization=organization, groups=groups, **people)
+
+
+def build_clinic(slug: str = "clinic") -> Clinic:
+    """Open the Medvita Core apps for every organization and build organizations A and B."""
+    from skeleton.testing.applications import open_app
+
+    for label in CORE_APPS:
+        open_app(label)
+    return Clinic(a=_side("a", slug), b=_side("b", slug))
