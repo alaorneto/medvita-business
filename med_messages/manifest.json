@@ -1,0 +1,87 @@
+{
+  "app_config": "applications.med_messages.apps.MedMessagesConfig",
+  "app_id": "io.medvita.messages",
+  "app_label": "med_messages",
+  "compatibility": {
+    "django": ">=6.1,<6.2",
+    "python": ">=3.12,<3.15",
+    "skeleton": ">=0.22.0,<0.23.0"
+  },
+  "conflicts": {},
+  "dependencies": {
+    "io.medvita.patients": ">=0.11.0,<0.12.0",
+    "io.medvita.scheduling": ">=0.11.0,<0.12.0"
+  },
+  "description": "Mensagens aos pacientes (lembrete, confirmação, lista de espera, pesquisa e retorno) pelo canal e pelo consentimento de contato do cadastro do Medvita Core.",
+  "files": [],
+  "kind": "app",
+  "lifecycle": {
+    "backup": true,
+    "data_retention": "retain",
+    "maintenance": true
+  },
+  "manifest_version": 2,
+  "migrations": {
+    "from_versions": ">=0.0.0",
+    "labels": [
+      "med_messages"
+    ],
+    "leaves": [
+      "0002_record_infrastructure"
+    ]
+  },
+  "name": "Mensagens",
+  "package_name": "med_messages",
+  "publisher": "katua-tech",
+  "python_dependencies": [],
+  "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_patients.reception",
+        "table_permissions": [
+          {
+            "table_key": "med_messages.messagecenter",
+            "actions": [
+              "read"
+            ]
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.physician",
+        "table_permissions": [
+          {
+            "table_key": "med_messages.messagecenter",
+            "actions": [
+              "read"
+            ]
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.health_professional",
+        "table_permissions": [
+          {
+            "table_key": "med_messages.messagecenter",
+            "actions": [
+              "read"
+            ]
+          }
+        ]
+      }
+    ],
+    "configuration_fields": [],
+    "default_enabled": false,
+    "documentation_root": "docs",
+    "model_ui": [],
+    "navigation": [],
+    "service_api": {
+      "classes": [
+        "MessagesService"
+      ],
+      "module": "applications.med_messages.service_api"
+    },
+    "urls": "applications.med_messages.urls"
+  },
+  "version": "0.1.0"
+}
