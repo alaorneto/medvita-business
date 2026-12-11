@@ -2,7 +2,7 @@
 
 > Este documento não é parecer jurídico. Confira o texto oficial antes de afirmar conformidade.
 
-O que as apps do Medvita Business tratam, com que base legal e por quanto tempo guardam. As regras da suíte (classes de dado pessoal e de saúde, nada apagado fisicamente, eventos sem dado pessoal, trilha de leitura do prontuário, consentimento, direitos do titular) são as do [`docs/compliance.md` do Medvita Core](https://github.com/alaorneto/medvita-core/blob/v0.9.0/docs/compliance.md) e valem aqui sem repetição. Cada epic atualiza a linha da app que entregou e acrescenta uma seção com o que ela cobre de fato.
+O que as apps do Medvita Business tratam, com que base legal e por quanto tempo guardam. As regras da suíte (classes de dado pessoal e de saúde, nada apagado fisicamente, eventos sem dado pessoal, trilha de leitura do prontuário, consentimento, direitos do titular) são as do [`docs/compliance.md` do Medvita Core](https://github.com/alaorneto/medvita-core/blob/v0.11.0/docs/compliance.md) e valem aqui sem repetição. Cada epic atualiza a linha da app que entregou e acrescenta uma seção com o que ela cobre de fato.
 
 ## Normas de referência
 
