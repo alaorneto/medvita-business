@@ -2,7 +2,7 @@
 
 ## 1. Provedores, custo e recebimento (#86)
 
-Situação: **proposta**, aguardando aprovação do responsável pelo produto.
+Situação: **aceita** pelo responsável pelo produto em 11/12/2026.
 
 ## Context
 
@@ -199,7 +199,7 @@ O custo segue os medidores de uso do núcleo (`docs/billing.md`, "Medidores de u
   - assinar os termos de operador com a Meta e a AWS.
 
   Até lá, o desenvolvimento usa o número de teste da Meta e o dublê.
-- **Lacuna no núcleo.** A assinatura do WhatsApp é verificada com o *app secret* da plataforma, que é um só para todas as organizações, mas os segredos de app da v0.22.0 são por organização e gravados pelo administrador da clínica. Antes do recebimento (#88), isso vira uma issue no Skeleton: segredos de app da instância, geridos pela plataforma e lidos só pelo verificador da app. Até lá, o recebimento fica fora.
+- **Lacuna no núcleo.** A assinatura do WhatsApp é verificada com o *app secret* da plataforma, que é um só para todas as organizações, mas os segredos de app da v0.22.0 são por organização e gravados pelo administrador da clínica. O recebimento depende de alaorneto/skeleton#1208: segredos de app da instância, gravados pela plataforma e lidos só pela app dona. Até lá, o recebimento fica fora.
 - **Quem paga a Meta.** Como a clínica paga a Meta direto, a fatura da plataforma não reflete o custo do WhatsApp. A clínica precisa de um cartão na conta da Meta, e a tela de conexão diz isso.
 - **Rampa da Meta.** Os 250 destinatários por dia no início e o limite de 10 clientes por semana no onboarding limitam a rampa de adoção.
 - **E-mail.** Sair do domínio da plataforma simplifica o SPF, o DKIM e o DMARC, mas o paciente vê o remetente da plataforma com o nome da clínica.
