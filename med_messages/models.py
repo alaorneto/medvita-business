@@ -117,6 +117,8 @@ class Message(OrganizationRecord):
     link_id = models.UUIDField(null=True, blank=True)
     answer = models.CharField(max_length=16, blank=True)
     answered_at = models.DateTimeField(null=True, blank=True)
+    # The waitlist entry a freed time is offered to (#90), in Medvita Core's scheduling.
+    waitlist_entry_id = models.UUIDField(null=True, blank=True)
     immutable_fields = (
         "center_id",
         "patient_id",
@@ -125,6 +127,7 @@ class Message(OrganizationRecord):
         "subject_id",
         "idempotency_key",
         "rule_id",
+        "waitlist_entry_id",
         "template_id",
         "subject_starts_at",
     )

@@ -9,8 +9,8 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 **Tabelas.**
 
 - `MessageCenter`: contêiner, um por organização.
-- `Message`: uma mensagem a um paciente, derivada da central. Guarda o paciente, o tipo, a finalidade de consentimento lida, o canal, a situação, o motivo em código e o `sysid` do registro de origem (a consulta). No lembrete, guarda também a regra, o modelo, o início da consulta lido, a hora de saída, a hora em que saiu, o id do provedor, as tentativas, o id do link público e a resposta do paciente. Nunca guarda telefone, e-mail, nome nem texto.
-- `MessageTemplate`: um modelo de texto por tipo de mensagem, com o nome do modelo aprovado no WhatsApp. O `setup` cria o "Lembrete padrão".
+- `Message`: uma mensagem a um paciente, derivada da central. Guarda o paciente, o tipo, a finalidade de consentimento lida, o canal, a situação, o motivo em código e o `sysid` do registro de origem (a consulta). No lembrete, guarda também a regra, o modelo, o início da consulta lido, a hora de saída, a hora em que saiu, o id do provedor, as tentativas, o id do link público e a resposta do paciente. Na oferta da lista de espera, guarda a entrada da lista. Nunca guarda telefone, e-mail, nome nem texto.
+- `MessageTemplate`: um modelo de texto por tipo de mensagem, com o nome do modelo aprovado no WhatsApp. O `setup` cria o "Lembrete padrão" e a "Vaga liberada padrão".
 - `ReminderRule`: o lembrete de uma agenda, `hours_before` (1 a 168) antes do início, com um modelo de lembrete. Uma regra por agenda e horas.
 
 **Quem decide se a mensagem sai (#87).** Não a app: a cada mensagem, `PatientService.contact_for` com a finalidade `med_patients.contact` do Medvita Core.
@@ -37,6 +37,13 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 - **A resposta.** `confirm_by_patient` ou `cancel_by_patient` da agenda, com o início que a mensagem mostrou; a consulta grava a origem `patient_link`. Horário mudado, consulta já começada, com chegada ou encerrada são recusados sem gastar o link. A mensagem guarda a resposta e a hora, e a aba do paciente mostra "Confirmou pelo link" ou "Cancelou pelo link". O cancelamento publica o evento da agenda, que cancela os outros lembretes da consulta.
 - **Fora desta versão.** A resposta pelo próprio WhatsApp depende do recebimento (#120, skeleton#1208).
 
+**Horário cancelado oferecido à lista de espera (#90).**
+
+- **Quando.** O evento `appointment_cancelled` oferece o horário pelo `waitlist_offer_candidates` da agenda. A lista só vem com a opção da agenda "Oferecer vagas canceladas à lista de espera" ligada (decisão da recepção), com o horário livre e por vir, na ordem do Medvita Core: prioridade alta primeiro, depois a mais antiga.
+- **Um de cada vez.** A oferta vai ao primeiro da lista ainda sem oferta, com o modelo "Vaga liberada" e um link (escopo `offer`) válido até o início. Sem resposta em 2 horas, ou com "Não quero", vai ao seguinte. Paciente sem consentimento ou sem canal fica "Não enviada" e é pulado.
+- **Aceite.** "Quero este horário" marca pela agenda (`book_from_waitlist_by_patient`). Uma oferta anterior continua valendo até o início: o primeiro aceite fica com o horário e o seguinte vê "Este horário já foi ocupado", sem mudar nada. Na hora do envio, a lista é lida de novo: horário já ocupado ou entrada fora da lista cancela a oferta (`offer_closed`).
+- **Fora.** Prioridade clínica e o cadastro da lista de espera são do Medvita Core.
+
 **Acesso.**
 
 - **Central.** O passo "Mensagens" do assistente de configuração cria a central e dá leitura aos grupos escolhidos. Vêm marcados os dos perfis Recepção, Médico e Profissional de saúde, que o manifesto alcança pela tabela da central.
@@ -61,7 +68,7 @@ Nada é apagado fisicamente.
 
 - Encaixe `med_patients.tabs`: a aba "Mensagens" (`med_messages.history_tab`, ordem 60, depois das abas do cadastro).
 - `register_setup_step("med_messages.center", ordem 60)` e `register_patient_data_provider("med_messages.messages")`, com a contagem por situação no relatório do titular.
-- Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, o link público `med_messages.answer` e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, o escopo `answer` e a tela de administração "Mensagens".
+- Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, os links públicos `med_messages.answer` e `med_messages.offer`, o consumidor `med_messages.offer_on_cancelled`, o job `med_messages.offer_next` e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, os escopos `answer` e `offer` e a tela de administração "Mensagens".
 
 ## Acceptance
 
@@ -84,3 +91,7 @@ Nada é apagado fisicamente.
   - O link usado, alterado ou vencido é recusado com a página neutra do núcleo.
   - Consulta já iniciada ou remarcada não é cancelada nem confirmada pelo link antigo.
   - A página não mostra o profissional, o paciente nem o tipo de atendimento.
+- **Lista de espera (#90).**
+  - Com a opção da agenda ligada, o cancelamento oferece o horário ao primeiro da lista; com ela desligada, nada sai.
+  - Sem resposta na janela, ou com recusa, a oferta vai ao seguinte.
+  - O aceite marca a consulta pela agenda; um aceite tardio recebe "horário já ocupado".

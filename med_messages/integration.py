@@ -105,12 +105,38 @@ def register_reminders() -> None:
 
 
 def register_answers() -> None:
-    """The reminder's link (#89): the core's public page calls ``answers.answer``."""
+    """The messages' links: a reminder's (#89) calls ``answers.answer``, a waitlist offer's (#90) ``answers.offer``."""
     from skeleton.service_api.public_links import register_public_link
 
     from . import answers, reminders
 
     register_public_link(f"{APP_LABEL}.{reminders.ANSWER_SCOPE}", answers.answer)
+    register_public_link(f"{APP_LABEL}.{reminders.OFFER_SCOPE}", answers.offer)
+
+
+def register_waitlist() -> None:
+    """The freed time offered to the waitlist (#90): the cancellation offers it, a job passes it on."""
+    from skeleton.events.registry import register_consumer
+    from skeleton.jobs.registry import JobType, register_job_type
+
+    from . import waitlist
+
+    register_consumer(
+        "med_scheduling.appointment_cancelled",
+        "med_messages.offer_on_cancelled",
+        waitlist.on_appointment_cancelled,
+        owner_app=APP_LABEL,
+    )
+    register_job_type(
+        JobType(
+            code=waitlist.OFFER_JOB,
+            handler=waitlist.offer_next_job,
+            payload_schema={"message_id": "uuid"},
+            run_as="system",
+            owner_app=APP_LABEL,
+            queue="default",
+        )
+    )
 
 
 def register_all() -> None:
@@ -120,6 +146,7 @@ def register_all() -> None:
 
     register_reminders()
     register_answers()
+    register_waitlist()
     register_patient_data_provider("med_messages.messages", patient_data)
     register_setup_step(SetupStep("med_messages.center", gettext("Mensagens"), "med_messages:setup", setup_done, 60))
     for contribution in contributions():

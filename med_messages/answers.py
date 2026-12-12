@@ -1,4 +1,4 @@
-"""The public page of a reminder's link (#89): the patient confirms or cancels the appointment.
+"""The public pages of the messages' links: confirm or cancel a reminded appointment (#89), take a freed time (#90).
 
 The core checks the link (``/l/<org>/<token>/``: unknown, expired, used or of another organization
 is its neutral page), throttles it and audits it, and calls ``answer`` in ``system_context`` of the
@@ -67,3 +67,58 @@ def answer(visit: PublicLinkVisit) -> PublicLinkPage:
     row.answer, row.answered_at = ACTIONS[action], timezone.now()
     row.save(update_fields={"answer", "answered_at"})
     return _page({**context, "done": row.answer})
+
+
+OFFER_TEMPLATE = "med_messages/public_offer.html"
+OFFER_GONE = gettext_lazy("Esta oferta não vale mais. Você continua na lista de espera.")
+
+
+def offer(visit: PublicLinkVisit) -> PublicLinkPage:
+    """GET: the freed time and the two buttons. POST ``action=accept|decline``: take it or pass it on."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    from .waitlist import offer_next
+
+    row = Message.objects.filter(pk=visit.record_id, link_id=visit.link_id, kind="med_messages.waitlist_offer").first()
+    scheduling = SchedulingService()
+    notice = None
+    if row is not None and row.subject_id and row.waitlist_entry_id and row.subject_starts_at:
+        try:
+            notice = scheduling.appointment_notice(actor=None, appointment_id=row.subject_id)
+        except NotFound:
+            notice = None
+    if notice is None:
+        return PublicLinkPage(OFFER_TEMPLATE, {"closed": gettext("Este link não pode ser usado.")}, status=404)
+    values = services.notice_values(notice)
+    context: dict[str, Any] = {"data": values["data"], "hora": values["hora"], "local": values["local"]}
+    if row.subject_starts_at <= timezone.now():
+        return PublicLinkPage(OFFER_TEMPLATE, {**context, "closed": OFFER_GONE}, status=409)
+    if visit.method != "POST":
+        return PublicLinkPage(OFFER_TEMPLATE, context)
+    action = visit.form.get("action", "")
+    if action == "decline":
+        row.answer, row.answered_at = "declined", timezone.now()
+        row.save(update_fields={"answer", "answered_at"})
+        offer_next(row.subject_id)
+        return PublicLinkPage(OFFER_TEMPLATE, {**context, "done": "declined"})
+    if action != "accept":
+        error = gettext("Escolha aceitar ou recusar o horário.")
+        return PublicLinkPage(OFFER_TEMPLATE, {**context, "error": error}, status=400)
+    try:
+        scheduling.book_from_waitlist_by_patient(
+            actor=None,
+            entry_id=row.waitlist_entry_id,
+            schedule_id=notice.schedule_id,
+            starts_at=row.subject_starts_at,
+        )
+    except Conflict as error:
+        if error.code == "slot_taken":
+            # A refused answer (4xx) changes nothing: the core rolls the visit back and keeps the link.
+            taken = gettext("Este horário já foi ocupado por outro paciente. Você continua na lista de espera.")
+            return PublicLinkPage(OFFER_TEMPLATE, {**context, "closed": taken}, status=409)
+        return PublicLinkPage(OFFER_TEMPLATE, {**context, "closed": OFFER_GONE}, status=409)
+    except (NotFound, Forbidden, InvalidInput):
+        return PublicLinkPage(OFFER_TEMPLATE, {**context, "closed": OFFER_GONE}, status=409)
+    row.answer, row.answered_at = "accepted", timezone.now()
+    row.save(update_fields={"answer", "answered_at"})
+    return PublicLinkPage(OFFER_TEMPLATE, {**context, "done": "accepted"})

@@ -1,0 +1,9 @@
+{% extends "account/base_entrance.html" %}{% load i18n %}{% block head_title %}{% translate "Horário liberado" %}{% endblock %}
+{% block content %}<h1>{% translate "Horário liberado" %}</h1>
+{% if data %}<dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm/6"><dt class="text-muted">{% translate "Data" %}</dt><dd>{{ data }}</dd><dt class="text-muted">{% translate "Hora" %}</dt><dd>{{ hora }}</dd><dt class="text-muted">{% translate "Local" %}</dt><dd>{{ local }}</dd></dl>{% endif %}
+{% if done == "accepted" %}<p class="mt-4 text-sm/6 text-body" role="status">{% translate "Consulta marcada neste horário. Obrigado." %}</p>
+{% elif done == "declined" %}<p class="mt-4 text-sm/6 text-body" role="status">{% translate "Tudo bem. Você continua na lista de espera." %}</p>
+{% elif closed %}<p class="mt-4 text-sm/6 text-body" role="status">{{ closed }}</p>
+{% else %}{% if error %}<p class="mt-4 text-sm/6 text-fg-danger" role="alert">{{ error }}</p>{% endif %}<p class="mt-4 text-sm/6 text-body">{% translate "O primeiro paciente da lista que aceitar fica com o horário." %}</p>
+<form method="post" class="mt-4 flex flex-wrap gap-2">{% csrf_token %}<button type="submit" name="action" value="accept" class="btn btn-primary">{% translate "Quero este horário" %}</button><button type="submit" name="action" value="decline" class="btn btn-secondary">{% translate "Não quero" %}</button></form>{% endif %}
+{% endblock %}

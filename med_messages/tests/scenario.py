@@ -149,7 +149,7 @@ def ready(clinic, settings):
         MessagesService().setup(
             actor=admin, reader_group_ids=(groups["reception"], groups["professionals"]), idempotency_key="center"
         )
-        (template,) = MessagesService().templates(actor=admin)
+        template = next(row for row in MessagesService().templates(actor=admin) if row.kind == "med_messages.reminder")
         rule = MessagesService().add_reminder_rule(
             actor=admin, schedule_id=schedule.sysid, hours_before=48, template_id=template.sysid, idempotency_key="48h"
         )

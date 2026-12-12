@@ -44,6 +44,7 @@ REASONS = {
     "rule_inactive": gettext_lazy("Regra de lembrete desligada"),
     "link_unavailable": gettext_lazy("Sem endereço público para o link"),
     "too_late": gettext_lazy("A consulta começou antes do envio"),
+    "offer_closed": gettext_lazy("O horário não está mais disponível"),
     # The errors of a send that made it fail for good (``backends.ERRORS``).
     "rate_limited": gettext_lazy("Limite de envio do provedor"),
     "invalid_recipient": gettext_lazy("Número ou e-mail recusado pelo provedor"),
@@ -57,6 +58,8 @@ REASONS = {
 ANSWERS = {
     "confirmed": gettext_lazy("Confirmou pelo link"),
     "cancelled": gettext_lazy("Cancelou pelo link"),
+    "accepted": gettext_lazy("Aceitou o horário pelo link"),
+    "declined": gettext_lazy("Recusou o horário pelo link"),
 }
 
 CHANNELS = {
@@ -119,6 +122,14 @@ DEFAULT_TEMPLATES = {
             "Para confirmar ou cancelar: {link}"
         ),
         "medvita_lembrete_consulta",
+    ),
+    "med_messages.waitlist_offer": (
+        gettext_lazy("Vaga liberada padrão"),
+        gettext_lazy(
+            "Abriu um horário em {data}, às {hora}, com {profissional}. Local: {local}. "
+            "Se quiser, responda pelo link; o primeiro que aceitar fica com o horário: {link}"
+        ),
+        "medvita_vaga_liberada",
     ),
 }
 

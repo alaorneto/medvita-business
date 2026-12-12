@@ -22,6 +22,7 @@ from .backends import OutgoingMessage, backend_for
 from .models import Message, MessageCenter, ReminderRule
 
 REMINDER = "med_messages.reminder"
+WAITLIST_OFFER = "med_messages.waitlist_offer"
 SEND_JOB = "med_messages.send"
 # The appointments a reminder may still announce.
 ACTIVE = frozenset({"scheduled", "confirmed"})
@@ -94,10 +95,14 @@ def _enqueue(message: Message, *, attempt: int, run_after: Any) -> None:
 
 
 ANSWER_SCOPE = "answer"
+OFFER_SCOPE = "offer"
 
 
 def _answer_link(message: Message, notice: Any) -> str:
-    """A new single-use link to confirm or cancel (#89), valid until the start; the previous one is revoked.
+    """A new single-use link to answer (#89, #90), valid until the start; the previous one is revoked.
+
+    A reminder's link confirms or cancels (scope ``answer``); a waitlist offer's accepts or declines
+    the freed time (scope ``offer``).
 
     Each attempt issues its own link, since the core returns the token only once; the link of a
     failed attempt never reached the patient. Returns the URL, or "" without a public address.
@@ -112,7 +117,7 @@ def _answer_link(message: Message, notice: Any) -> str:
             pass
     issued = links.issue(
         actor=None,
-        scope=ANSWER_SCOPE,
+        scope=OFFER_SCOPE if message.kind == WAITLIST_OFFER else ANSWER_SCOPE,
         table_key="med_messages.message",
         record_id=message.pk,
         expires_at=notice.starts_at,
@@ -203,8 +208,27 @@ def plan(appointment_id: UUID) -> int:
     return planned
 
 
+def _stale(row: Message, notice: Any, now: Any) -> str:
+    """Why the subject of the message no longer stands, read right before the send; "" when it does."""
+    if row.kind == WAITLIST_OFFER:
+        from .waitlist import still_offered
+
+        if notice is None or notice.starts_at <= now:
+            return "too_late"
+        return "" if still_offered(row) else "offer_closed"
+    if notice is None or notice.status not in ACTIVE:
+        return "appointment_cancelled"
+    if notice.starts_at != row.subject_starts_at:
+        return "rescheduled"
+    if notice.starts_at <= now:
+        return "too_late"
+    if row.rule is not None and not row.rule.is_active:
+        return "rule_inactive"
+    return ""
+
+
 def send(message_id: UUID) -> str:
-    """Send one queued reminder, deciding again: the appointment, the rule and the patient's consent.
+    """Send one queued reminder or waitlist offer, deciding again: its subject and the patient's consent.
 
     Returns the situation of the message afterwards. A transient error of the provider tries again
     later, up to ``services.MAX_ATTEMPTS``; any other fails the message for good and gives back its
@@ -219,17 +243,9 @@ def send(message_id: UUID) -> str:
     if row.send_at is not None and row.send_at - EARLY > now:
         return row.status
     notice = _notice(row.subject_id) if row.subject_id else None
-    if notice is None or notice.status not in ACTIVE:
-        _close(row, Message.Status.CANCELLED, "appointment_cancelled")
-        return row.status
-    if notice.starts_at != row.subject_starts_at:
-        _close(row, Message.Status.CANCELLED, "rescheduled")
-        return row.status
-    if notice.starts_at <= now:
-        _close(row, Message.Status.CANCELLED, "too_late")
-        return row.status
-    if row.rule is not None and not row.rule.is_active:
-        _close(row, Message.Status.CANCELLED, "rule_inactive")
+    stale = _stale(row, notice, now)
+    if stale:
+        _close(row, Message.Status.CANCELLED, stale)
         return row.status
     try:
         contact = _contact(row.patient_id)

@@ -104,6 +104,10 @@
       {
         "scope": "answer",
         "label": "Confirmar ou cancelar a consulta"
+      },
+      {
+        "scope": "offer",
+        "label": "Aceitar o horário liberado"
       }
     ],
     "secret_fields": [
