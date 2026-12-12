@@ -7,6 +7,8 @@ situation of a message, so that the same rule holds when a message is queued and
 
 from __future__ import annotations
 
+import re
+from datetime import datetime, timedelta
 from typing import Any
 
 from django.utils.translation import gettext_lazy
@@ -33,6 +35,20 @@ REASONS = {
     "no_consent": gettext_lazy("Sem consentimento de contato"),
     "guardian_required": gettext_lazy("Sem responsável legal"),
     "no_channel": gettext_lazy("Sem contato no canal preferido"),
+    # The app's own reasons (#88).
+    "channel_unavailable": gettext_lazy("Canal sem envio automático"),
+    "not_connected": gettext_lazy("WhatsApp da clínica não conectado"),
+    "quota_exceeded": gettext_lazy("Limite de mensagens do plano"),
+    "rescheduled": gettext_lazy("Consulta remarcada"),
+    "appointment_cancelled": gettext_lazy("Consulta cancelada"),
+    "rule_inactive": gettext_lazy("Regra de lembrete desligada"),
+    # The errors of a send that made it fail for good (``backends.ERRORS``).
+    "rate_limited": gettext_lazy("Limite de envio do provedor"),
+    "invalid_recipient": gettext_lazy("Número ou e-mail recusado pelo provedor"),
+    "template_rejected": gettext_lazy("Modelo recusado pelo WhatsApp"),
+    "outside_window": gettext_lazy("Fora da janela de 24 horas"),
+    "provider_error": gettext_lazy("Erro do provedor"),
+    "network_error": gettext_lazy("Falha de rede"),
 }
 
 CHANNELS = {
@@ -71,3 +87,81 @@ def recheck(message: Any, contact: Any) -> bool:
     message.status, message.reason = status, reason
     message.save(update_fields={"status", "reason"})
     return True
+
+
+# ------------------------------------------------------------------------------------ templates (#88)
+
+# The only placeholders a template may use: when, where and with whom. Never the patient, the kind of
+# appointment, a procedure or a diagnosis (``docs/spec.md``).
+PLACEHOLDERS = {
+    "data": gettext_lazy("data da consulta"),
+    "hora": gettext_lazy("hora da consulta"),
+    "local": gettext_lazy("clínica e endereço, ou teleconsulta"),
+    "profissional": gettext_lazy("nome do profissional"),
+}
+_FIELD = re.compile(r"\{([^{}]*)\}")
+
+# The template every center starts with, per kind, and the Meta template it goes as on WhatsApp.
+DEFAULT_TEMPLATES = {
+    "med_messages.reminder": (
+        gettext_lazy("Lembrete padrão"),
+        gettext_lazy("Lembrete: você tem consulta em {data}, às {hora}, com {profissional}. Local: {local}."),
+        "medvita_lembrete_consulta",
+    ),
+}
+
+# How many hours before the start a reminder may go: from one hour to a week.
+REMINDER_HOURS = (1, 168)
+# A send tries again after a transient error, up to these attempts, then fails for good.
+MAX_ATTEMPTS = 5
+RETRY_MINUTES = (5, 15, 60, 180)
+# Errors of a send worth trying again; any other is final (``backends.ERRORS``).
+TRANSIENT_ERRORS = frozenset({"rate_limited", "provider_error", "network_error"})
+
+
+def template_fields(body: str) -> tuple[str, ...]:
+    """The placeholders of ``body``, in order, repeated ones once; ``ValueError`` names what is not allowed."""
+    if not isinstance(body, str) or not body.strip():
+        raise ValueError("empty")
+    found = _FIELD.findall(body)
+    outside = _FIELD.sub("", body)
+    if "{" in outside or "}" in outside:
+        raise ValueError("unbalanced")
+    unknown = sorted({name for name in found if name not in PLACEHOLDERS})
+    if unknown:
+        raise ValueError(",".join(unknown))
+    return tuple(dict.fromkeys(found))
+
+
+def notice_values(notice: Any) -> dict[str, str]:
+    """The placeholder values of an appointment, in the clinic's time zone; never the kind of appointment."""
+    from zoneinfo import ZoneInfo
+
+    local = notice.starts_at.astimezone(ZoneInfo(notice.timezone or "America/Sao_Paulo"))
+    if notice.modality == "telehealth":
+        place = str(gettext_lazy("Teleconsulta"))
+    else:
+        city = "/".join(part for part in (notice.clinic_city, notice.clinic_state) if part)
+        place = ", ".join(part for part in (notice.clinic_name, notice.clinic_address, city) if part)
+    return {
+        "data": local.strftime("%d/%m/%Y"),
+        "hora": local.strftime("%H:%M"),
+        "local": place,
+        "profissional": notice.professional_name,
+    }
+
+
+def render(body: str, values: dict[str, str]) -> tuple[str, tuple[str, ...]]:
+    """The text of ``body`` filled in and the values of its placeholders, in order (the WhatsApp variables)."""
+    fields = template_fields(body)
+    text = _FIELD.sub(lambda match: values[match.group(1)], body)
+    return text, tuple(values[name] for name in fields)
+
+
+def send_time(starts_at: datetime, hours_before: int) -> datetime:
+    return starts_at - timedelta(hours=hours_before)
+
+
+def retry_delay(attempts: int) -> timedelta:
+    """How long until the next try after ``attempts`` failed ones."""
+    return timedelta(minutes=RETRY_MINUTES[min(attempts, len(RETRY_MINUTES)) - 1])

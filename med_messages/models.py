@@ -2,8 +2,9 @@
 
 The center is the app's only container; a message derives from it (``access_parent``). A message
 keeps who it is for (the patient, by a ``PROTECT`` foreign key read only through ``PatientService``),
-what it is (``kind``) and its situation, never the phone, the e-mail or the text: the contact is read
-from Medvita Core when the message is decided and again when it is sent (``docs/spec.md``).
+what it is (``kind``) and its situation, never the phone, the e-mail or the filled-in text: the contact
+is read from Medvita Core when the message is decided and again when it is sent (``docs/spec.md``).
+The templates and the reminder rules of each schedule (#88) derive from the center too.
 """
 
 from __future__ import annotations
@@ -19,9 +20,61 @@ class MessageCenter(SecuredRecord):
     """The messages of the organization: one center per organization, made by the setup."""
 
     name = models.CharField(max_length=120)
+    # The clinic's WhatsApp number at Meta (#88): identifiers, not secrets; the token is an app secret.
+    whatsapp_phone_number_id = models.CharField(max_length=40, blank=True)
+    whatsapp_business_account_id = models.CharField(max_length=40, blank=True)
 
     class Meta(SecuredRecord.Meta):
         ordering = ("created_at", "sysid")
+
+
+class MessageTemplate(OrganizationRecord):
+    """The text of a kind of message (#88): only the placeholders of ``services.PLACEHOLDERS``.
+
+    The e-mail goes with the text filled in; the WhatsApp goes as the approved Meta template
+    ``whatsapp_template``, with the placeholders as its variables, in the order they appear.
+    """
+
+    center = models.ForeignKey(MessageCenter, on_delete=models.PROTECT, related_name="+")
+    kind = models.CharField(max_length=60)
+    name = models.CharField(max_length=120)
+    body = models.TextField(max_length=1000)
+    whatsapp_template = models.CharField(max_length=120)
+    immutable_fields = ("center_id", "kind")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "kind", "name"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_messages_one_template_name_per_kind",
+            ),
+        ]
+        ordering = ("kind", "name", "sysid")
+
+
+class ReminderRule(OrganizationRecord):
+    """When a schedule reminds its appointments (#88): ``hours_before`` the start, with a template."""
+
+    center = models.ForeignKey(MessageCenter, on_delete=models.PROTECT, related_name="+")
+    schedule = models.ForeignKey("med_scheduling.Schedule", on_delete=models.PROTECT, related_name="+")
+    hours_before = models.PositiveIntegerField()
+    template = models.ForeignKey(MessageTemplate, on_delete=models.PROTECT, related_name="+")
+    is_active = models.BooleanField(default=True)
+    immutable_fields = ("center_id", "schedule_id", "hours_before")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "schedule", "hours_before"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_messages_one_rule_per_schedule_and_time",
+            ),
+            models.CheckConstraint(
+                condition=Q(hours_before__gte=1, hours_before__lte=168), name="med_messages_rule_hours_range"
+            ),
+        ]
+        ordering = ("schedule", "-hours_before", "sysid")
 
 
 class Message(OrganizationRecord):
@@ -34,6 +87,7 @@ class Message(OrganizationRecord):
         DELIVERED = "delivered", gettext_lazy("Entregue")
         READ = "read", gettext_lazy("Lida")
         FAILED = "failed", gettext_lazy("Falhou")
+        CANCELLED = "cancelled", gettext_lazy("Cancelada")
 
     center = models.ForeignKey(MessageCenter, on_delete=models.PROTECT, related_name="+")
     patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
@@ -49,7 +103,27 @@ class Message(OrganizationRecord):
     # The record of another app the message is about (an appointment), by ``sysid`` only.
     subject_id = models.UUIDField(null=True, blank=True)
     idempotency_key = models.CharField(max_length=200)
-    immutable_fields = ("center_id", "patient_id", "kind", "purpose", "subject_id", "idempotency_key")
+    # The reminder (#88): the rule and template that made it, the start it announces and when it goes.
+    rule = models.ForeignKey(ReminderRule, on_delete=models.PROTECT, related_name="+", null=True, blank=True)
+    template = models.ForeignKey(MessageTemplate, on_delete=models.PROTECT, related_name="+", null=True, blank=True)
+    subject_starts_at = models.DateTimeField(null=True, blank=True)
+    send_at = models.DateTimeField(null=True, blank=True)
+    # The send: when, the provider's id of the message and the attempts; the error is a code.
+    sent_at = models.DateTimeField(null=True, blank=True)
+    provider_id = models.CharField(max_length=120, blank=True)
+    attempts = models.PositiveIntegerField(default=0)
+    last_error = models.CharField(max_length=40, blank=True)
+    immutable_fields = (
+        "center_id",
+        "patient_id",
+        "kind",
+        "purpose",
+        "subject_id",
+        "idempotency_key",
+        "rule_id",
+        "template_id",
+        "subject_starts_at",
+    )
 
     class Meta(OrganizationRecord.Meta):
         constraints = OrganizationRecord.Meta.constraints + [
@@ -62,5 +136,6 @@ class Message(OrganizationRecord):
         indexes = [
             models.Index(fields=("organization", "patient", "created_at"), name="med_msg_patient"),
             models.Index(fields=("organization", "status"), name="med_msg_status"),
+            models.Index(fields=("organization", "subject_id"), name="med_msg_subject"),
         ]
         ordering = ("-created_at", "sysid")

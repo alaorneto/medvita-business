@@ -12,14 +12,22 @@
 | `queue(*, actor, patient_id, kind, idempotency_key, subject_id) -> MessageInfo` | Grava a mensagem, na fila ou "não enviada", pela decisão do Medvita Core; só sistema |
 | `recheck(*, actor, message_id) -> MessageInfo` | Decide de novo uma mensagem na fila, logo antes do envio; só sistema |
 | `patient_messages(*, actor, patient_id) -> tuple[MessageInfo, ...]` | As últimas 100 mensagens do paciente, para a aba |
+| `connect_whatsapp(*, actor, phone_number_id, business_account_id, expected_revision) -> CenterInfo` | Grava os identificadores do número da clínica na Meta; vazios desligam o WhatsApp |
+| `templates(*, actor) -> tuple[TemplateInfo, ...]` | Os modelos da central |
+| `create_template(*, actor, kind, name, body, whatsapp_template, idempotency_key) -> TemplateInfo` | Novo modelo; recusa marcador fora da lista |
+| `update_template(*, actor, template_id, name, body, whatsapp_template, expected_revision) -> TemplateInfo` | Altera um modelo |
+| `reminder_rules(*, actor) -> tuple[ReminderRuleInfo, ...]` | As regras de lembrete de todas as agendas |
+| `add_reminder_rule(*, actor, schedule_id, hours_before, template_id, idempotency_key) -> ReminderRuleInfo` | Lembrete de uma agenda, de 1 a 168 horas antes |
+| `set_reminder_rule(*, actor, rule_id, is_active, template_id, expected_revision) -> ReminderRuleInfo` | Liga, desliga ou troca o modelo de uma regra |
 
 ## DTOs
 
-`CenterInfo` e `MessageInfo`, congelados, com datas em UTC. `MessageInfo` traz o tipo, a finalidade, o canal, a situação e o motivo em código; nunca o contato nem o texto.
+`CenterInfo`, `MessageInfo`, `TemplateInfo` e `ReminderRuleInfo`, congelados, com datas em UTC. `MessageInfo` traz o tipo, a finalidade, o canal, a situação, o motivo em código e, no lembrete, a hora de saída e a de envio; nunca o contato nem o texto. `CenterInfo` traz os identificadores da Meta, nunca o token.
 
 ## Pontos de extensão usados
 
-- **Medvita Core:** `PatientService.contact_for` (finalidade `med_patients.contact`) e `PatientService.header`.
+- **Medvita Core:** `PatientService.contact_for` (finalidade `med_patients.contact`), `PatientService.header`, `SchedulingService.appointment_notice` e `SchedulingService.schedule`; os eventos `med_scheduling.appointment_booked`, `appointment_rescheduled` e `appointment_cancelled`.
+- **Núcleo:** `JobService` (job `med_messages.send`), `OutboundService` (só `graph.facebook.com`), `AppSecretService` (`whatsapp_token`), `MailService` e `BillingService` com os medidores `med_messages.whatsapp_utility`, `med_messages.email` e `med_messages.sms`.
 - **Registries de `med_patients`:**
   - `register_setup_step("med_messages.center", order 60)`;
   - `register_patient_data_provider("med_messages.messages")`.

@@ -20,7 +20,7 @@ class MedMessagesConfig(AppConfig):
         from skeleton.system.registry import TableSpec, register
 
         from .integration import register_all
-        from .models import Message, MessageCenter
+        from .models import Message, MessageCenter, MessageTemplate, ReminderRule
 
         register_app(AppManifest.from_json(Path(self.path) / "manifest.json", app_config=self))
         register(
@@ -28,9 +28,25 @@ class MedMessagesConfig(AppConfig):
                 model=MessageCenter,
                 description=gettext_lazy("A central das mensagens aos pacientes da organização."),
                 label=gettext_lazy("Central de mensagens"),
-                read_fields=("name", "owner", "visibility"),
+                read_fields=("name", "owner", "visibility", "whatsapp_phone_number_id", "whatsapp_business_account_id"),
                 write_fields=(),
                 expose_api=True,
+            )
+        )
+        register(
+            TableSpec(
+                model=MessageTemplate,
+                description=gettext_lazy("Textos das mensagens, só com data, hora, local e profissional."),
+                read_fields=("center", "kind", "name", "body", "whatsapp_template"),
+                access_parent="center",
+            )
+        )
+        register(
+            TableSpec(
+                model=ReminderRule,
+                description=gettext_lazy("Quando cada agenda lembra as consultas, e com qual modelo."),
+                read_fields=("center", "schedule", "hours_before", "template", "is_active"),
+                access_parent="center",
             )
         )
         register(
@@ -46,6 +62,13 @@ class MedMessagesConfig(AppConfig):
                     "status",
                     "reason",
                     "subject_id",
+                    "rule",
+                    "template",
+                    "subject_starts_at",
+                    "send_at",
+                    "sent_at",
+                    "attempts",
+                    "last_error",
                 ),
                 access_parent="center",
             )

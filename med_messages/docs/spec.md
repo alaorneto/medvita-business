@@ -9,7 +9,9 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 **Tabelas.**
 
 - `MessageCenter`: contêiner, um por organização.
-- `Message`: uma mensagem a um paciente, derivada da central. Guarda o paciente, o tipo, a finalidade de consentimento lida, o canal, a situação, o motivo em código e o `sysid` do registro de origem (a consulta). Nunca guarda telefone, e-mail, nome nem texto.
+- `Message`: uma mensagem a um paciente, derivada da central. Guarda o paciente, o tipo, a finalidade de consentimento lida, o canal, a situação, o motivo em código e o `sysid` do registro de origem (a consulta). No lembrete, guarda também a regra, o modelo, o início da consulta lido, a hora de saída, a hora em que saiu, o id do provedor e as tentativas. Nunca guarda telefone, e-mail, nome nem texto.
+- `MessageTemplate`: um modelo de texto por tipo de mensagem, com o nome do modelo aprovado no WhatsApp. O `setup` cria o "Lembrete padrão".
+- `ReminderRule`: o lembrete de uma agenda, `hours_before` (1 a 168) antes do início, com um modelo de lembrete. Uma regra por agenda e horas.
 
 **Quem decide se a mensagem sai (#87).** Não a app: a cada mensagem, `PatientService.contact_for` com a finalidade `med_patients.contact` do Medvita Core.
 
@@ -18,11 +20,22 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 - Com tudo certo, a mensagem entra "Na fila" com o canal. O envio (#88) chama `recheck` logo antes do provedor: uma revogação depois da fila também vale.
 - O telefone e o e-mail são lidos de novo a cada envio e nunca copiados.
 
+**Lembrete das consultas (#88).**
+
+- **Quando.** Os eventos `appointment_booked` e `appointment_rescheduled` da agenda planejam um lembrete por regra ativa da agenda, para `início − horas`. Hora de saída já passada não gera lembrete. A chave `reminder:<consulta>:<regra>:<início>` torna o evento repetido inofensivo.
+- **Remarcação e cancelamento.** Remarcar cancela o lembrete do horário antigo (`cancelled`, `rescheduled`) e planeja o do novo. `appointment_cancelled` cancela os da consulta (`appointment_cancelled`). Na hora do envio, a consulta é lida de novo: horário mudado, consulta fora de marcada ou confirmada, ou regra desligada cancelam a mensagem.
+- **O que sai.** Só os marcadores `{data}`, `{hora}`, `{local}` e `{profissional}`, na hora local da clínica. `{local}` é o nome e o endereço da clínica ou "Teleconsulta". O tipo de atendimento nunca é marcador, nem o rótulo de um tipo discreto. Modelo com outro marcador é recusado.
+- **Canal.** WhatsApp pela Cloud API da Meta (modelo de utilidade aprovado, variáveis na ordem dos marcadores) ou e-mail pelo `MailService` do núcleo. Telefone e SMS não têm envio automático: a mensagem fica "Não enviada" com `channel_unavailable`.
+- **Envio.** Um job do núcleo (`med_messages.send`) por mensagem, na hora de saída, com idempotência pelo `sysid` da mensagem. Antes do provedor, o consentimento e o contato são lidos de novo (`contact_for`). Erro passageiro (`rate_limited`, `provider_error`, `network_error`) tenta de novo em 5, 15, 60 e 180 minutos, até 5 tentativas. Erro final deixa "Falhou" com o código.
+- **Cobrança.** O consumo (`med_messages.whatsapp_utility`, `med_messages.email`) é registrado na transação que enfileira. Cota esgotada deixa "Não enviada" com `quota_exceeded`. Falha final ou cancelamento devolvem o consumo.
+- **WhatsApp da clínica.** O administrador grava o identificador do número e o da conta na Meta em Configurações › Mensagens, e o token em Configurações › Apps › Mensagens (segredo `whatsapp_token`, cifrado, só escrita). Sem eles, a mensagem falha com `not_connected`. O cadastro do número pela Meta (Embedded Signup) e a criação dos modelos lá ficam fora desta versão.
+
 **Acesso.**
 
 - **Central.** O passo "Mensagens" do assistente de configuração cria a central e dá leitura aos grupos escolhidos. Vêm marcados os dos perfis Recepção, Médico e Profissional de saúde, que o manifesto alcança pela tabela da central.
 - **Histórico.** A aba "Mensagens" da página do paciente pede a leitura da central e do cadastro do paciente. É só leitura.
 - **Fila.** `queue` e `recheck` são tarefas do sistema (`actor=None` em `system_context`, num job ou consumidor): uma pessoa é recusada, até o administrador.
+- **Configuração.** Configurações › Mensagens (só administrador da organização) e os métodos de modelo, regra e WhatsApp pedem alteração na central. A regra pede também a leitura da agenda.
 
 **Situações.**
 
@@ -30,7 +43,10 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 |---|---|
 | Na fila (`queued`) | O Medvita Core deixou a mensagem sair |
 | Não enviada (`blocked`) | O Medvita Core recusou; `reason` diz por quê |
-| Enviada, Entregue, Lida, Falhou | O envio e os eventos do provedor (#88) |
+| Cancelada (`cancelled`) | A consulta foi remarcada ou cancelada, ou a regra desligada, antes do envio |
+| Enviada (`sent`) | O provedor aceitou; guarda a hora e o id do provedor |
+| Falhou (`failed`) | Erro final do provedor ou tentativas esgotadas; `reason` diz o código |
+| Entregue, Lida | Os eventos do provedor, com o recebimento (#120) |
 
 Nada é apagado fisicamente.
 
@@ -38,6 +54,7 @@ Nada é apagado fisicamente.
 
 - Encaixe `med_patients.tabs`: a aba "Mensagens" (`med_messages.history_tab`, ordem 60, depois das abas do cadastro).
 - `register_setup_step("med_messages.center", ordem 60)` e `register_patient_data_provider("med_messages.messages")`, com a contagem por situação no relatório do titular.
+- Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token` e a tela de administração "Mensagens".
 
 ## Acceptance
 
@@ -48,3 +65,10 @@ Nada é apagado fisicamente.
   - Revogado o consentimento, as mensagens seguintes ficam "Não enviada", e a que já estava na fila passa a "Não enviada" no `recheck`.
 - **Fila.** Uma pessoa não enfileira nem reconfere; a mesma chave devolve a mesma mensagem, sem decidir de novo.
 - **Histórico.** A aba aparece para quem lê a central e o paciente, não mostra telefone nem e-mail, e some para quem não lê a central ou é de outra organização.
+- **Lembrete (#88).**
+  - Consulta marcada numa agenda com regra de 48 horas recebe um lembrete na fila para 48 horas antes; ele sai na hora, uma vez, pelo canal preferido.
+  - Consulta remarcada nunca recebe o lembrete do horário antigo: ele fica "Cancelada" e o novo horário ganha o seu.
+  - Consulta cancelada, regra desligada ou consentimento revogado depois da fila: nada sai.
+  - Modelo com marcador fora de `{data}`, `{hora}`, `{local}` e `{profissional}` é recusado.
+  - Nenhuma mensagem leva o tipo de atendimento, mesmo discreto, nem diagnóstico.
+  - Erro passageiro do provedor tenta de novo; erro final deixa "Falhou" com o código.

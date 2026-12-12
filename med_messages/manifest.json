@@ -70,11 +70,43 @@
         ]
       }
     ],
+    "administration": {
+      "configuration_sections": [],
+      "screens": [
+        {
+          "id": "settings",
+          "kind": "custom",
+          "label": "Mensagens",
+          "order": 30,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_messages:settings"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
+    },
     "configuration_fields": [],
     "default_enabled": false,
     "documentation_root": "docs",
     "model_ui": [],
     "navigation": [],
+    "outbound_hosts": [
+      "graph.facebook.com"
+    ],
+    "secret_fields": [
+      {
+        "name": "whatsapp_token",
+        "label": "Token do WhatsApp",
+        "help_text": "Token de usuário de sistema da conta do WhatsApp da clínica na Meta. Fica cifrado e nunca aparece de novo."
+      }
+    ],
     "service_api": {
       "classes": [
         "MessagesService"

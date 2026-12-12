@@ -35,14 +35,14 @@ from skeleton.service_api import (
 )
 
 from . import services
-from .models import Message, MessageCenter
+from .models import Message, MessageCenter, MessageTemplate, ReminderRule
 
 APP_LABEL = "med_messages"
 CENTER_TABLE = "med_messages.messagecenter"
 HISTORY_LIMIT = 100
 _KEY = re.compile(r"^[A-Za-z0-9:._-]{1,200}$")
 
-__all__ = ["CenterInfo", "MessageInfo", "MessagesService"]
+__all__ = ["CenterInfo", "MessageInfo", "MessagesService", "ReminderRuleInfo", "TemplateInfo"]
 
 
 # --------------------------------------------------------------------------------------- DTOs
@@ -53,6 +53,28 @@ class CenterInfo:
     sysid: UUID
     name: str
     writable: bool
+    revision: int
+    whatsapp_phone_number_id: str = ""
+    whatsapp_business_account_id: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateInfo:
+    sysid: UUID
+    kind: str
+    name: str
+    body: str
+    whatsapp_template: str
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class ReminderRuleInfo:
+    sysid: UUID
+    schedule_id: UUID
+    hours_before: int
+    template_id: UUID
+    is_active: bool
     revision: int
 
 
@@ -70,6 +92,8 @@ class MessageInfo:
     subject_id: UUID | None
     created_at: datetime
     revision: int
+    send_at: datetime | None = None
+    sent_at: datetime | None = None
 
 
 def message_info(row: Message) -> MessageInfo:
@@ -84,7 +108,28 @@ def message_info(row: Message) -> MessageInfo:
         row.subject_id,
         as_utc(row.created_at),
         row.revision,
+        as_utc(row.send_at) if row.send_at else None,
+        as_utc(row.sent_at) if row.sent_at else None,
     )
+
+
+def center_info(center: MessageCenter, writable: bool) -> CenterInfo:
+    return CenterInfo(
+        center.pk,
+        center.name,
+        writable,
+        center.revision,
+        center.whatsapp_phone_number_id,
+        center.whatsapp_business_account_id,
+    )
+
+
+def template_info(row: MessageTemplate) -> TemplateInfo:
+    return TemplateInfo(row.pk, row.kind, row.name, row.body, row.whatsapp_template, row.revision)
+
+
+def rule_info(row: ReminderRule) -> ReminderRuleInfo:
+    return ReminderRuleInfo(row.pk, row.schedule_id, row.hours_before, row.template_id, row.is_active, row.revision)
 
 
 # ------------------------------------------------------------------------------------ helpers
@@ -103,15 +148,61 @@ def _center(actor: Any, *, write: bool = False) -> MessageCenter:
     from skeleton.access.policies import authorized_queryset
 
     try:
-        found = authorized_queryset(MessageCenter, user=actor, action="update" if write else "read").first()
-        if found is None and write and authorized_queryset(MessageCenter, user=actor, action="read").exists():
-            raise Forbidden()
+        found = authorized_queryset(MessageCenter, user=actor, action="read").first()
     except PermissionDenied:
         # Without the table permission (a profile the manifest does not reach), the center does not exist.
         raise NotFound() from None
     if found is None:
         raise NotFound()
-    return found
+    if not write:
+        return found
+    try:
+        writable = authorized_queryset(MessageCenter, user=actor, action="update").filter(pk=found.pk).first()
+    except PermissionDenied:
+        writable = None
+    if writable is None:
+        raise Forbidden()
+    return writable
+
+
+_META_ID = re.compile(r"^[0-9]{5,30}$")
+_WHATSAPP_TEMPLATE = re.compile(r"^[a-z0-9_]{1,120}$")
+
+
+def _revision(row: Any, expected: object) -> None:
+    if type(expected) is not int or expected != row.revision:
+        raise Conflict("stale_revision")
+
+
+def _fill_template(row: MessageTemplate, *, name: object, body: object, whatsapp_template: object) -> None:
+    errors: dict[str, list[str]] = {}
+    if not isinstance(name, str) or not name.strip() or len(name) > 120:
+        errors["name"] = [gettext("Informe um nome de até 120 caracteres.")]
+    if not isinstance(body, str) or len(body) > 1000:
+        errors["body"] = [gettext("Escreva um texto de até 1000 caracteres.")]
+    else:
+        try:
+            services.template_fields(body)
+        except ValueError as error:
+            text = {
+                "empty": gettext("Escreva o texto da mensagem."),
+                "unbalanced": gettext("Feche cada marcador com chaves, como {data}."),
+            }.get(str(error), gettext("Use só os marcadores {data}, {hora}, {local} e {profissional}."))
+            errors["body"] = [text]
+    if not isinstance(whatsapp_template, str) or not _WHATSAPP_TEMPLATE.match(whatsapp_template):
+        errors["whatsapp_template"] = [gettext("Use letras minúsculas, números e sublinhado.")]
+    if errors:
+        raise InvalidInput(errors)
+    row.name, row.body, row.whatsapp_template = name.strip(), body, whatsapp_template
+
+
+def _save_unique(row: Any, conflict: str) -> None:
+    """Save ``row``; the unique constraint that a concurrent save won (checked before) is ``conflict``."""
+    try:
+        with transaction.atomic():
+            row.save()
+    except IntegrityError:
+        raise Conflict(conflict) from None
 
 
 def _system_only(actor: Any) -> None:
@@ -164,7 +255,7 @@ class MessagesService(ServiceAPI):
         if existing is not None:
             if existing.pk != sysid:
                 raise Conflict("already_set_up")
-            return CenterInfo(existing.pk, existing.name, True, existing.revision)
+            return center_info(existing, True)
         center = MessageCenter(
             sysid=sysid,
             organization_id=organization,
@@ -173,11 +264,20 @@ class MessagesService(ServiceAPI):
             name=gettext("Mensagens"),
         )
         center.save()
+        for kind, (name, body, whatsapp) in services.DEFAULT_TEMPLATES.items():
+            MessageTemplate(
+                organization_id=organization,
+                center=center,
+                kind=kind,
+                name=str(name),
+                body=str(body),
+                whatsapp_template=whatsapp,
+            ).save()
         for group in groups:
             access.grant_record_access(
                 actor=actor, table_key=CENTER_TABLE, record_id=center.pk, action="read", group_id=group
             )
-        return CenterInfo(center.pk, center.name, True, center.revision)
+        return center_info(center, True)
 
     @service_method(read_only=True, since="0.1.0")
     def center(self, *, actor: Any) -> CenterInfo:
@@ -191,7 +291,7 @@ class MessagesService(ServiceAPI):
 
         center = _center(actor)
         writable = authorized_queryset(MessageCenter, user=actor, action="update").filter(pk=center.pk).exists()
-        return CenterInfo(center.pk, center.name, writable, center.revision)
+        return center_info(center, writable)
 
     @service_method(read_only=True, since="0.1.0")
     def is_set_up(self, *, actor: Any) -> bool:
@@ -297,3 +397,175 @@ class MessagesService(ServiceAPI):
             raise NotFound() from None
         rows = authorized_queryset(Message, user=actor, action="read").filter(center=center, patient_id=patient)
         return tuple(message_info(row) for row in rows.order_by("-created_at", "sysid")[:HISTORY_LIMIT])
+
+    # ---------------------------------------------------------------- WhatsApp, templates and rules (#88)
+
+    @service_method(read_only=False, since="0.1.0")
+    def connect_whatsapp(
+        self, *, actor: Any, phone_number_id: str, business_account_id: str, expected_revision: int
+    ) -> CenterInfo:
+        """Record the clinic's WhatsApp number at Meta; the token is the app secret ``whatsapp_token``.
+
+        Autorização: alteração na central.
+        Erros: NotFound; Forbidden se só lê; InvalidInput para identificador que não é só dígitos;
+        Conflict("stale_revision").
+        Efeitos: grava os identificadores (vazios desligam o WhatsApp). Nada é chamado na Meta.
+        """
+        center = _center(actor, write=True)
+        values = {"phone_number_id": phone_number_id, "business_account_id": business_account_id}
+        errors = {
+            name: [gettext("Use só os dígitos do identificador da Meta.")]
+            for name, value in values.items()
+            if not isinstance(value, str) or (value and not _META_ID.match(value))
+        }
+        if errors:
+            raise InvalidInput(errors)
+        _revision(center, expected_revision)
+        center.whatsapp_phone_number_id, center.whatsapp_business_account_id = phone_number_id, business_account_id
+        center.save(update_fields={"whatsapp_phone_number_id", "whatsapp_business_account_id"})
+        return center_info(center, True)
+
+    @service_method(read_only=True, since="0.1.0")
+    def templates(self, *, actor: Any) -> tuple[TemplateInfo, ...]:
+        """The message templates of the center.
+
+        Autorização: leitura da central.
+        Erros: NotFound sem central legível.
+        Efeitos: nenhum.
+        """
+        center = _center(actor)
+        return tuple(template_info(row) for row in MessageTemplate.objects.filter(center=center))
+
+    @service_method(read_only=False, since="0.1.0")
+    def create_template(
+        self, *, actor: Any, kind: str, name: str, body: str, whatsapp_template: str, idempotency_key: str
+    ) -> TemplateInfo:
+        """Add a template of a kind of message.
+
+        Autorização: alteração na central.
+        Erros: NotFound; Forbidden se só lê; InvalidInput para tipo desconhecido, nome vazio, texto
+        com marcador fora de ``{data}``, ``{hora}``, ``{local}`` e ``{profissional}`` ou nome de modelo
+        do WhatsApp inválido; Conflict("template_exists") para o mesmo nome no mesmo tipo.
+        Efeitos: grava o modelo; a mesma chave devolve o já criado.
+        """
+        center = _center(actor, write=True)
+        _key(idempotency_key)
+        sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-messages:template:{center.pk}:{idempotency_key}")
+        existing = MessageTemplate.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return template_info(existing)
+        if not isinstance(kind, str) or kind not in services.KINDS:
+            raise InvalidInput({"kind": [gettext("Tipo de mensagem desconhecido.")]})
+        row = MessageTemplate(organization_id=center.organization_id, center=center, kind=kind, sysid=sysid)
+        _fill_template(row, name=name, body=body, whatsapp_template=whatsapp_template)
+        if MessageTemplate.objects.filter(center=center, kind=kind, name=row.name).exists():
+            raise Conflict("template_exists")
+        _save_unique(row, "template_exists")
+        return template_info(row)
+
+    @service_method(read_only=False, since="0.1.0")
+    def update_template(
+        self, *, actor: Any, template_id: UUID, name: str, body: str, whatsapp_template: str, expected_revision: int
+    ) -> TemplateInfo:
+        """Change the name, the text or the WhatsApp template of a template; the queued reminders use the new text.
+
+        Autorização: alteração na central.
+        Erros: NotFound; Forbidden se só lê; InvalidInput como em ``create_template``;
+        Conflict("stale_revision"), Conflict("template_exists").
+        Efeitos: grava o modelo.
+        """
+        center = _center(actor, write=True)
+        row = MessageTemplate.objects.filter(center=center, pk=as_uuid(template_id, field="template_id")).first()
+        if row is None:
+            raise NotFound()
+        _revision(row, expected_revision)
+        _fill_template(row, name=name, body=body, whatsapp_template=whatsapp_template)
+        if MessageTemplate.objects.filter(center=center, kind=row.kind, name=row.name).exclude(pk=row.pk).exists():
+            raise Conflict("template_exists")
+        _save_unique(row, "template_exists")
+        return template_info(row)
+
+    @service_method(read_only=True, since="0.1.0")
+    def reminder_rules(self, *, actor: Any) -> tuple[ReminderRuleInfo, ...]:
+        """The reminder rules of every schedule, the earliest reminder first.
+
+        Autorização: leitura da central.
+        Erros: NotFound sem central legível.
+        Efeitos: nenhum.
+        """
+        center = _center(actor)
+        return tuple(rule_info(row) for row in ReminderRule.objects.filter(center=center))
+
+    @service_method(read_only=False, since="0.1.0")
+    def add_reminder_rule(
+        self, *, actor: Any, schedule_id: UUID, hours_before: int, template_id: UUID, idempotency_key: str
+    ) -> ReminderRuleInfo:
+        """Remind the appointments of a schedule ``hours_before`` their start, with a reminder template.
+
+        Vale para as consultas marcadas ou remarcadas depois da regra.
+        Autorização: alteração na central e leitura da agenda.
+        Erros: NotFound sem central; Forbidden se só lê; InvalidInput para agenda ilegível, horas
+        fora de 1 a 168 ou modelo que não é de lembrete; Conflict("rule_exists") para a mesma agenda
+        e as mesmas horas.
+        Efeitos: grava a regra; a mesma chave devolve a já criada.
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+
+        center = _center(actor, write=True)
+        _key(idempotency_key)
+        sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-messages:rule:{center.pk}:{idempotency_key}")
+        existing = ReminderRule.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return rule_info(existing)
+        errors: dict[str, list[str]] = {}
+        try:
+            schedule = SchedulingService().schedule(actor=actor, schedule_id=as_uuid(schedule_id, field="schedule_id"))
+        except (NotFound, Forbidden, InvalidInput):
+            errors["schedule_id"] = [gettext("Escolha uma agenda.")]
+        low, high = services.REMINDER_HOURS
+        if type(hours_before) is not int or not low <= hours_before <= high:
+            errors["hours_before"] = [gettext("Use de 1 a 168 horas.")]
+        template = MessageTemplate.objects.filter(
+            center=center, kind="med_messages.reminder", pk=as_uuid(template_id, field="template_id")
+        ).first()
+        if template is None:
+            errors["template_id"] = [gettext("Escolha um modelo de lembrete.")]
+        if errors:
+            raise InvalidInput(errors)
+        if ReminderRule.objects.filter(center=center, schedule_id=schedule.sysid, hours_before=hours_before).exists():
+            raise Conflict("rule_exists")
+        row = ReminderRule(
+            sysid=sysid,
+            organization_id=center.organization_id,
+            center=center,
+            schedule_id=schedule.sysid,
+            hours_before=hours_before,
+            template=template,
+        )
+        _save_unique(row, "rule_exists")
+        return rule_info(row)
+
+    @service_method(read_only=False, since="0.1.0")
+    def set_reminder_rule(
+        self, *, actor: Any, rule_id: UUID, is_active: bool, template_id: UUID, expected_revision: int
+    ) -> ReminderRuleInfo:
+        """Turn a rule on or off, or change its template; a rule turned off cancels its queued reminders at the send.
+
+        Autorização: alteração na central.
+        Erros: NotFound; Forbidden se só lê; InvalidInput para modelo que não é de lembrete;
+        Conflict("stale_revision").
+        Efeitos: grava a regra.
+        """
+        center = _center(actor, write=True)
+        row = ReminderRule.objects.filter(center=center, pk=as_uuid(rule_id, field="rule_id")).first()
+        if row is None:
+            raise NotFound()
+        template = MessageTemplate.objects.filter(
+            center=center, kind="med_messages.reminder", pk=as_uuid(template_id, field="template_id")
+        ).first()
+        if template is None or type(is_active) is not bool:
+            raise InvalidInput({"template_id": [gettext("Escolha um modelo de lembrete.")]})
+        _revision(row, expected_revision)
+        row.is_active, row.template = is_active, template
+        row.save(update_fields={"is_active", "template"})
+        return rule_info(row)

@@ -61,11 +61,55 @@ def contributions() -> tuple[Any, ...]:
     )
 
 
+def register_reminders() -> None:
+    """The reminders (#88): the schedule's events plan them, a job sends each one, the meters count them."""
+    from django.utils.translation import gettext_lazy
+
+    from skeleton.events.registry import register_consumer
+    from skeleton.jobs.registry import JobType, register_job_type
+    from skeleton.service_api.billing import register_usage_meter
+
+    from . import reminders
+
+    for event in ("med_scheduling.appointment_booked", "med_scheduling.appointment_rescheduled"):
+        register_consumer(
+            event,
+            f"med_messages.plan_on_{event.split('_', 2)[-1]}",
+            reminders.on_appointment_changed,
+            owner_app=APP_LABEL,
+        )
+    register_consumer(
+        "med_scheduling.appointment_cancelled",
+        "med_messages.cancel_on_cancelled",
+        reminders.on_appointment_cancelled,
+        owner_app=APP_LABEL,
+    )
+    register_job_type(
+        JobType(
+            code=reminders.SEND_JOB,
+            handler=reminders.send_job,
+            payload_schema={"message_id": "uuid"},
+            run_as="system",
+            owner_app=APP_LABEL,
+            queue="default",
+        )
+    )
+    meters = (
+        ("whatsapp_utility", gettext_lazy("WhatsApp: mensagens de utilidade")),
+        ("whatsapp_marketing", gettext_lazy("WhatsApp: mensagens de marketing")),
+        ("email", gettext_lazy("E-mails aos pacientes")),
+        ("sms", gettext_lazy("SMS aos pacientes")),
+    )
+    for code, label in meters:
+        register_usage_meter(f"med_messages.{code}", label=label, unit_label=gettext_lazy("mensagem"))
+
+
 def register_all() -> None:
-    """Called in ``ready()``: the setup step, the data subject's section and the patient's tab."""
+    """Called in ``ready()``: the reminders, the setup step, the data subject's section and the patient's tab."""
     from applications.med_patients.service_api import SetupStep, register_patient_data_provider, register_setup_step
     from skeleton.system.slots import contribute
 
+    register_reminders()
     register_patient_data_provider("med_messages.messages", patient_data)
     register_setup_step(SetupStep("med_messages.center", gettext("Mensagens"), "med_messages:setup", setup_done, 60))
     for contribution in contributions():

@@ -93,6 +93,17 @@ class Clinic:
         with system_context(reason="test:clinic-job", organization_id=(organization or self.org_a).pk):
             yield None
 
+    def write_app_secret(self, app_label: str, name: str, value: str, organization: Any | None = None) -> None:
+        """Write an app secret as the organization's administrator would, on the app's configuration screen.
+
+        The core kit has no public helper for it; this uses the function the screen uses.
+        """
+        from skeleton.system.app_secrets import write_secrets
+
+        side = self.side(organization or self.org_a)
+        with self.as_user(side.admin, side.organization) as admin:
+            write_secrets(app_label, user=admin, values={name: value})
+
     def activate(self, app_label: str, *organizations: Any) -> None:
         """Open ``app_label`` and activate it in ``organizations`` (A and B by default), as a contract would."""
         from skeleton.access.profiles import reconcile_app_profiles
