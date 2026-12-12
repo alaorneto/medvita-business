@@ -9,7 +9,7 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 **Tabelas.**
 
 - `MessageCenter`: contêiner, um por organização.
-- `Message`: uma mensagem a um paciente, derivada da central. Guarda o paciente, o tipo, a finalidade de consentimento lida, o canal, a situação, o motivo em código e o `sysid` do registro de origem (a consulta). No lembrete, guarda também a regra, o modelo, o início da consulta lido, a hora de saída, a hora em que saiu, o id do provedor e as tentativas. Nunca guarda telefone, e-mail, nome nem texto.
+- `Message`: uma mensagem a um paciente, derivada da central. Guarda o paciente, o tipo, a finalidade de consentimento lida, o canal, a situação, o motivo em código e o `sysid` do registro de origem (a consulta). No lembrete, guarda também a regra, o modelo, o início da consulta lido, a hora de saída, a hora em que saiu, o id do provedor, as tentativas, o id do link público e a resposta do paciente. Nunca guarda telefone, e-mail, nome nem texto.
 - `MessageTemplate`: um modelo de texto por tipo de mensagem, com o nome do modelo aprovado no WhatsApp. O `setup` cria o "Lembrete padrão".
 - `ReminderRule`: o lembrete de uma agenda, `hours_before` (1 a 168) antes do início, com um modelo de lembrete. Uma regra por agenda e horas.
 
@@ -24,11 +24,18 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 
 - **Quando.** Os eventos `appointment_booked` e `appointment_rescheduled` da agenda planejam um lembrete por regra ativa da agenda, para `início − horas`. Hora de saída já passada não gera lembrete. A chave `reminder:<consulta>:<regra>:<início>` torna o evento repetido inofensivo.
 - **Remarcação e cancelamento.** Remarcar cancela o lembrete do horário antigo (`cancelled`, `rescheduled`) e planeja o do novo. `appointment_cancelled` cancela os da consulta (`appointment_cancelled`). Na hora do envio, a consulta é lida de novo: horário mudado, consulta fora de marcada ou confirmada, ou regra desligada cancelam a mensagem.
-- **O que sai.** Só os marcadores `{data}`, `{hora}`, `{local}` e `{profissional}`, na hora local da clínica. `{local}` é o nome e o endereço da clínica ou "Teleconsulta". O tipo de atendimento nunca é marcador, nem o rótulo de um tipo discreto. Modelo com outro marcador é recusado.
+- **O que sai.** Só os marcadores `{data}`, `{hora}`, `{local}`, `{profissional}` e `{link}`, na hora local da clínica. `{local}` é o nome e o endereço da clínica ou "Teleconsulta". O tipo de atendimento nunca é marcador, nem o rótulo de um tipo discreto. Modelo com outro marcador é recusado.
 - **Canal.** WhatsApp pela Cloud API da Meta (modelo de utilidade aprovado, variáveis na ordem dos marcadores) ou e-mail pelo `MailService` do núcleo. Telefone e SMS não têm envio automático: a mensagem fica "Não enviada" com `channel_unavailable`.
 - **Envio.** Um job do núcleo (`med_messages.send`) por mensagem, na hora de saída, com idempotência pelo `sysid` da mensagem. Antes do provedor, o consentimento e o contato são lidos de novo (`contact_for`). Erro passageiro (`rate_limited`, `provider_error`, `network_error`) tenta de novo em 5, 15, 60 e 180 minutos, até 5 tentativas. Erro final deixa "Falhou" com o código.
 - **Cobrança.** O consumo (`med_messages.whatsapp_utility`, `med_messages.email`) é registrado na transação que enfileira. Cota esgotada deixa "Não enviada" com `quota_exceeded`. Falha final ou cancelamento devolvem o consumo.
 - **WhatsApp da clínica.** O administrador grava o identificador do número e o da conta na Meta em Configurações › Mensagens, e o token em Configurações › Apps › Mensagens (segredo `whatsapp_token`, cifrado, só escrita). Sem eles, a mensagem falha com `not_connected`. O cadastro do número pela Meta (Embedded Signup) e a criação dos modelos lá ficam fora desta versão.
+
+**Confirmação e cancelamento por link (#89).**
+
+- **O link.** Quando o modelo tem `{link}` (o padrão tem), cada envio emite um link público do núcleo (`PublicLinkService`, escopo `answer`) para a mensagem: uso único, válido até o início da consulta. O caminho é `/l/<organização>/<token>/`, sem dado pessoal. A app guarda só o id do link, nunca o token. Uma nova tentativa revoga o link anterior e emite outro. Sem endereço público (`SKELETON_PUBLIC_URL` ou o site da organização), a mensagem falha com `link_unavailable`. Consulta que começou antes do envio fica "Cancelada" com `too_late`.
+- **A página.** Sem conta: mostra só data, hora e local, e os botões "Confirmar consulta" e "Cancelar consulta" (só "Cancelar" se já confirmada). O núcleo confere o link, limita a taxa, audita e mostra a página neutra para link desconhecido, alterado, vencido ou usado.
+- **A resposta.** `confirm_by_patient` ou `cancel_by_patient` da agenda, com o início que a mensagem mostrou; a consulta grava a origem `patient_link`. Horário mudado, consulta já começada, com chegada ou encerrada são recusados sem gastar o link. A mensagem guarda a resposta e a hora, e a aba do paciente mostra "Confirmou pelo link" ou "Cancelou pelo link". O cancelamento publica o evento da agenda, que cancela os outros lembretes da consulta.
+- **Fora desta versão.** A resposta pelo próprio WhatsApp depende do recebimento (#120, skeleton#1208).
 
 **Acesso.**
 
@@ -54,7 +61,7 @@ Nada é apagado fisicamente.
 
 - Encaixe `med_patients.tabs`: a aba "Mensagens" (`med_messages.history_tab`, ordem 60, depois das abas do cadastro).
 - `register_setup_step("med_messages.center", ordem 60)` e `register_patient_data_provider("med_messages.messages")`, com a contagem por situação no relatório do titular.
-- Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token` e a tela de administração "Mensagens".
+- Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, o link público `med_messages.answer` e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, o escopo `answer` e a tela de administração "Mensagens".
 
 ## Acceptance
 
@@ -72,3 +79,8 @@ Nada é apagado fisicamente.
   - Modelo com marcador fora de `{data}`, `{hora}`, `{local}` e `{profissional}` é recusado.
   - Nenhuma mensagem leva o tipo de atendimento, mesmo discreto, nem diagnóstico.
   - Erro passageiro do provedor tenta de novo; erro final deixa "Falhou" com o código.
+- **Resposta por link (#89).**
+  - Confirmar pelo link deixa a consulta confirmada, com a origem `patient_link`; cancelar a cancela.
+  - O link usado, alterado ou vencido é recusado com a página neutra do núcleo.
+  - Consulta já iniciada ou remarcada não é cancelada nem confirmada pelo link antigo.
+  - A página não mostra o profissional, o paciente nem o tipo de atendimento.

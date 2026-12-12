@@ -6,9 +6,7 @@ the WhatsApp backend itself. The clock moves with ``timezone.now`` patched to th
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
-from typing import Any
+from datetime import datetime, timedelta
 from unittest import mock
 from zoneinfo import ZoneInfo
 
@@ -17,158 +15,20 @@ from django.core import mail
 from django.test import Client
 from django.urls import reverse
 
-from applications.med_patients.service_api import PatientInput, PatientService
-from applications.med_scheduling.service_api import AvailabilityRuleInput, SchedulingService
+from applications.med_patients.service_api import PatientService
+from applications.med_scheduling.service_api import SchedulingService
 from skeleton.service_api import Conflict, InvalidInput
 from skeleton.testing.jobs import run_pending_jobs
 
-from .. import backends, services
+from .. import services
 from ..backends import OutgoingMessage, SendResult
 from ..backends.whatsapp import error_code, phone_e164
 from ..service_api import MessagesService
+from . import scenario
+from .scenario import EMAIL, PHONE, PUBLIC_URL, SP
 
-SP = ZoneInfo("America/Sao_Paulo")
-PURPOSE = "med_patients.contact"
-PHONE = "61999990000"
-EMAIL = "cida@example.test"
-
-
-def next_monday() -> date:
-    day = date.today() + timedelta(days=7)
-    return day + timedelta(days=(7 - day.weekday()) % 7)
-
-
-@dataclass
-class FakeBackend:
-    channel: str = "whatsapp"
-    results: list[SendResult] = field(default_factory=list)
-    sent: list[OutgoingMessage] = field(default_factory=list)
-
-    def send(self, *, message: OutgoingMessage) -> SendResult:
-        self.sent.append(message)
-        return self.results.pop(0) if self.results else SendResult(provider_id=f"wamid.{len(self.sent)}")
-
-
-@dataclass
-class Clinic:
-    """Organization A with a schedule of Dra. Ana, a reminder 48 hours before and one patient."""
-
-    clinic: Any
-    schedule: Any
-    kind: Any
-    discreet: Any
-    rule: Any
-    hour: int = 8
-
-    @property
-    def side(self) -> Any:
-        return self.clinic.a
-
-    def patient(self, *, consent: bool = True, **values: Any) -> Any:
-        values.setdefault("full_name", "Maria Aparecida da Silva")
-        values.setdefault("phone", PHONE)
-        values.setdefault("email", EMAIL)
-        values.setdefault("contact_preference", "whatsapp")
-        with self.clinic.as_user(self.side.reception) as actor:
-            patient = PatientService().create(actor=actor, data=PatientInput(**values))
-            if consent:
-                PatientService().grant_consent(
-                    actor=actor,
-                    patient_id=patient.sysid,
-                    purpose=PURPOSE,
-                    collected_via="paper",
-                    idempotency_key=f"grant-{patient.sysid}",
-                )
-        return patient
-
-    def book(self, patient: Any, *, kind: Any = None, day: date | None = None) -> Any:
-        day = day or next_monday()
-        starts = datetime(day.year, day.month, day.day, self.hour, 0, tzinfo=SP)
-        self.hour += 1
-        with self.clinic.as_user(self.side.reception) as actor:
-            booked = SchedulingService().book(
-                actor=actor,
-                schedule_id=self.schedule.sysid,
-                patient_id=patient.sysid,
-                appointment_type_id=(kind or self.kind).sysid,
-                starts_at=starts,
-                idempotency_key=f"book-{starts.isoformat()}",
-            )
-        run_pending_jobs()
-        return booked
-
-    def messages(self, patient: Any) -> tuple[Any, ...]:
-        with self.clinic.as_user(self.side.reception) as actor:
-            return MessagesService().patient_messages(actor=actor, patient_id=patient.sysid)
-
-    def at(self, when: datetime) -> Any:
-        """Run the due jobs with the clock at ``when``."""
-        with mock.patch("django.utils.timezone.now", return_value=when):
-            return run_pending_jobs()
-
-
-@pytest.fixture
-def ready(clinic):
-    side = clinic.a
-    groups = side.groups
-    clinic.activate("med_messages")
-    scheduling = SchedulingService()
-    with clinic.as_user(side.admin) as admin:
-        PatientService().setup(
-            actor=admin,
-            name="Pacientes",
-            writer_group_ids=(groups["reception"], groups["professionals"]),
-            idempotency_key="patients",
-        )
-        scheduling.setup(
-            actor=admin,
-            practice_name="Consultório Central",
-            reader_group_ids=tuple(groups.values()),
-            manager_group_ids=(groups["reception"],),
-            idempotency_key="practice",
-        )
-        professional = scheduling.register_professional(
-            actor=admin,
-            display_name="Dra. Ana",
-            council_number="123456",
-            council_state="SP",
-            membership_user_id=side.doctor.pk,
-            idempotency_key="doctor",
-        )
-        kind = scheduling.add_appointment_type(actor=admin, code="consulta", name="Consulta", idempotency_key="kind")
-        discreet = scheduling.add_appointment_type(
-            actor=admin, code="psiq", name="Psiquiatria", discreet=True, idempotency_key="psiq"
-        )
-        schedule = scheduling.create_schedule(
-            actor=admin,
-            name="Agenda da Dra. Ana",
-            professional_id=professional.sysid,
-            writer_group_ids=(groups["reception"],),
-            reader_group_ids=tuple(groups.values()),
-            idempotency_key="schedule",
-        )
-        MessagesService().setup(
-            actor=admin, reader_group_ids=(groups["reception"], groups["professionals"]), idempotency_key="center"
-        )
-        (template,) = MessagesService().templates(actor=admin)
-        rule = MessagesService().add_reminder_rule(
-            actor=admin, schedule_id=schedule.sysid, hours_before=48, template_id=template.sysid, idempotency_key="48h"
-        )
-    with clinic.as_user(side.reception) as actor:
-        scheduling.set_availability(
-            actor=actor,
-            schedule_id=schedule.sysid,
-            rules=(AvailabilityRuleInput(0, 8 * 60, 18 * 60, date(2026, 1, 1)),),
-            expected_revision=schedule.revision,
-        )
-    return Clinic(clinic, schedule, kind, discreet, rule)
-
-
-@pytest.fixture
-def whatsapp():
-    with backends.override("whatsapp", FakeBackend()) as fake:
-        yield fake
-
+ready = scenario.ready
+whatsapp = scenario.whatsapp
 
 # ---------------------------------------------------------------- unit: templates and time
 
@@ -254,7 +114,9 @@ def test_a_booked_appointment_gets_its_reminder_at_the_rule_time(ready, whatsapp
     (sent,) = whatsapp.sent
     local = booked.starts_at.astimezone(SP)
     assert (sent.to, sent.template, sent.message_id) == (PHONE, "medvita_lembrete_consulta", message.sysid)
-    assert sent.variables == (local.strftime("%d/%m/%Y"), local.strftime("%H:%M"), "Dra. Ana", sent.variables[3])
+    *values, place, link = sent.variables
+    assert values == [local.strftime("%d/%m/%Y"), local.strftime("%H:%M"), "Dra. Ana"]
+    assert place == "Consultório Central" and link.startswith(f"{PUBLIC_URL}/l/") and link in sent.text
     assert "Consulta" not in sent.text.replace("consulta", "")
     (after,) = ready.messages(patient)
     assert (after.status, after.sent_at is not None) == ("sent", True)

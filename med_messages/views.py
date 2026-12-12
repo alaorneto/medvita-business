@@ -68,6 +68,7 @@ def _row(item: Any) -> dict[str, Any]:
         "created_at": item.created_at,
         "send_at": item.send_at if item.status == Message.Status.QUEUED else None,
         "sent_at": item.sent_at,
+        "answer": services.ANSWERS.get(item.answer, ""),
     }
 
 

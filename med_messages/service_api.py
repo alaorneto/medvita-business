@@ -94,6 +94,8 @@ class MessageInfo:
     revision: int
     send_at: datetime | None = None
     sent_at: datetime | None = None
+    answer: str = ""
+    answered_at: datetime | None = None
 
 
 def message_info(row: Message) -> MessageInfo:
@@ -110,6 +112,8 @@ def message_info(row: Message) -> MessageInfo:
         row.revision,
         as_utc(row.send_at) if row.send_at else None,
         as_utc(row.sent_at) if row.sent_at else None,
+        row.answer,
+        as_utc(row.answered_at) if row.answered_at else None,
     )
 
 
@@ -187,7 +191,7 @@ def _fill_template(row: MessageTemplate, *, name: object, body: object, whatsapp
             text = {
                 "empty": gettext("Escreva o texto da mensagem."),
                 "unbalanced": gettext("Feche cada marcador com chaves, como {data}."),
-            }.get(str(error), gettext("Use só os marcadores {data}, {hora}, {local} e {profissional}."))
+            }.get(str(error), gettext("Use só os marcadores {data}, {hora}, {local}, {profissional} e {link}."))
             errors["body"] = [text]
     if not isinstance(whatsapp_template, str) or not _WHATSAPP_TEMPLATE.match(whatsapp_template):
         errors["whatsapp_template"] = [gettext("Use letras minúsculas, números e sublinhado.")]

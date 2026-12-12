@@ -19,9 +19,10 @@ Mensagens aos pacientes sobre o próprio atendimento (lembrete, confirmação, c
 2. O envio chama `recheck` logo antes do provedor: a revogação vale para a fila.
 3. Telefone, e-mail, nome e texto nunca são gravados na app nem vão para evento, log, erro, URL ou nome de arquivo; o motivo é um código.
 4. `queue` e `recheck` são só do sistema.
-5. Um modelo só tem os marcadores `{data}`, `{hora}`, `{local}` e `{profissional}`; o tipo de atendimento nunca sai numa mensagem.
+5. Um modelo só tem os marcadores `{data}`, `{hora}`, `{local}`, `{profissional}` e `{link}`; o tipo de atendimento nunca sai numa mensagem.
 6. Na hora do envio, a consulta e o contato são lidos de novo: remarcada, cancelada, regra desligada ou sem consentimento, nada sai.
-7. O provedor só é chamado por um backend de `backends/`, num job; os testes usam `backends.override` ou `outbound_double`. O token da Meta é o segredo `whatsapp_token` e nunca é gravado em modelo, log, erro ou mensagem.
+7. O link de resposta é do núcleo (`PublicLinkService`): a app guarda só o id, a página mostra só data, hora e local, e a resposta vai por `confirm_by_patient` e `cancel_by_patient` com o início que a mensagem mostrou.
+8. O provedor só é chamado por um backend de `backends/`, num job; os testes usam `backends.override` ou `outbound_double`. O token da Meta é o segredo `whatsapp_token` e nunca é gravado em modelo, log, erro ou mensagem.
 
 ## Testes e especificação
 

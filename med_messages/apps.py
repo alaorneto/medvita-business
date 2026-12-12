@@ -68,6 +68,8 @@ class MedMessagesConfig(AppConfig):
                     "send_at",
                     "sent_at",
                     "attempts",
+                    "answer",
+                    "answered_at",
                     "last_error",
                 ),
                 access_parent="center",

@@ -93,6 +93,36 @@ def _enqueue(message: Message, *, attempt: int, run_after: Any) -> None:
     )
 
 
+ANSWER_SCOPE = "answer"
+
+
+def _answer_link(message: Message, notice: Any) -> str:
+    """A new single-use link to confirm or cancel (#89), valid until the start; the previous one is revoked.
+
+    Each attempt issues its own link, since the core returns the token only once; the link of a
+    failed attempt never reached the patient. Returns the URL, or "" without a public address.
+    """
+    from skeleton.service_api.public_links import PublicLinkService
+
+    links = PublicLinkService()
+    if message.link_id is not None:
+        try:
+            links.revoke(actor=None, link_id=message.link_id)
+        except NotFound:
+            pass
+    issued = links.issue(
+        actor=None,
+        scope=ANSWER_SCOPE,
+        table_key="med_messages.message",
+        record_id=message.pk,
+        expires_at=notice.starts_at,
+        max_uses=1,
+    )
+    message.link_id = issued.sysid
+    message.save(update_fields={"link_id"})
+    return issued.url
+
+
 def _close(message: Message, status: str, reason: str, *, counted: bool = True) -> None:
     message.status, message.reason = status, reason
     message.save(update_fields={"status", "reason"})
@@ -195,6 +225,9 @@ def send(message_id: UUID) -> str:
     if notice.starts_at != row.subject_starts_at:
         _close(row, Message.Status.CANCELLED, "rescheduled")
         return row.status
+    if notice.starts_at <= now:
+        _close(row, Message.Status.CANCELLED, "too_late")
+        return row.status
     if row.rule is not None and not row.rule.is_active:
         _close(row, Message.Status.CANCELLED, "rule_inactive")
         return row.status
@@ -219,7 +252,16 @@ def send(message_id: UUID) -> str:
         if not _count(row):
             _close(row, Message.Status.BLOCKED, "quota_exceeded", counted=False)
             return row.status
-    text, variables = services.render(row.template.body, services.notice_values(notice))
+    values = services.notice_values(notice)
+    if "link" in services.template_fields(row.template.body):
+        values["link"] = _answer_link(row, notice)
+        if not values["link"]:
+            row.attempts += 1
+            row.status, row.reason, row.last_error = Message.Status.FAILED, "link_unavailable", "link_unavailable"
+            row.save(update_fields={"status", "reason", "attempts", "last_error"})
+            _give_back(row)
+            return row.status
+    text, variables = services.render(row.template.body, values)
     result = backend.send(
         message=OutgoingMessage(
             message_id=row.pk,

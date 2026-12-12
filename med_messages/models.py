@@ -113,6 +113,10 @@ class Message(OrganizationRecord):
     provider_id = models.CharField(max_length=120, blank=True)
     attempts = models.PositiveIntegerField(default=0)
     last_error = models.CharField(max_length=40, blank=True)
+    # The public link of the message (#89): only the core's link id, never the token.
+    link_id = models.UUIDField(null=True, blank=True)
+    answer = models.CharField(max_length=16, blank=True)
+    answered_at = models.DateTimeField(null=True, blank=True)
     immutable_fields = (
         "center_id",
         "patient_id",

@@ -104,12 +104,22 @@ def register_reminders() -> None:
         register_usage_meter(f"med_messages.{code}", label=label, unit_label=gettext_lazy("mensagem"))
 
 
+def register_answers() -> None:
+    """The reminder's link (#89): the core's public page calls ``answers.answer``."""
+    from skeleton.service_api.public_links import register_public_link
+
+    from . import answers, reminders
+
+    register_public_link(f"{APP_LABEL}.{reminders.ANSWER_SCOPE}", answers.answer)
+
+
 def register_all() -> None:
     """Called in ``ready()``: the reminders, the setup step, the data subject's section and the patient's tab."""
     from applications.med_patients.service_api import SetupStep, register_patient_data_provider, register_setup_step
     from skeleton.system.slots import contribute
 
     register_reminders()
+    register_answers()
     register_patient_data_provider("med_messages.messages", patient_data)
     register_setup_step(SetupStep("med_messages.center", gettext("Mensagens"), "med_messages:setup", setup_done, 60))
     for contribution in contributions():

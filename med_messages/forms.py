@@ -48,7 +48,7 @@ class TemplateForm(forms.Form):
         max_length=1000,
         widget=forms.Textarea(attrs={"rows": 4}),
         help_text=gettext_lazy(
-            "Use só os marcadores {data}, {hora}, {local} e {profissional}. Nunca escreva o tipo de atendimento, "
+            "Use só os marcadores {data}, {hora}, {local}, {profissional} e {link}. Nunca escreva o tipo de atendimento, "
             "procedimento ou diagnóstico."
         ),
     )

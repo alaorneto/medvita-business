@@ -42,6 +42,8 @@ REASONS = {
     "rescheduled": gettext_lazy("Consulta remarcada"),
     "appointment_cancelled": gettext_lazy("Consulta cancelada"),
     "rule_inactive": gettext_lazy("Regra de lembrete desligada"),
+    "link_unavailable": gettext_lazy("Sem endereço público para o link"),
+    "too_late": gettext_lazy("A consulta começou antes do envio"),
     # The errors of a send that made it fail for good (``backends.ERRORS``).
     "rate_limited": gettext_lazy("Limite de envio do provedor"),
     "invalid_recipient": gettext_lazy("Número ou e-mail recusado pelo provedor"),
@@ -49,6 +51,12 @@ REASONS = {
     "outside_window": gettext_lazy("Fora da janela de 24 horas"),
     "provider_error": gettext_lazy("Erro do provedor"),
     "network_error": gettext_lazy("Falha de rede"),
+}
+
+# The patient's answer by the link of the message (#89).
+ANSWERS = {
+    "confirmed": gettext_lazy("Confirmou pelo link"),
+    "cancelled": gettext_lazy("Cancelou pelo link"),
 }
 
 CHANNELS = {
@@ -98,6 +106,7 @@ PLACEHOLDERS = {
     "hora": gettext_lazy("hora da consulta"),
     "local": gettext_lazy("clínica e endereço, ou teleconsulta"),
     "profissional": gettext_lazy("nome do profissional"),
+    "link": gettext_lazy("link para confirmar ou cancelar"),
 }
 _FIELD = re.compile(r"\{([^{}]*)\}")
 
@@ -105,7 +114,10 @@ _FIELD = re.compile(r"\{([^{}]*)\}")
 DEFAULT_TEMPLATES = {
     "med_messages.reminder": (
         gettext_lazy("Lembrete padrão"),
-        gettext_lazy("Lembrete: você tem consulta em {data}, às {hora}, com {profissional}. Local: {local}."),
+        gettext_lazy(
+            "Lembrete: você tem consulta em {data}, às {hora}, com {profissional}. Local: {local}. "
+            "Para confirmar ou cancelar: {link}"
+        ),
         "medvita_lembrete_consulta",
     ),
 }
