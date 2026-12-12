@@ -2,7 +2,7 @@
 
 Guia de quem escreve uma app daqui ou um add-on de especialidade por cima do Medvita Business: por onde as apps daqui se plugam no Medvita Core, o que toda app nova precisa ter e o que cada app planejada vai oferecer a quem vem por cima.
 
-Os mecanismos (API de serviços, eventos de domínio, encaixes de interface, registries de regra, perfis de acesso, configurações, trilha de leitura e selo) são os do Medvita Core e não se repetem aqui: a referência é o [`docs/extension-points.md` do Medvita Core](https://github.com/alaorneto/medvita-core/blob/v0.9.0/docs/extension-points.md), na tag `MEDVITA_CORE_REF` do CI. As regras gerais (importar só o `service_api` de outra app, dados pessoais e de saúde fora de URL, log e evento) estão no [`AGENTS.md`](../AGENTS.md).
+Os mecanismos (API de serviços, eventos de domínio, encaixes de interface, registries de regra, perfis de acesso, configurações, trilha de leitura e selo) são os do Medvita Core e não se repetem aqui: a referência é o [`docs/extension-points.md` do Medvita Core](https://github.com/alaorneto/medvita-core/blob/v0.11.0/docs/extension-points.md), na tag `MEDVITA_CORE_REF` do CI. As regras gerais (importar só o `service_api` de outra app, dados pessoais e de saúde fora de URL, log e evento) estão no [`AGENTS.md`](../AGENTS.md).
 
 ## Como as apps daqui se relacionam
 

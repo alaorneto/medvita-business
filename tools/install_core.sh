@@ -4,7 +4,7 @@
 # passados como argumentos. O wheel do núcleo tem a versão da tag; o da biblioteca de protocolo
 # (skeleton-protocol, fora do PyPI) tem a versão que o SHA256SUMS listar.
 #
-#   SKELETON_REPOSITORY=alaorneto/skeleton SKELETON_REF=v0.21.0 tools/install_core.sh pytest==9.2.0
+#   SKELETON_REPOSITORY=alaorneto/skeleton SKELETON_REF=v0.22.0 tools/install_core.sh pytest==9.2.0
 #
 # Sem as variáveis, lê SKELETON_REF de .github/workflows/ci.yml, a mesma tag do CI.
 set -euo pipefail

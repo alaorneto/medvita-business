@@ -1,0 +1,216 @@
+"""How the Messages app plugs into Medvita Core: the setup step, the patient's tab and the data subject's report."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+from django.utils.translation import gettext
+
+APP_LABEL = "med_messages"
+
+
+def setup_done(*, actor: Any) -> bool:
+    from .service_api import MessagesService
+
+    return MessagesService().is_set_up(actor=actor)
+
+
+def reads_history(*, actor: Any, patient_id: UUID) -> bool:
+    """``visible`` of the "Mensagens" tab: who reads the center and the patient (NotFound hides it)."""
+    from .service_api import MessagesService
+
+    MessagesService().patient_messages(actor=actor, patient_id=patient_id)
+    return True
+
+
+def patient_data(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...]:
+    """Section of the data subject's report: how many messages, by situation, and the survey answers."""
+    from skeleton.service_api import NotFound
+
+    from .models import Message
+    from .service_api import MessagesService
+
+    try:
+        rows = MessagesService().patient_messages(actor=actor, patient_id=patient_id)
+    except NotFound:
+        return ()
+    labels = dict(Message.Status.choices)
+    counts: dict[str, int] = {}
+    for row in rows:
+        counts[row.status] = counts.get(row.status, 0) + 1
+    lines = [
+        (gettext("Mensagens: %(status)s") % {"status": labels[status]}, str(count))
+        for status, count in sorted(counts.items())
+    ]
+    # The patient's own survey answers (#91), with the comment: the personal data they wrote.
+    from django.utils import timezone
+
+    from .models import SurveyResponse
+
+    answers = SurveyResponse.objects.filter(message_id__in=[row.sysid for row in rows]).order_by("created_at")
+    for answer in answers:
+        day = timezone.localtime(answer.created_at).strftime("%d/%m/%Y")
+        text = gettext("nota %(score)s") % {"score": answer.score}
+        if answer.comment:
+            text = f"{text}; {answer.comment}"
+        lines.append((gettext("Pesquisa de satisfação de %(day)s") % {"day": day}, text))
+    return tuple(lines)
+
+
+def appointment_panel(*, actor: Any, appointment_id: UUID, request: Any = None) -> dict[str, Any]:
+    """The "Mensagens" panel of the appointment page (#92): each message about it and what the provider said."""
+    from .service_api import MessagesService
+    from .views import _row
+
+    return {
+        "rows": [
+            _row(item) for item in MessagesService().appointment_messages(actor=actor, appointment_id=appointment_id)
+        ]
+    }
+
+
+def reads_appointment(*, actor: Any, appointment_id: UUID) -> bool:
+    """``visible`` of the panel: who reads the center and the appointment, when a message is about it."""
+    from skeleton.service_api import NotFound
+
+    from .service_api import MessagesService
+
+    try:
+        return bool(MessagesService().appointment_messages(actor=actor, appointment_id=appointment_id))
+    except NotFound:
+        return False
+
+
+def contributions() -> tuple[Any, ...]:
+    from skeleton.system.slots import SlotContribution
+
+    return (
+        SlotContribution(
+            slot="med_scheduling.appointment_panels",
+            name="med_messages.appointment_panel",
+            owner_app=APP_LABEL,
+            label=gettext("Mensagens"),
+            order=60,
+            context=appointment_panel,
+            visible=reads_appointment,
+            template="med_messages/appointment_panel.html",
+        ),
+        SlotContribution(
+            slot="med_patients.tabs",
+            name="med_messages.history_tab",
+            owner_app=APP_LABEL,
+            label=gettext("Mensagens"),
+            order=60,
+            visible=reads_history,
+            url_name="med_messages:patient",
+        ),
+    )
+
+
+def register_reminders() -> None:
+    """The reminders (#88): the schedule's events plan them, a job sends each one, the meters count them."""
+    from django.utils.translation import gettext_lazy
+
+    from skeleton.events.registry import register_consumer
+    from skeleton.jobs.registry import JobType, register_job_type
+    from skeleton.service_api.billing import register_usage_meter
+
+    from . import reminders
+
+    for event in ("med_scheduling.appointment_booked", "med_scheduling.appointment_rescheduled"):
+        register_consumer(
+            event,
+            f"med_messages.plan_on_{event.split('_', 2)[-1]}",
+            reminders.on_appointment_changed,
+            owner_app=APP_LABEL,
+        )
+    register_consumer(
+        "med_scheduling.appointment_cancelled",
+        "med_messages.cancel_on_cancelled",
+        reminders.on_appointment_cancelled,
+        owner_app=APP_LABEL,
+    )
+    register_job_type(
+        JobType(
+            code=reminders.SEND_JOB,
+            handler=reminders.send_job,
+            payload_schema={"message_id": "uuid"},
+            run_as="system",
+            owner_app=APP_LABEL,
+            queue="default",
+        )
+    )
+    meters = (
+        ("whatsapp_utility", gettext_lazy("WhatsApp: mensagens de utilidade")),
+        ("whatsapp_marketing", gettext_lazy("WhatsApp: mensagens de marketing")),
+        ("email", gettext_lazy("E-mails aos pacientes")),
+        ("sms", gettext_lazy("SMS aos pacientes")),
+    )
+    for code, label in meters:
+        register_usage_meter(f"med_messages.{code}", label=label, unit_label=gettext_lazy("mensagem"))
+
+
+def register_answers() -> None:
+    """The messages' links: a reminder's (#89) calls ``answers.answer``, a waitlist offer's (#90) ``answers.offer``."""
+    from skeleton.service_api.public_links import register_public_link
+
+    from . import answers, reminders
+
+    register_public_link(f"{APP_LABEL}.{reminders.ANSWER_SCOPE}", answers.answer)
+    register_public_link(f"{APP_LABEL}.{reminders.OFFER_SCOPE}", answers.offer)
+    register_public_link(f"{APP_LABEL}.{reminders.SURVEY_SCOPE}", answers.survey)
+
+
+def register_surveys() -> None:
+    """The satisfaction survey (#91): the completion of an appointment queues it."""
+    from skeleton.events.registry import register_consumer
+
+    from . import surveys
+
+    register_consumer(
+        "med_scheduling.appointment_completed",
+        "med_messages.survey_on_completed",
+        surveys.on_appointment_completed,
+        owner_app=APP_LABEL,
+    )
+
+
+def register_waitlist() -> None:
+    """The freed time offered to the waitlist (#90): the cancellation offers it, a job passes it on."""
+    from skeleton.events.registry import register_consumer
+    from skeleton.jobs.registry import JobType, register_job_type
+
+    from . import waitlist
+
+    register_consumer(
+        "med_scheduling.appointment_cancelled",
+        "med_messages.offer_on_cancelled",
+        waitlist.on_appointment_cancelled,
+        owner_app=APP_LABEL,
+    )
+    register_job_type(
+        JobType(
+            code=waitlist.OFFER_JOB,
+            handler=waitlist.offer_next_job,
+            payload_schema={"message_id": "uuid"},
+            run_as="system",
+            owner_app=APP_LABEL,
+            queue="default",
+        )
+    )
+
+
+def register_all() -> None:
+    """Called in ``ready()``: the reminders, the setup step, the data subject's section and the patient's tab."""
+    from applications.med_patients.service_api import SetupStep, register_patient_data_provider, register_setup_step
+    from skeleton.system.slots import contribute
+
+    register_reminders()
+    register_answers()
+    register_waitlist()
+    register_surveys()
+    register_patient_data_provider("med_messages.messages", patient_data)
+    register_setup_step(SetupStep("med_messages.center", gettext("Mensagens"), "med_messages:setup", setup_done, 60))
+    for contribution in contributions():
+        contribute(contribution)

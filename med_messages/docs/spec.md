@@ -1,0 +1,124 @@
+# Mensagens
+
+Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, cancelamento, vaga da lista de espera, pesquisa de satisfação e aviso de retorno. As decisões de provedor, custo e recebimento estão em [adr.md](adr.md); o contrato do serviço em [service-api.md](service-api.md).
+
+## Contract
+
+**Dependências.** Pacientes (contato, canal preferido e consentimento) e Agenda médica (as consultas dos avisos, a partir da #88). Todas pelo `service_api`.
+
+**Tabelas.**
+
+- `MessageCenter`: contêiner, um por organização.
+- `Message`: uma mensagem a um paciente, derivada da central. Guarda o paciente, o tipo, a finalidade de consentimento lida, o canal, a situação, o motivo em código e o `sysid` do registro de origem (a consulta). No lembrete, guarda também a regra, o modelo, o início da consulta lido, a hora de saída, a hora em que saiu, o id do provedor, as tentativas, o id do link público e a resposta do paciente. Na oferta da lista de espera, guarda a entrada da lista. Nunca guarda telefone, e-mail, nome nem texto.
+- `MessageTemplate`: um modelo de texto por tipo de mensagem, com o nome do modelo aprovado no WhatsApp. O `setup` cria o "Lembrete padrão" , a "Vaga liberada padrão" e a "Pesquisa padrão".
+- `SurveyRule`: a pesquisa de satisfação de uma agenda, `hours_after` (1 a 72) depois da consulta concluída, com um modelo de pesquisa. Uma por agenda.
+- `SurveyResponse`: a resposta de uma pesquisa: nota de 0 a 10, comentário opcional (campo pessoal: pode ter dado de saúde), a agenda e o nome do profissional como estavam. Uma por mensagem.
+- `ReminderRule`: o lembrete de uma agenda, `hours_before` (1 a 168) antes do início, com um modelo de lembrete. Uma regra por agenda e horas.
+
+**Quem decide se a mensagem sai (#87).** Não a app: a cada mensagem, `PatientService.contact_for` com a finalidade `med_patients.contact` do Medvita Core.
+
+- A app não tem canal nem finalidade de consentimento próprios. O canal é o `contact_preference` do cadastro.
+- Sem consentimento vivo, com tratamento restrito, paciente falecido ou anonimizado, menor sem responsável ou sem contato no canal preferido, a mensagem é gravada como "Não enviada", com o motivo em código (`CONTACT_REASONS` do Medvita Core), e nada sai.
+- Com tudo certo, a mensagem entra "Na fila" com o canal. O envio (#88) chama `recheck` logo antes do provedor: uma revogação depois da fila também vale.
+- O telefone e o e-mail são lidos de novo a cada envio e nunca copiados.
+
+**Lembrete das consultas (#88).**
+
+- **Quando.** Os eventos `appointment_booked` e `appointment_rescheduled` da agenda planejam um lembrete por regra ativa da agenda, para `início − horas`. Hora de saída já passada não gera lembrete. A chave `reminder:<consulta>:<regra>:<início>` torna o evento repetido inofensivo.
+- **Remarcação e cancelamento.** Remarcar cancela o lembrete do horário antigo (`cancelled`, `rescheduled`) e planeja o do novo. `appointment_cancelled` cancela os da consulta (`appointment_cancelled`). Na hora do envio, a consulta é lida de novo: horário mudado, consulta fora de marcada ou confirmada, ou regra desligada cancelam a mensagem.
+- **O que sai.** Só os marcadores `{data}`, `{hora}`, `{local}`, `{profissional}` e `{link}`, na hora local da clínica. `{local}` é o nome e o endereço da clínica ou "Teleconsulta". O tipo de atendimento nunca é marcador, nem o rótulo de um tipo discreto. Modelo com outro marcador é recusado.
+- **Canal.** WhatsApp pela Cloud API da Meta (modelo de utilidade aprovado, variáveis na ordem dos marcadores) ou e-mail pelo `MailService` do núcleo. Telefone e SMS não têm envio automático: a mensagem fica "Não enviada" com `channel_unavailable`.
+- **Envio.** Um job do núcleo (`med_messages.send`) por mensagem, na hora de saída, com idempotência pelo `sysid` da mensagem. Antes do provedor, o consentimento e o contato são lidos de novo (`contact_for`). Erro passageiro (`rate_limited`, `provider_error`, `network_error`) tenta de novo em 5, 15, 60 e 180 minutos, até 5 tentativas. Erro final deixa "Falhou" com o código.
+- **Cobrança.** O consumo (`med_messages.whatsapp_utility`, `med_messages.email`) é registrado na transação que enfileira. Cota esgotada deixa "Não enviada" com `quota_exceeded`. Falha final ou cancelamento devolvem o consumo.
+- **WhatsApp da clínica.** O administrador grava o identificador do número e o da conta na Meta em Configurações › Mensagens, e o token em Configurações › Apps › Mensagens (segredo `whatsapp_token`, cifrado, só escrita). Sem eles, a mensagem falha com `not_connected`. O cadastro do número pela Meta (Embedded Signup) e a criação dos modelos lá ficam fora desta versão.
+
+**Confirmação e cancelamento por link (#89).**
+
+- **O link.** Quando o modelo tem `{link}` (o padrão tem), cada envio emite um link público do núcleo (`PublicLinkService`, escopo `answer`) para a mensagem: uso único, válido até o início da consulta. O caminho é `/l/<organização>/<token>/`, sem dado pessoal. A app guarda só o id do link, nunca o token. Uma nova tentativa revoga o link anterior e emite outro. Sem endereço público (`SKELETON_PUBLIC_URL` ou o site da organização), a mensagem falha com `link_unavailable`. Consulta que começou antes do envio fica "Cancelada" com `too_late`.
+- **A página.** Sem conta: mostra só data, hora e local, e os botões "Confirmar consulta" e "Cancelar consulta" (só "Cancelar" se já confirmada). O núcleo confere o link, limita a taxa, audita e mostra a página neutra para link desconhecido, alterado, vencido ou usado.
+- **A resposta.** `confirm_by_patient` ou `cancel_by_patient` da agenda, com o início que a mensagem mostrou; a consulta grava a origem `patient_link`. Horário mudado, consulta já começada, com chegada ou encerrada são recusados sem gastar o link. A mensagem guarda a resposta e a hora, e a aba do paciente mostra "Confirmou pelo link" ou "Cancelou pelo link". O cancelamento publica o evento da agenda, que cancela os outros lembretes da consulta.
+- **Fora desta versão.** A resposta pelo próprio WhatsApp depende do recebimento (#120, skeleton#1208).
+
+**Horário cancelado oferecido à lista de espera (#90).**
+
+- **Quando.** O evento `appointment_cancelled` oferece o horário pelo `waitlist_offer_candidates` da agenda. A lista só vem com a opção da agenda "Oferecer vagas canceladas à lista de espera" ligada (decisão da recepção), com o horário livre e por vir, na ordem do Medvita Core: prioridade alta primeiro, depois a mais antiga.
+- **Um de cada vez.** A oferta vai ao primeiro da lista ainda sem oferta, com o modelo "Vaga liberada" e um link (escopo `offer`) válido até o início. Sem resposta em 2 horas, ou com "Não quero", vai ao seguinte. Paciente sem consentimento ou sem canal fica "Não enviada" e é pulado.
+- **Aceite.** "Quero este horário" marca pela agenda (`book_from_waitlist_by_patient`). Uma oferta anterior continua valendo até o início: o primeiro aceite fica com o horário e o seguinte vê "Este horário já foi ocupado", sem mudar nada. Na hora do envio, a lista é lida de novo: horário já ocupado ou entrada fora da lista cancela a oferta (`offer_closed`).
+- **Fora.** Prioridade clínica e o cadastro da lista de espera são do Medvita Core.
+
+**Pesquisa de satisfação (#91).**
+
+- **Quando.** O evento `appointment_completed` põe na fila uma pesquisa por consulta (`survey:<consulta>`), quando a agenda tem a pesquisa ligada, para `hours_after` depois. No envio, a consulta precisa seguir concluída e a pesquisa ligada (senão `survey_off`), e o consentimento é lido de novo.
+- **A página.** O link (escopo `survey`, uso único, 7 dias) mostra a data e o profissional, a pergunta de 0 a 10 e um comentário opcional de até 1000 caracteres, com o aviso para não escrever dado de saúde. Responder de novo é recusado: o link já foi usado e a resposta é única por mensagem.
+- **Resultado.** Configurações › Pesquisa de satisfação (só administrador da organização) mostra, por profissional e período (até um ano), as respostas, o NPS (porcentagem de 9 e 10 menos a de 0 a 6), a média e os comentários, sem o paciente. A resposta do paciente entra no relatório do titular.
+- **Fora.** Publicação de avaliações.
+
+**Entrega e uso do mês (#92).**
+
+- **Entrega.** O que a Meta diz de cada mensagem enviada (entregue, lida, falhou) só faz a mensagem avançar: enviada → entregue → lida, guardando a hora da entrega e a da leitura. Os eventos chegam em lote, fora de ordem e repetidos; um evento que não avança nada é ignorado. "Falhou" só vale para mensagem ainda "enviada" (a Meta não falha o que entregou), com o motivo em código, e devolve o consumo. Evento de mensagem desconhecida ou de outro número é ignorado.
+- **Onde aparece.** Na aba "Mensagens" do paciente e no painel "Mensagens" da página da consulta (encaixe `med_scheduling.appointment_panels`), para quem lê a central e a consulta, só quando há mensagem da consulta.
+- **Uso do mês.** Configurações › Uso das mensagens (só administrador da organização): por canal e categoria, as enviadas no mês (pela hora do envio, no fuso da organização), as entregues, as lidas e as que falharam. O custo estimado do WhatsApp é o preço de tabela da Meta no Brasil, do dia do envio, vezes as entregues, porque a Meta cobra o entregue direto da conta da clínica. A tabela fica em `services.WHATSAPP_PRICES`, com a data de vigência; a faixa de volume fica fora.
+- **Ainda fora.** A rota do webhook (`/hooks/<org>/med_messages/whatsapp/`) e o verificador, que conferem `X-Hub-Signature-256` com o *app secret* da plataforma, esperam o segredo de app da instância (núcleo v0.23.0, alaorneto/skeleton#1208). A conferência da assinatura (`backends.whatsapp.signature_ok`), a leitura do evento e o efeito já estão prontos e testados.
+- **Fora.** O faturamento à clínica, que é do núcleo; a devolução e a reclamação de e-mail.
+
+**Acesso.**
+
+- **Central.** O passo "Mensagens" do assistente de configuração cria a central e dá leitura aos grupos escolhidos. Vêm marcados os dos perfis Recepção, Médico e Profissional de saúde, que o manifesto alcança pela tabela da central.
+- **Histórico.** A aba "Mensagens" da página do paciente pede a leitura da central e do cadastro do paciente. É só leitura.
+- **Fila.** `queue` e `recheck` são tarefas do sistema (`actor=None` em `system_context`, num job ou consumidor): uma pessoa é recusada, até o administrador.
+- **Configuração.** Configurações › Mensagens (só administrador da organização) e os métodos de modelo, regra e WhatsApp pedem alteração na central. A regra pede também a leitura da agenda.
+
+**Situações.**
+
+| Situação | Quando |
+|---|---|
+| Na fila (`queued`) | O Medvita Core deixou a mensagem sair |
+| Não enviada (`blocked`) | O Medvita Core recusou; `reason` diz por quê |
+| Cancelada (`cancelled`) | A consulta foi remarcada ou cancelada, ou a regra desligada, antes do envio |
+| Enviada (`sent`) | O provedor aceitou; guarda a hora e o id do provedor |
+| Falhou (`failed`) | Erro final do provedor, tentativas esgotadas ou o evento de falha do provedor depois do envio; `reason` diz o código |
+| Entregue (`delivered`), Lida (`read`) | O evento do provedor (#92); guarda a hora da entrega e a da leitura |
+
+Nada é apagado fisicamente.
+
+**Pontos de extensão.**
+
+- Encaixe `med_patients.tabs`: a aba "Mensagens" (`med_messages.history_tab`, ordem 60, depois das abas do cadastro).
+- Encaixe `med_scheduling.appointment_panels`: o painel "Mensagens" da consulta (`med_messages.appointment_panel`, ordem 60, #92).
+- `register_setup_step("med_messages.center", ordem 60)` e `register_patient_data_provider("med_messages.messages")`, com a contagem por situação no relatório do titular.
+- Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, os links públicos `med_messages.answer` e `med_messages.offer`, o consumidor `med_messages.offer_on_cancelled`, o job `med_messages.offer_next`, o link `med_messages.survey`, o consumidor `med_messages.survey_on_completed`, as telas "Pesquisa de satisfação" e "Uso das mensagens" e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, os escopos `answer`, `offer` e `survey` e a tela de administração "Mensagens".
+
+## Acceptance
+
+- A app ativa sobre os pacientes e a agenda, e o assistente de configuração cria a central.
+- **Consentimento.**
+  - Sem consentimento de contato, a mensagem fica "Não enviada" com `no_consent` e sem canal.
+  - Com consentimento e contato no canal preferido, a mensagem entra na fila com esse canal.
+  - Revogado o consentimento, as mensagens seguintes ficam "Não enviada", e a que já estava na fila passa a "Não enviada" no `recheck`.
+- **Fila.** Uma pessoa não enfileira nem reconfere; a mesma chave devolve a mesma mensagem, sem decidir de novo.
+- **Histórico.** A aba aparece para quem lê a central e o paciente, não mostra telefone nem e-mail, e some para quem não lê a central ou é de outra organização.
+- **Lembrete (#88).**
+  - Consulta marcada numa agenda com regra de 48 horas recebe um lembrete na fila para 48 horas antes; ele sai na hora, uma vez, pelo canal preferido.
+  - Consulta remarcada nunca recebe o lembrete do horário antigo: ele fica "Cancelada" e o novo horário ganha o seu.
+  - Consulta cancelada, regra desligada ou consentimento revogado depois da fila: nada sai.
+  - Modelo com marcador fora de `{data}`, `{hora}`, `{local}` e `{profissional}` é recusado.
+  - Nenhuma mensagem leva o tipo de atendimento, mesmo discreto, nem diagnóstico.
+  - Erro passageiro do provedor tenta de novo; erro final deixa "Falhou" com o código.
+- **Resposta por link (#89).**
+  - Confirmar pelo link deixa a consulta confirmada, com a origem `patient_link`; cancelar a cancela.
+  - O link usado, alterado ou vencido é recusado com a página neutra do núcleo.
+  - Consulta já iniciada ou remarcada não é cancelada nem confirmada pelo link antigo.
+  - A página não mostra o profissional, o paciente nem o tipo de atendimento.
+- **Lista de espera (#90).**
+  - Com a opção da agenda ligada, o cancelamento oferece o horário ao primeiro da lista; com ela desligada, nada sai.
+  - Sem resposta na janela, ou com recusa, a oferta vai ao seguinte.
+  - O aceite marca a consulta pela agenda; um aceite tardio recebe "horário já ocupado".
+- **Pesquisa de satisfação (#91).**
+  - Pesquisa desligada não é enviada, nem a que já estava na fila.
+  - A consulta concluída recebe a pesquisa; a resposta pelo link entra no resultado por profissional.
+  - Responder duas vezes é recusado.
+- **Entrega e uso do mês (#92).**
+  - O total do mês bate com os envios: cada mensagem aceita pelo provedor conta uma vez, no mês do envio.
+  - Os eventos do provedor só fazem a mensagem avançar, fora de ordem ou repetidos; falha depois da entrega e evento de outro número são ignorados.
+  - O custo estimado conta só as entregues, ao preço da tabela vigente no dia do envio.
+  - Assinatura inválida é recusada (a conferência; a rota espera o núcleo v0.23.0).

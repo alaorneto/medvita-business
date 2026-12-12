@@ -1,0 +1,182 @@
+"""WhatsApp by the Meta Cloud API (ADR 1), through the core's ``OutboundService``.
+
+The clinic's number (``MessageCenter.whatsapp_phone_number_id``) and its system user token (the app
+secret ``whatsapp_token``) come from its connection to Meta. A reminder goes as the approved template
+of the message's template (``whatsapp_template``), in Portuguese, with the placeholders as variables.
+The token, the phone and the response body never go to a log, an error or the message's row.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+from skeleton.service_api import Forbidden, InvalidInput, Unavailable
+
+from .base import OutgoingMessage, ProviderEvent, SendResult
+
+HOST = "graph.facebook.com"
+# The Graph API version the app speaks; a new one is a change with its own test.
+GRAPH_VERSION = "v23.0"
+TOKEN_SECRET_NAME = "whatsapp_token"  # noqa: S105 - the name of the app secret, not its value
+LANGUAGE = "pt_BR"
+
+# Meta's error codes that are not the generic "provider_error".
+_RATE_LIMITED = frozenset({4, 80007, 130429, 131048, 131056})
+_INVALID_RECIPIENT = frozenset({131026, 131030, 131051})
+_OUTSIDE_WINDOW = frozenset({131047})
+_NOT_CONNECTED = frozenset({10, 190, 200})
+
+
+def phone_e164(phone: str) -> str:
+    """The patient's phone as Meta wants it (digits with the country code); Brazilian numbers get 55."""
+    digits = "".join(character for character in phone if character.isdigit())
+    if len(digits) in (10, 11):
+        return f"55{digits}"
+    return digits
+
+
+def error_code(status: int, body: Any) -> str:
+    """The code of a refused send, from the HTTP status and Meta's ``error.code``; never Meta's text."""
+    code = None
+    if isinstance(body, dict) and isinstance(body.get("error"), dict):
+        code = body["error"].get("code")
+    if status == 429 or code in _RATE_LIMITED:
+        return "rate_limited"
+    if code in _INVALID_RECIPIENT:
+        return "invalid_recipient"
+    if code in _OUTSIDE_WINDOW:
+        return "outside_window"
+    if isinstance(code, int) and 132000 <= code < 133000:
+        return "template_rejected"
+    if status in (401, 403) or code in _NOT_CONNECTED:
+        return "not_connected"
+    return "provider_error"
+
+
+# The header of Meta's webhook calls: ``sha256=<hex>``, the HMAC-SHA256 of the raw body with the app secret.
+SIGNATURE_HEADER = "X-Hub-Signature-256"
+_EVENT_STATUSES = frozenset({"sent", "delivered", "read", "failed"})
+
+
+def signature_ok(body: bytes, header: str, secret: str) -> bool:
+    """Whether ``header`` is Meta's signature of ``body`` with the app secret, compared in constant time."""
+    if not secret or not isinstance(header, str) or not header.startswith("sha256="):
+        return False
+    expected = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, header.removeprefix("sha256=").strip().lower())
+
+
+def _changes(payload: Any) -> list[dict[str, Any]]:
+    """The ``value`` of each ``messages`` change of a webhook payload; anything malformed is skipped."""
+    values: list[dict[str, Any]] = []
+    if not isinstance(payload, dict) or payload.get("object") != "whatsapp_business_account":
+        return values
+    for entry in payload.get("entry") or ():
+        if not isinstance(entry, dict):
+            continue
+        for change in entry.get("changes") or ():
+            if isinstance(change, dict) and change.get("field") == "messages" and isinstance(change.get("value"), dict):
+                values.append(change["value"])
+    return values
+
+
+def phone_number_ids(payload: Any) -> frozenset[str]:
+    """The clinic numbers (``metadata.phone_number_id``) a webhook payload speaks of."""
+    found = set()
+    for value in _changes(payload):
+        metadata = value.get("metadata")
+        if isinstance(metadata, dict) and metadata.get("phone_number_id"):
+            found.add(str(metadata["phone_number_id"]))
+    return frozenset(found)
+
+
+def parse_statuses(payload: Any) -> tuple[ProviderEvent, ...]:
+    """The statuses of sent messages in a webhook payload (sent, delivered, read, failed), in any order.
+
+    Meta sends them in batches, out of order and again on retries; the caller keeps the most
+    advanced. A failure carries the code of ``error_code``, never Meta's text; a status without an
+    id, a known status or a valid timestamp is skipped.
+    """
+    events = []
+    for value in _changes(payload):
+        for status in value.get("statuses") or ():
+            if not isinstance(status, dict) or status.get("status") not in _EVENT_STATUSES:
+                continue
+            provider_id = str(status.get("id") or "")[:120]
+            try:
+                at = datetime.fromtimestamp(int(status.get("timestamp")), tz=UTC)
+            except (TypeError, ValueError, OverflowError, OSError):
+                continue
+            if not provider_id:
+                continue
+            error = ""
+            if status["status"] == "failed":
+                errors = status.get("errors")
+                code = (
+                    errors[0].get("code")
+                    if isinstance(errors, list) and errors and isinstance(errors[0], dict)
+                    else None
+                )
+                error = error_code(0, {"error": {"code": code}})
+            events.append(ProviderEvent(provider_id=provider_id, status=status["status"], at=at, error=error))
+    return tuple(events)
+
+
+def _center() -> Any:
+    from ..models import MessageCenter
+
+    return MessageCenter.objects.order_by("created_at").first()
+
+
+class WhatsAppCloudBackend:
+    channel = "whatsapp"
+
+    def send(self, *, message: OutgoingMessage) -> SendResult:
+        import base64
+
+        from skeleton.service_api.app_secrets import AppSecretService
+        from skeleton.service_api.outbound import OutboundService
+
+        center = _center()
+        secret = AppSecretService().get(actor=None, name=TOKEN_SECRET_NAME)
+        if center is None or not center.whatsapp_phone_number_id or secret is None:
+            return SendResult(error="not_connected")
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": phone_e164(message.to),
+            "type": "template",
+            "template": {
+                "name": message.template,
+                "language": {"code": LANGUAGE},
+                "components": [
+                    {"type": "body", "parameters": [{"type": "text", "text": value} for value in message.variables]}
+                ],
+            },
+        }
+        try:
+            response = OutboundService().request(
+                actor=None,
+                method="POST",
+                url=f"https://{HOST}/{GRAPH_VERSION}/{center.whatsapp_phone_number_id}/messages",
+                headers=(("Authorization", f"Bearer {secret.reveal()}"), ("Content-Type", "application/json")),
+                body=json.dumps(payload),
+            )
+        except Unavailable:
+            return SendResult(error="network_error")
+        except (Forbidden, InvalidInput):
+            return SendResult(error="provider_error")
+        try:
+            body = json.loads(base64.b64decode(response.body_base64 or b"") or b"{}")
+        except ValueError:
+            body = {}
+        if 200 <= response.status < 300:
+            messages = body.get("messages") if isinstance(body, dict) else None
+            if isinstance(messages, list) and messages and isinstance(messages[0], dict) and messages[0].get("id"):
+                return SendResult(provider_id=str(messages[0]["id"])[:120])
+            return SendResult(error="provider_error")
+        return SendResult(error=error_code(response.status, body))

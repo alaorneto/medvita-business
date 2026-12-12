@@ -152,6 +152,10 @@ require_analysis = false
 path = "med_health_receipt/manifest.json"
 search = '"version": "{current}"'
 
+[[versioning.files]]
+path = "med_messages/manifest.json"
+search = '"version": "{current}"'
+
 # Contratos que outras apps consomem. Remover um arquivo pede major (minor em 0.x).
 [[versioning.public_surfaces]]
 name = "API de serviços das apps"

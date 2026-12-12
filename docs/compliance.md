@@ -2,7 +2,7 @@
 
 > Este documento não é parecer jurídico. Confira o texto oficial antes de afirmar conformidade.
 
-O que as apps do Medvita Business tratam, com que base legal e por quanto tempo guardam. As regras da suíte (classes de dado pessoal e de saúde, nada apagado fisicamente, eventos sem dado pessoal, trilha de leitura do prontuário, consentimento, direitos do titular) são as do [`docs/compliance.md` do Medvita Core](https://github.com/alaorneto/medvita-core/blob/v0.9.0/docs/compliance.md) e valem aqui sem repetição. Cada epic atualiza a linha da app que entregou e acrescenta uma seção com o que ela cobre de fato.
+O que as apps do Medvita Business tratam, com que base legal e por quanto tempo guardam. As regras da suíte (classes de dado pessoal e de saúde, nada apagado fisicamente, eventos sem dado pessoal, trilha de leitura do prontuário, consentimento, direitos do titular) são as do [`docs/compliance.md` do Medvita Core](https://github.com/alaorneto/medvita-core/blob/v0.11.0/docs/compliance.md) e valem aqui sem repetição. Cada epic atualiza a linha da app que entregou e acrescenta uma seção com o que ela cobre de fato.
 
 ## Normas de referência
 
@@ -24,7 +24,7 @@ As bases citam a LGPD: art. 7º para dado pessoal, art. 11 para dado de saúde. 
 | App | Dados que trata | Base legal esperada | Retenção esperada | Fecha em |
 |---|---|---|---|---|
 | Receita Saúde | Nome e CPF do pagador, do paciente e do profissional, valor e data do recibo fiscal | Obrigação legal (art. 7º, II; art. 11, II, a) | Até 1º de janeiro do sexto ano depois do pagamento (CTN, art. 173); a trava de retenção veta a anonimização do paciente nesse prazo; nenhum recibo é excluído | #76 (ADR 2 da app) |
-| Mensagens | Telefone e email do paciente (do Core), mensagens enviadas e recebidas, situação de entrega | Lembrete e confirmação: consentimento de contato do Core (`med_patients.contact`); campanhas: consentimento de marketing próprio, separado e revogável em um toque | Registro de envio e entrega: 5 anos; conteúdo da conversa da central: a definir na spec, nunca maior que o do registro | #86, #125 |
+| Mensagens | Telefone e email do paciente, lidos do Core a cada envio e nunca copiados; tipo, canal e situação de cada mensagem, sem o texto (#87); regra, modelo, hora de saída e id do provedor do lembrete, sem o tipo de atendimento (#88); id do link público e resposta do paciente, sem o token (#89); entrada da lista de espera de cada oferta (#90); nota e comentário da pesquisa de satisfação, o comentário como dado pessoal (#91); hora da entrega e da leitura, informadas pelo provedor (#92); mensagens recebidas | Lembrete e confirmação: consentimento de contato do Core (`med_patients.contact`); campanhas: consentimento de marketing próprio, separado e revogável em um toque | Registro de envio e entrega: 5 anos; conteúdo da conversa da central: a definir na spec, nunca maior que o do registro | #86, #125 |
 | Assinatura digital | Certificado ICP-Brasil do profissional, evidências da assinatura | Execução de contrato com o profissional (art. 7º, V) | Certificado: até revogado ou vencido, cifrado e fora de log; evidências: as do documento assinado (prontuário) | #94 |
 | Prescrição | Medicamentos, posologia, alergias consultadas | Tutela da saúde (art. 11, II, f) | Prontuário | #102 |
 | Pagamento online | Pagador, valor, identificador do PSP; nunca número de cartão | Execução de contrato (art. 7º, V) | 5 anos (prazo fiscal) | #113 |

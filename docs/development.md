@@ -14,14 +14,14 @@ medvita-business/     <- raiz do repositório git; não é pacote Python
 
 Duas coisas vêm de fora, nunca por cópia de código:
 
-- **O núcleo (Skeleton)** entra no virtualenv pelos wheels anexados à release `SKELETON_REF` de `.github/workflows/ci.yml` (hoje `v0.21.0`): o do núcleo e o da biblioteca de protocolo (`skeleton-protocol`, fora do PyPI), conferidos contra o `SHA256SUMS` da release.
-- **As apps do Medvita Core** (Pacientes, Agenda médica, Prontuário, Financeiro) vêm de um checkout da tag `MEDVITA_CORE_REF` do mesmo arquivo (hoje `v0.9.0`) e entram como apps de desenvolvimento, como no CI.
+- **O núcleo (Skeleton)** entra no virtualenv pelos wheels anexados à release `SKELETON_REF` de `.github/workflows/ci.yml` (hoje `v0.22.0`): o do núcleo e o da biblioteca de protocolo (`skeleton-protocol`, fora do PyPI), conferidos contra o `SHA256SUMS` da release.
+- **As apps do Medvita Core** (Pacientes, Agenda médica, Prontuário, Financeiro) vêm de um checkout da tag `MEDVITA_CORE_REF` do mesmo arquivo (hoje `v0.11.0`) e entram como apps de desenvolvimento, como no CI.
 
 ```bash
 uv venv --python 3.14 .venv
 . .venv/Scripts/activate        # no Linux e no macOS: . .venv/bin/activate
 bash tools/install_core.sh pytest==9.2.0 pytest-django==4.14.0 pytest-xdist==3.8.0 ruff==0.17.4
-git clone --depth 1 --branch v0.9.0 https://github.com/alaorneto/medvita-core var/medvita-core
+git clone --depth 1 --branch v0.11.0 https://github.com/alaorneto/medvita-core var/medvita-core
 ```
 
 `tools/install_core.sh` lê `SKELETON_REF` do `ci.yml` quando a variável não está definida. Sem `uv`, `python -m venv .venv` serve. Para pôr o Medvita Core em outro lugar, defina `MEDVITA_CORE_PATH`.
