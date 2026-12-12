@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
@@ -49,6 +50,24 @@ class SendResult:
     @property
     def ok(self) -> bool:
         return not self.error
+
+
+# What a provider says of a message after the send (#92), from the least to the most advanced.
+DELIVERY_STATUSES = ("sent", "delivered", "read")
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderEvent:
+    """One status of a sent message from the provider's webhook: its id, the status, when, and the error code.
+
+    ``status`` is one of ``DELIVERY_STATUSES`` or ``failed``; ``error`` is a code of ``ERRORS`` for a
+    failure, never the provider's text.
+    """
+
+    provider_id: str
+    status: str
+    at: datetime
+    error: str = ""
 
 
 class MessageBackend(Protocol):

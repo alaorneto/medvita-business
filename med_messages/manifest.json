@@ -92,6 +92,16 @@
           "scope": "organization",
           "section_id": "settings",
           "url_name": "med_messages:survey_report"
+        },
+        {
+          "id": "usage",
+          "kind": "custom",
+          "label": "Uso das mensagens",
+          "order": 50,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_messages:usage"
         }
       ],
       "sections": [

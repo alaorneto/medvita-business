@@ -49,6 +49,7 @@ __all__ = [
     "MessagesService",
     "ReminderRuleInfo",
     "SurveyReportRow",
+    "UsageRow",
     "SurveyRuleInfo",
     "TemplateInfo",
 ]
@@ -105,6 +106,8 @@ class MessageInfo:
     sent_at: datetime | None = None
     answer: str = ""
     answered_at: datetime | None = None
+    delivered_at: datetime | None = None
+    read_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +134,25 @@ class SurveyReportRow:
     comments: tuple[str, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class UsageRow:
+    """The messages of one channel and category that went in a month (#92), and the estimated cost.
+
+    ``sent`` is every message the provider accepted in the month; ``delivered`` the ones it
+    delivered (read included) and ``read`` the ones read; ``failed`` the ones it accepted and could
+    not deliver. ``estimated_cost`` is Meta's list price times the delivered WhatsApp messages (Meta
+    charges what it delivers), in reais; ``None`` for a channel the clinic does not pay per message.
+    """
+
+    channel: str
+    category: str
+    sent: int
+    delivered: int
+    read: int
+    failed: int
+    estimated_cost: Decimal | None
+
+
 def survey_rule_info(row: SurveyRule) -> SurveyRuleInfo:
     return SurveyRuleInfo(row.pk, row.schedule_id, row.hours_after, row.template_id, row.is_active, row.revision)
 
@@ -151,6 +173,8 @@ def message_info(row: Message) -> MessageInfo:
         as_utc(row.sent_at) if row.sent_at else None,
         row.answer,
         as_utc(row.answered_at) if row.answered_at else None,
+        as_utc(row.delivered_at) if row.delivered_at else None,
+        as_utc(row.read_at) if row.read_at else None,
     )
 
 
@@ -736,3 +760,82 @@ class MessagesService(ServiceAPI):
                 )
             )
         return tuple(report)
+
+    # ---------------------------------------------------------------- delivery and the month's usage (#92)
+
+    @service_method(read_only=True, since="0.1.0")
+    def month_usage(self, *, actor: Any, month: date) -> tuple[UsageRow, ...]:
+        """The messages that went in a month of the organization, by channel and category, with the estimated cost.
+
+        ``month`` is any day of the month. A message counts in the month of its send (``sent_at``);
+        the WhatsApp cost is Meta's price of the send's day times the delivered messages.
+        Autorização: alteração na central (o gestor da clínica).
+        Erros: NotFound sem central; Forbidden se só lê; InvalidInput para data inválida.
+        Efeitos: nenhum.
+        """
+        from django.utils import timezone
+
+        center = _center(actor, write=True)
+        if not isinstance(month, date) or isinstance(month, datetime):
+            raise InvalidInput({"month": [gettext("Informe um mês.")]})
+        zone = timezone.get_current_timezone()
+        first = services.month_start(month)
+        start = datetime.combine(first, time.min, tzinfo=zone)
+        end = datetime.combine(services.next_month(first), time.min, tzinfo=zone)
+        rows = Message.objects.filter(center=center, sent_at__gte=start, sent_at__lt=end).only(
+            "channel", "kind", "status", "sent_at"
+        )
+        totals: dict[tuple[str, str], dict[str, Any]] = {}
+        for row in rows.iterator():
+            category = services.category_of(row.kind)
+            line = totals.setdefault(
+                (row.channel, category),
+                {"sent": 0, "delivered": 0, "read": 0, "failed": 0, "cost": Decimal(0), "priced": True},
+            )
+            line["sent"] += 1
+            if row.status in (Message.Status.DELIVERED, Message.Status.READ):
+                line["delivered"] += 1
+                if row.channel == "whatsapp":
+                    price = services.whatsapp_price(category, timezone.localtime(row.sent_at, zone).date())
+                    if price is None:
+                        line["priced"] = False
+                    else:
+                        line["cost"] += price
+            if row.status == Message.Status.READ:
+                line["read"] += 1
+            elif row.status == Message.Status.FAILED:
+                line["failed"] += 1
+        return tuple(
+            UsageRow(
+                channel,
+                category,
+                line["sent"],
+                line["delivered"],
+                line["read"],
+                line["failed"],
+                line["cost"].quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                if channel == "whatsapp" and line["priced"]
+                else None,
+            )
+            for (channel, category), line in sorted(totals.items())
+        )
+
+    @service_method(read_only=True, since="0.1.0")
+    def appointment_messages(self, *, actor: Any, appointment_id: UUID) -> tuple[MessageInfo, ...]:
+        """The messages about one appointment (reminder, offer, survey), newest first, for its panel.
+
+        Autorização: leitura da central e da consulta (``SchedulingService.appointment``).
+        Erros: NotFound sem central legível ou para consulta ilegível.
+        Efeitos: nenhum.
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+        from skeleton.access.policies import authorized_queryset
+
+        center = _center(actor)
+        appointment = as_uuid(appointment_id, field="appointment_id")
+        try:
+            SchedulingService().appointment(actor=actor, appointment_id=appointment)
+        except Forbidden:
+            raise NotFound() from None
+        rows = authorized_queryset(Message, user=actor, action="read").filter(center=center, subject_id=appointment)
+        return tuple(message_info(row) for row in rows.order_by("-created_at", "sysid")[:HISTORY_LIMIT])

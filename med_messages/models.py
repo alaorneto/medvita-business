@@ -135,6 +135,9 @@ class Message(OrganizationRecord):
     # The send: when, the provider's id of the message and the attempts; the error is a code.
     sent_at = models.DateTimeField(null=True, blank=True)
     provider_id = models.CharField(max_length=120, blank=True)
+    # What the provider said after the send (#92): delivered to the phone, read by the patient.
+    delivered_at = models.DateTimeField(null=True, blank=True)
+    read_at = models.DateTimeField(null=True, blank=True)
     attempts = models.PositiveIntegerField(default=0)
     last_error = models.CharField(max_length=40, blank=True)
     # The public link of the message (#89): only the core's link id, never the token.
@@ -171,6 +174,8 @@ class Message(OrganizationRecord):
             models.Index(fields=("organization", "patient", "created_at"), name="med_msg_patient"),
             models.Index(fields=("organization", "status"), name="med_msg_status"),
             models.Index(fields=("organization", "subject_id"), name="med_msg_subject"),
+            models.Index(fields=("organization", "provider_id"), name="med_msg_provider"),
+            models.Index(fields=("organization", "sent_at"), name="med_msg_sent"),
         ]
         ordering = ("-created_at", "sysid")
 

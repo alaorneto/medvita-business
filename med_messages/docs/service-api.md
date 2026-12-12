@@ -23,14 +23,16 @@
 | `add_survey_rule(*, actor, schedule_id, hours_after, template_id, idempotency_key) -> SurveyRuleInfo` | Liga a pesquisa numa agenda, de 1 a 72 horas depois da consulta |
 | `set_survey_rule(*, actor, rule_id, is_active, expected_revision) -> SurveyRuleInfo` | Liga ou desliga a pesquisa de uma agenda |
 | `survey_report(*, actor, date_from, date_to) -> tuple[SurveyReportRow, ...]` | NPS, média e comentários por profissional no período; só quem altera a central |
+| `month_usage(*, actor, month) -> tuple[UsageRow, ...]` | As mensagens enviadas no mês por canal e categoria, com entregues, lidas, falhas e o custo estimado do WhatsApp; só quem altera a central |
+| `appointment_messages(*, actor, appointment_id) -> tuple[MessageInfo, ...]` | As mensagens de uma consulta, para o painel; leitura da central e da consulta |
 
 ## DTOs
 
-`CenterInfo`, `MessageInfo`, `TemplateInfo`, `ReminderRuleInfo`, `SurveyRuleInfo` e `SurveyReportRow` (média em `Decimal`, sem o paciente), congelados, com datas em UTC. `MessageInfo` traz o tipo, a finalidade, o canal, a situação, o motivo em código e, no lembrete, a hora de saída, a de envio e a resposta do paciente pelo link (`answer`: `confirmed`, `cancelled`, `accepted`, `declined` ou `answered`, e `answered_at`); nunca o contato, o texto nem o token do link. `CenterInfo` traz os identificadores da Meta, nunca o token.
+`CenterInfo`, `MessageInfo`, `TemplateInfo`, `ReminderRuleInfo`, `SurveyRuleInfo`, `SurveyReportRow` (média em `Decimal`, sem o paciente) e `UsageRow` (custo em `Decimal`, `None` fora do WhatsApp), congelados, com datas em UTC. `MessageInfo` traz o tipo, a finalidade, o canal, a situação, o motivo em código e, no lembrete, a hora de saída, a de envio e a resposta do paciente pelo link (`answer`: `confirmed`, `cancelled`, `accepted`, `declined` ou `answered`, e `answered_at`) e o que o provedor disse (`delivered_at`, `read_at`); nunca o contato, o texto nem o token do link. `CenterInfo` traz os identificadores da Meta, nunca o token.
 
 ## Pontos de extensão usados
 
-- **Medvita Core:** `PatientService.contact_for` (finalidade `med_patients.contact`), `PatientService.header`, `SchedulingService.appointment_notice`, `schedule`, `confirm_by_patient`, `cancel_by_patient`, `waitlist_offer_candidates` e `book_from_waitlist_by_patient`; os eventos `med_scheduling.appointment_booked`, `appointment_rescheduled`, `appointment_cancelled` e `appointment_completed`.
+- **Medvita Core:** `PatientService.contact_for` (finalidade `med_patients.contact`), `PatientService.header`, `SchedulingService.appointment_notice`, `schedule`, `confirm_by_patient`, `cancel_by_patient`, `waitlist_offer_candidates`, `book_from_waitlist_by_patient` e `appointment` (o painel da consulta); os eventos `med_scheduling.appointment_booked`, `appointment_rescheduled`, `appointment_cancelled` e `appointment_completed`.
 - **Núcleo:** `PublicLinkService` e `register_public_link` para `med_messages.answer` (#89) , `med_messages.offer` (#90) e `med_messages.survey` (#91), `JobService` também no job `med_messages.offer_next`, `JobService` (job `med_messages.send`), `OutboundService` (só `graph.facebook.com`), `AppSecretService` (`whatsapp_token`), `MailService` e `BillingService` com os medidores `med_messages.whatsapp_utility`, `med_messages.email` e `med_messages.sms`.
 - **Registries de `med_patients`:**
   - `register_setup_step("med_messages.center", order 60)`;

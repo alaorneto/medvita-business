@@ -58,10 +58,44 @@ def patient_data(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...]
     return tuple(lines)
 
 
+def appointment_panel(*, actor: Any, appointment_id: UUID, request: Any = None) -> dict[str, Any]:
+    """The "Mensagens" panel of the appointment page (#92): each message about it and what the provider said."""
+    from .service_api import MessagesService
+    from .views import _row
+
+    return {
+        "rows": [
+            _row(item) for item in MessagesService().appointment_messages(actor=actor, appointment_id=appointment_id)
+        ]
+    }
+
+
+def reads_appointment(*, actor: Any, appointment_id: UUID) -> bool:
+    """``visible`` of the panel: who reads the center and the appointment, when a message is about it."""
+    from skeleton.service_api import NotFound
+
+    from .service_api import MessagesService
+
+    try:
+        return bool(MessagesService().appointment_messages(actor=actor, appointment_id=appointment_id))
+    except NotFound:
+        return False
+
+
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
     return (
+        SlotContribution(
+            slot="med_scheduling.appointment_panels",
+            name="med_messages.appointment_panel",
+            owner_app=APP_LABEL,
+            label=gettext("Mensagens"),
+            order=60,
+            context=appointment_panel,
+            visible=reads_appointment,
+            template="med_messages/appointment_panel.html",
+        ),
         SlotContribution(
             slot="med_patients.tabs",
             name="med_messages.history_tab",

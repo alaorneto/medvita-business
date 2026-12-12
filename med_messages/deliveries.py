@@ -1,0 +1,73 @@
+"""What the provider says of each sent message (#92): delivered, read or failed, kept at the most advanced.
+
+Runs in ``system_context`` of the organization (the job of the provider's webhook). Meta's statuses
+arrive in batches, out of order and again on retries, so a status only moves a message forward:
+``sent`` → ``delivered`` → ``read``; ``failed`` only applies to a message still ``sent`` (Meta does
+not fail what it delivered), and gives back its consumption, since it did not go. A status of a
+message the app does not know (another platform's, or a purged one) is ignored.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Any
+
+from django.db import transaction
+
+from .backends import DELIVERY_STATUSES, ProviderEvent
+from .models import Message
+
+RANK = {status: position for position, status in enumerate(DELIVERY_STATUSES, start=1)}
+
+
+def apply(events: Iterable[ProviderEvent], *, channel: str = "whatsapp") -> int:
+    """Apply the provider's statuses to the messages of ``channel``; returns how many messages changed."""
+    from .reminders import _give_back
+
+    events = sorted(events, key=lambda event: (event.at, RANK.get(event.status, 0)))
+    ids = {event.provider_id for event in events if event.provider_id}
+    if not ids:
+        return 0
+    changed: dict[Any, Message] = {}
+    with transaction.atomic():
+        rows = {
+            row.provider_id: row
+            for row in Message.objects.select_for_update()
+            .filter(channel=channel, provider_id__in=ids, status__in=tuple(RANK))
+            .order_by("sysid")
+        }
+        for event in events:
+            row = rows.get(event.provider_id)
+            if row is None or row.status not in RANK:
+                continue
+            if event.status == "failed":
+                if row.status != Message.Status.SENT:
+                    continue
+                row.status = Message.Status.FAILED
+                row.last_error = row.reason = event.error or "provider_error"
+                _give_back(row)
+            elif RANK.get(event.status, 0) > RANK[row.status]:
+                row.status = event.status
+                if row.delivered_at is None:
+                    row.delivered_at = event.at
+                if event.status == Message.Status.READ:
+                    row.read_at = event.at
+            else:
+                continue
+            changed[row.pk] = row
+        for row in changed.values():
+            row.save(update_fields={"status", "reason", "last_error", "delivered_at", "read_at"})
+    return len(changed)
+
+
+def handle_whatsapp(payload: Any, *, phone_number_id: str) -> int:
+    """A verified call of Meta's webhook: the statuses of the clinic's own number, applied.
+
+    A payload of another number changes nothing (the verifier refuses it first; this is the
+    second guard). The patient's own messages are the message center's (#120).
+    """
+    from .backends.whatsapp import parse_statuses, phone_number_ids
+
+    if not phone_number_id or phone_number_ids(payload) - {phone_number_id}:
+        return 0
+    return apply(parse_statuses(payload))

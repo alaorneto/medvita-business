@@ -53,6 +53,14 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 - **Resultado.** Configurações › Pesquisa de satisfação (só administrador da organização) mostra, por profissional e período (até um ano), as respostas, o NPS (porcentagem de 9 e 10 menos a de 0 a 6), a média e os comentários, sem o paciente. A resposta do paciente entra no relatório do titular.
 - **Fora.** Publicação de avaliações.
 
+**Entrega e uso do mês (#92).**
+
+- **Entrega.** O que a Meta diz de cada mensagem enviada (entregue, lida, falhou) só faz a mensagem avançar: enviada → entregue → lida, guardando a hora da entrega e a da leitura. Os eventos chegam em lote, fora de ordem e repetidos; um evento que não avança nada é ignorado. "Falhou" só vale para mensagem ainda "enviada" (a Meta não falha o que entregou), com o motivo em código, e devolve o consumo. Evento de mensagem desconhecida ou de outro número é ignorado.
+- **Onde aparece.** Na aba "Mensagens" do paciente e no painel "Mensagens" da página da consulta (encaixe `med_scheduling.appointment_panels`), para quem lê a central e a consulta, só quando há mensagem da consulta.
+- **Uso do mês.** Configurações › Uso das mensagens (só administrador da organização): por canal e categoria, as enviadas no mês (pela hora do envio, no fuso da organização), as entregues, as lidas e as que falharam. O custo estimado do WhatsApp é o preço de tabela da Meta no Brasil, do dia do envio, vezes as entregues, porque a Meta cobra o entregue direto da conta da clínica. A tabela fica em `services.WHATSAPP_PRICES`, com a data de vigência; a faixa de volume fica fora.
+- **Ainda fora.** A rota do webhook (`/hooks/<org>/med_messages/whatsapp/`) e o verificador, que conferem `X-Hub-Signature-256` com o *app secret* da plataforma, esperam o segredo de app da instância (núcleo v0.23.0, alaorneto/skeleton#1208). A conferência da assinatura (`backends.whatsapp.signature_ok`), a leitura do evento e o efeito já estão prontos e testados.
+- **Fora.** O faturamento à clínica, que é do núcleo; a devolução e a reclamação de e-mail.
+
 **Acesso.**
 
 - **Central.** O passo "Mensagens" do assistente de configuração cria a central e dá leitura aos grupos escolhidos. Vêm marcados os dos perfis Recepção, Médico e Profissional de saúde, que o manifesto alcança pela tabela da central.
@@ -68,16 +76,17 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 | Não enviada (`blocked`) | O Medvita Core recusou; `reason` diz por quê |
 | Cancelada (`cancelled`) | A consulta foi remarcada ou cancelada, ou a regra desligada, antes do envio |
 | Enviada (`sent`) | O provedor aceitou; guarda a hora e o id do provedor |
-| Falhou (`failed`) | Erro final do provedor ou tentativas esgotadas; `reason` diz o código |
-| Entregue, Lida | Os eventos do provedor, com o recebimento (#120) |
+| Falhou (`failed`) | Erro final do provedor, tentativas esgotadas ou o evento de falha do provedor depois do envio; `reason` diz o código |
+| Entregue (`delivered`), Lida (`read`) | O evento do provedor (#92); guarda a hora da entrega e a da leitura |
 
 Nada é apagado fisicamente.
 
 **Pontos de extensão.**
 
 - Encaixe `med_patients.tabs`: a aba "Mensagens" (`med_messages.history_tab`, ordem 60, depois das abas do cadastro).
+- Encaixe `med_scheduling.appointment_panels`: o painel "Mensagens" da consulta (`med_messages.appointment_panel`, ordem 60, #92).
 - `register_setup_step("med_messages.center", ordem 60)` e `register_patient_data_provider("med_messages.messages")`, com a contagem por situação no relatório do titular.
-- Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, os links públicos `med_messages.answer` e `med_messages.offer`, o consumidor `med_messages.offer_on_cancelled`, o job `med_messages.offer_next`, o link `med_messages.survey`, o consumidor `med_messages.survey_on_completed`, a tela "Pesquisa de satisfação" e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, os escopos `answer`, `offer` e `survey` e a tela de administração "Mensagens".
+- Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, os links públicos `med_messages.answer` e `med_messages.offer`, o consumidor `med_messages.offer_on_cancelled`, o job `med_messages.offer_next`, o link `med_messages.survey`, o consumidor `med_messages.survey_on_completed`, as telas "Pesquisa de satisfação" e "Uso das mensagens" e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, os escopos `answer`, `offer` e `survey` e a tela de administração "Mensagens".
 
 ## Acceptance
 
@@ -108,3 +117,8 @@ Nada é apagado fisicamente.
   - Pesquisa desligada não é enviada, nem a que já estava na fila.
   - A consulta concluída recebe a pesquisa; a resposta pelo link entra no resultado por profissional.
   - Responder duas vezes é recusado.
+- **Entrega e uso do mês (#92).**
+  - O total do mês bate com os envios: cada mensagem aceita pelo provedor conta uma vez, no mês do envio.
+  - Os eventos do provedor só fazem a mensagem avançar, fora de ordem ou repetidos; falha depois da entrega e evento de outro número são ignorados.
+  - O custo estimado conta só as entregues, ao preço da tabela vigente no dia do envio.
+  - Assinatura inválida é recusada (a conferência; a rota espera o núcleo v0.23.0).

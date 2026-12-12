@@ -8,7 +8,8 @@ situation of a message, so that the same rule holds when a message is queued and
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from django.utils.translation import gettext_lazy
@@ -169,6 +170,40 @@ def nps(scores: Any) -> dict[str, int]:
 
 
 # How many hours before the start a reminder may go: from one hour to a week.
+# The month's usage (#92). The WhatsApp category of each kind: every notice of the app is utility, tied
+# to the patient's appointment (ADR 1); the campaigns (#129) will be marketing.
+CATEGORIES = {"utility": gettext_lazy("Utilidade"), "marketing": gettext_lazy("Marketing")}
+KIND_CATEGORY: dict[str, str] = {}
+
+# Meta's price per delivered template in Brazil, in reais, by the day it holds from (ADR 1, "Preço").
+# A new table is a new line with its date; the months before it keep their own price. The volume tier
+# (from 250 thousand a month) is left out: the estimate is the list price.
+WHATSAPP_PRICES: tuple[tuple[date, dict[str, Decimal]], ...] = (
+    (date(2026, 10, 1), {"utility": Decimal("0.035"), "marketing": Decimal("0.3217")}),
+)
+
+
+def category_of(kind: str) -> str:
+    return KIND_CATEGORY.get(kind, "utility")
+
+
+def whatsapp_price(category: str, day: date) -> Decimal | None:
+    """Meta's price of one delivered template of ``category`` on ``day``; None before the first table."""
+    price = None
+    for since, prices in WHATSAPP_PRICES:
+        if since <= day:
+            price = prices.get(category)
+    return price
+
+
+def month_start(day: date) -> date:
+    return day.replace(day=1)
+
+
+def next_month(day: date) -> date:
+    return (day.replace(day=28) + timedelta(days=4)).replace(day=1)
+
+
 REMINDER_HOURS = (1, 168)
 # A send tries again after a transient error, up to these attempts, then fails for good.
 MAX_ATTEMPTS = 5

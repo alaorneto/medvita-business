@@ -101,6 +101,16 @@ class SurveyRuleForm(forms.Form):
         self.fields["template"].choices = [(str(row.sysid), row.name) for row in templates]
 
 
+class MonthForm(forms.Form):
+    """The month of the usage page (#92), as the browser's month field sends it (``2026-12``)."""
+
+    month = forms.DateField(
+        label=gettext_lazy("Mês"),
+        input_formats=("%Y-%m",),
+        widget=forms.DateInput(attrs={"type": "month"}, format="%Y-%m"),
+    )
+
+
 class PeriodForm(forms.Form):
     date_from = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(attrs={"type": "date"}))
     date_to = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(attrs={"type": "date"}))

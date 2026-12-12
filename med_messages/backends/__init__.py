@@ -10,9 +10,18 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from .base import ERRORS, MessageBackend, OutgoingMessage, SendResult
+from .base import DELIVERY_STATUSES, ERRORS, MessageBackend, OutgoingMessage, ProviderEvent, SendResult
 
-__all__ = ["ERRORS", "MessageBackend", "OutgoingMessage", "SendResult", "backend_for", "override"]
+__all__ = [
+    "DELIVERY_STATUSES",
+    "ERRORS",
+    "MessageBackend",
+    "OutgoingMessage",
+    "ProviderEvent",
+    "SendResult",
+    "backend_for",
+    "override",
+]
 
 _overrides: dict[str, MessageBackend] = {}
 

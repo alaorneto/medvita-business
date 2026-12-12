@@ -8,12 +8,15 @@ The token, the phone and the response body never go to a log, an error or the me
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 from skeleton.service_api import Forbidden, InvalidInput, Unavailable
 
-from .base import OutgoingMessage, SendResult
+from .base import OutgoingMessage, ProviderEvent, SendResult
 
 HOST = "graph.facebook.com"
 # The Graph API version the app speaks; a new one is a change with its own test.
@@ -52,6 +55,75 @@ def error_code(status: int, body: Any) -> str:
     if status in (401, 403) or code in _NOT_CONNECTED:
         return "not_connected"
     return "provider_error"
+
+
+# The header of Meta's webhook calls: ``sha256=<hex>``, the HMAC-SHA256 of the raw body with the app secret.
+SIGNATURE_HEADER = "X-Hub-Signature-256"
+_EVENT_STATUSES = frozenset({"sent", "delivered", "read", "failed"})
+
+
+def signature_ok(body: bytes, header: str, secret: str) -> bool:
+    """Whether ``header`` is Meta's signature of ``body`` with the app secret, compared in constant time."""
+    if not secret or not isinstance(header, str) or not header.startswith("sha256="):
+        return False
+    expected = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, header.removeprefix("sha256=").strip().lower())
+
+
+def _changes(payload: Any) -> list[dict[str, Any]]:
+    """The ``value`` of each ``messages`` change of a webhook payload; anything malformed is skipped."""
+    values: list[dict[str, Any]] = []
+    if not isinstance(payload, dict) or payload.get("object") != "whatsapp_business_account":
+        return values
+    for entry in payload.get("entry") or ():
+        if not isinstance(entry, dict):
+            continue
+        for change in entry.get("changes") or ():
+            if isinstance(change, dict) and change.get("field") == "messages" and isinstance(change.get("value"), dict):
+                values.append(change["value"])
+    return values
+
+
+def phone_number_ids(payload: Any) -> frozenset[str]:
+    """The clinic numbers (``metadata.phone_number_id``) a webhook payload speaks of."""
+    found = set()
+    for value in _changes(payload):
+        metadata = value.get("metadata")
+        if isinstance(metadata, dict) and metadata.get("phone_number_id"):
+            found.add(str(metadata["phone_number_id"]))
+    return frozenset(found)
+
+
+def parse_statuses(payload: Any) -> tuple[ProviderEvent, ...]:
+    """The statuses of sent messages in a webhook payload (sent, delivered, read, failed), in any order.
+
+    Meta sends them in batches, out of order and again on retries; the caller keeps the most
+    advanced. A failure carries the code of ``error_code``, never Meta's text; a status without an
+    id, a known status or a valid timestamp is skipped.
+    """
+    events = []
+    for value in _changes(payload):
+        for status in value.get("statuses") or ():
+            if not isinstance(status, dict) or status.get("status") not in _EVENT_STATUSES:
+                continue
+            provider_id = str(status.get("id") or "")[:120]
+            try:
+                at = datetime.fromtimestamp(int(status.get("timestamp")), tz=UTC)
+            except (TypeError, ValueError, OverflowError, OSError):
+                continue
+            if not provider_id:
+                continue
+            error = ""
+            if status["status"] == "failed":
+                errors = status.get("errors")
+                code = (
+                    errors[0].get("code")
+                    if isinstance(errors, list) and errors and isinstance(errors[0], dict)
+                    else None
+                )
+                error = error_code(0, {"error": {"code": code}})
+            events.append(ProviderEvent(provider_id=provider_id, status=status["status"], at=at, error=error))
+    return tuple(events)
 
 
 def _center() -> Any:

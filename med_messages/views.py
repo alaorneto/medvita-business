@@ -68,6 +68,8 @@ def _row(item: Any) -> dict[str, Any]:
         "created_at": item.created_at,
         "send_at": item.send_at if item.status == Message.Status.QUEUED else None,
         "sent_at": item.sent_at,
+        "delivered_at": item.delivered_at,
+        "read_at": item.read_at,
         "answer": services.ANSWERS.get(item.answer, ""),
     }
 
@@ -471,5 +473,48 @@ def survey_report(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         request,
         "med_messages/survey_report.html",
         {"organization_id": organization_id, "form": form, "rows": rows},
+        status=status,
+    )
+
+
+@require_GET
+@clinic_page()
+def usage(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Configurações › Uso das mensagens (#92): what went in a month, by channel, and the estimated WhatsApp cost."""
+    from django.utils import timezone
+
+    form = forms.MonthForm(request.GET or {"month": timezone.localdate().strftime("%Y-%m")})
+    rows: tuple[Any, ...] = ()
+    status = 200
+    if form.is_valid():
+        try:
+            rows = _service().month_usage(actor=request.user, month=form.cleaned_data["month"])
+        except (NotFound, Forbidden):
+            raise Http404 from None
+    else:
+        status = 400
+    lines = [
+        {
+            "channel": services.CHANNELS.get(row.channel, row.channel),
+            "category": services.CATEGORIES.get(row.category, row.category) if row.channel == "whatsapp" else "—",
+            "sent": row.sent,
+            "delivered": row.delivered,
+            "read": row.read,
+            "failed": row.failed,
+            "cost": row.estimated_cost,
+        }
+        for row in rows
+    ]
+    costs = [row.estimated_cost for row in rows if row.estimated_cost is not None]
+    return render(
+        request,
+        "med_messages/usage.html",
+        {
+            "organization_id": organization_id,
+            "form": form,
+            "rows": lines,
+            "total_sent": sum(row.sent for row in rows),
+            "total_cost": sum(costs) if costs else None,
+        },
         status=status,
     )
