@@ -23,6 +23,7 @@ from .models import Message, MessageCenter, ReminderRule
 
 REMINDER = "med_messages.reminder"
 WAITLIST_OFFER = "med_messages.waitlist_offer"
+SURVEY = "med_messages.survey"
 SEND_JOB = "med_messages.send"
 # The appointments a reminder may still announce.
 ACTIVE = frozenset({"scheduled", "confirmed"})
@@ -96,13 +97,16 @@ def _enqueue(message: Message, *, attempt: int, run_after: Any) -> None:
 
 ANSWER_SCOPE = "answer"
 OFFER_SCOPE = "offer"
+SURVEY_SCOPE = "survey"
+SCOPES = {WAITLIST_OFFER: OFFER_SCOPE, SURVEY: SURVEY_SCOPE}
 
 
 def _answer_link(message: Message, notice: Any) -> str:
     """A new single-use link to answer (#89, #90), valid until the start; the previous one is revoked.
 
     A reminder's link confirms or cancels (scope ``answer``); a waitlist offer's accepts or declines
-    the freed time (scope ``offer``).
+    the freed time (scope ``offer``), both until the start; a survey's (scope ``survey``, #91)
+    takes one answer for ``services.SURVEY_DAYS``.
 
     Each attempt issues its own link, since the core returns the token only once; the link of a
     failed attempt never reached the patient. Returns the URL, or "" without a public address.
@@ -117,10 +121,12 @@ def _answer_link(message: Message, notice: Any) -> str:
             pass
     issued = links.issue(
         actor=None,
-        scope=OFFER_SCOPE if message.kind == WAITLIST_OFFER else ANSWER_SCOPE,
+        scope=SCOPES.get(message.kind, ANSWER_SCOPE),
         table_key="med_messages.message",
         record_id=message.pk,
-        expires_at=notice.starts_at,
+        expires_at=(
+            timezone.now() + timedelta(days=services.SURVEY_DAYS) if message.kind == SURVEY else notice.starts_at
+        ),
         max_uses=1,
     )
     message.link_id = issued.sysid
@@ -210,6 +216,10 @@ def plan(appointment_id: UUID) -> int:
 
 def _stale(row: Message, notice: Any, now: Any) -> str:
     """Why the subject of the message no longer stands, read right before the send; "" when it does."""
+    if row.kind == SURVEY:
+        if notice is None or notice.status != "completed":
+            return "appointment_cancelled"
+        return "" if row.survey_rule is not None and row.survey_rule.is_active else "survey_off"
     if row.kind == WAITLIST_OFFER:
         from .waitlist import still_offered
 
@@ -235,7 +245,10 @@ def send(message_id: UUID) -> str:
     consumption.
     """
     row = (
-        Message.objects.select_for_update(of=("self",)).select_related("rule", "template").filter(pk=message_id).first()
+        Message.objects.select_for_update(of=("self",))
+        .select_related("rule", "survey_rule", "template")
+        .filter(pk=message_id)
+        .first()
     )
     if row is None or row.status != Message.Status.QUEUED or row.template is None:
         return row.status if row is not None else ""

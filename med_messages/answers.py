@@ -1,4 +1,4 @@
-"""The public pages of the messages' links: confirm or cancel a reminded appointment (#89), take a freed time (#90).
+"""The public pages of the messages' links: confirm or cancel (#89), take a freed time (#90), answer a survey (#91).
 
 The core checks the link (``/l/<org>/<token>/``: unknown, expired, used or of another organization
 is its neutral page), throttles it and audits it, and calls ``answer`` in ``system_context`` of the
@@ -122,3 +122,57 @@ def offer(visit: PublicLinkVisit) -> PublicLinkPage:
     row.answer, row.answered_at = "accepted", timezone.now()
     row.save(update_fields={"answer", "answered_at"})
     return PublicLinkPage(OFFER_TEMPLATE, {**context, "done": "accepted"})
+
+
+SURVEY_TEMPLATE = "med_messages/public_survey.html"
+SCORES = tuple(range(11))
+
+
+def survey(visit: PublicLinkVisit) -> PublicLinkPage:
+    """GET: the 0-10 score and the comment. POST: the answer, once (the link has one use)."""
+    from django.db import IntegrityError, transaction
+
+    from applications.med_scheduling.service_api import SchedulingService
+
+    from .models import SurveyResponse
+
+    row = Message.objects.filter(pk=visit.record_id, link_id=visit.link_id, kind="med_messages.survey").first()
+    notice = None
+    if row is not None and row.subject_id:
+        try:
+            notice = SchedulingService().appointment_notice(actor=None, appointment_id=row.subject_id)
+        except NotFound:
+            notice = None
+    if notice is None:
+        return PublicLinkPage(SURVEY_TEMPLATE, {"closed": gettext("Este link não pode ser usado.")}, status=404)
+    values = services.notice_values(notice)
+    context: dict[str, Any] = {"data": values["data"], "profissional": values["profissional"], "scores": SCORES}
+    if row.answer:
+        return PublicLinkPage(SURVEY_TEMPLATE, {**context, "closed": gettext("Esta pesquisa já foi respondida.")}, 409)
+    if visit.method != "POST":
+        return PublicLinkPage(SURVEY_TEMPLATE, context)
+    score_text = visit.form.get("score", "")
+    comment = visit.form.get("comment", "").strip()
+    errors = []
+    if score_text not in {str(value) for value in SCORES}:
+        errors.append(gettext("Escolha uma nota de 0 a 10."))
+    if len(comment) > 1000:
+        errors.append(gettext("Escreva um comentário de até 1000 caracteres."))
+    if errors:
+        return PublicLinkPage(SURVEY_TEMPLATE, {**context, "error": " ".join(errors), "comment": comment}, 400)
+    try:
+        with transaction.atomic():
+            SurveyResponse(
+                organization_id=row.organization_id,
+                center_id=row.center_id,
+                message=row,
+                schedule_id=notice.schedule_id,
+                professional_name=notice.professional_name[:200],
+                score=int(score_text),
+                comment=comment,
+            ).save()
+    except IntegrityError:
+        return PublicLinkPage(SURVEY_TEMPLATE, {**context, "closed": gettext("Esta pesquisa já foi respondida.")}, 409)
+    row.answer, row.answered_at = "answered", timezone.now()
+    row.save(update_fields={"answer", "answered_at"})
+    return PublicLinkPage(SURVEY_TEMPLATE, {**context, "done": True})

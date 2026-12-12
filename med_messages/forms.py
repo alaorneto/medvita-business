@@ -82,3 +82,25 @@ class RuleForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.fields["schedule"].choices = [(str(row.sysid), row.name) for row in schedules]
         self.fields["template"].choices = [(str(row.sysid), row.name) for row in templates]
+
+
+class SurveyRuleForm(forms.Form):
+    schedule = forms.ChoiceField(label=gettext_lazy("Agenda"))
+    hours_after = forms.IntegerField(
+        label=gettext_lazy("Horas depois da consulta"),
+        min_value=1,
+        max_value=72,
+        initial=2,
+        help_text=gettext_lazy("De 1 a 72 horas depois de a consulta ser concluída."),
+    )
+    template = forms.ChoiceField(label=gettext_lazy("Modelo"))
+
+    def __init__(self, *args: Any, schedules: Any = (), templates: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["schedule"].choices = [(str(row.sysid), row.name) for row in schedules]
+        self.fields["template"].choices = [(str(row.sysid), row.name) for row in templates]
+
+
+class PeriodForm(forms.Form):
+    date_from = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(attrs={"type": "date"}))
+    date_to = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(attrs={"type": "date"}))

@@ -150,6 +150,7 @@ CONFLICTS = {
     "stale_revision": gettext_lazy("O registro mudou desde que a página abriu. Atualize a página e tente de novo."),
     "template_exists": gettext_lazy("Já existe um modelo com este nome neste tipo de mensagem."),
     "rule_exists": gettext_lazy("Esta agenda já tem um lembrete com estas horas."),
+    "survey_exists": gettext_lazy("Esta agenda já tem pesquisa de satisfação."),
 }
 
 
@@ -178,6 +179,7 @@ def _settings_context(request: HttpRequest, organization_id: UUID, **forms_given
         center = service.center(actor=request.user)
         templates = service.templates(actor=request.user)
         rules = service.reminder_rules(actor=request.user)
+        surveys = service.survey_rules(actor=request.user)
     except NotFound:
         raise Http404 from None
     if not center.writable:
@@ -186,6 +188,7 @@ def _settings_context(request: HttpRequest, organization_id: UUID, **forms_given
     names = {row.sysid: row.name for row in schedules}
     by_template = {row.sysid: row for row in templates}
     reminders = [row for row in templates if row.kind == "med_messages.reminder"]
+    survey_templates = [row for row in templates if row.kind == "med_messages.survey"]
     return {
         "organization_id": organization_id,
         "center": center,
@@ -206,6 +209,16 @@ def _settings_context(request: HttpRequest, organization_id: UUID, **forms_given
             }
         ),
         "rule_form": forms_given.get("rule_form") or forms.RuleForm(schedules=schedules, templates=reminders),
+        "surveys": [
+            {
+                "row": row,
+                "schedule": names.get(row.schedule_id, gettext("Agenda que você não lê")),
+                "template": by_template[row.template_id].name if row.template_id in by_template else "",
+            }
+            for row in surveys
+        ],
+        "survey_form": forms_given.get("survey_form")
+        or forms.SurveyRuleForm(schedules=schedules, templates=survey_templates),
         "placeholders": services.PLACEHOLDERS,
     }
 
@@ -369,5 +382,94 @@ def settings_template(request: HttpRequest, organization_id: UUID, template_id: 
             "current": current,
             "placeholders": services.PLACEHOLDERS,
         },
+        status=status,
+    )
+
+
+# ------------------------------------------------------------------------- satisfaction survey (#91)
+
+
+@require_POST
+@clinic_page()
+def settings_survey_add(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    service = _service()
+    try:
+        templates = [row for row in service.templates(actor=request.user) if row.kind == "med_messages.survey"]
+    except NotFound:
+        raise Http404 from None
+    form = forms.SurveyRuleForm(request.POST, schedules=_schedules(request), templates=templates)
+    if form.is_valid():
+        values = form.cleaned_data
+        try:
+            with transaction.atomic():
+                service.add_survey_rule(
+                    actor=request.user,
+                    schedule_id=UUID(values["schedule"]),
+                    hours_after=values["hours_after"],
+                    template_id=UUID(values["template"]),
+                    idempotency_key=f"survey-{values['schedule']}",
+                )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as error:
+            _add_errors(form, error, {"schedule_id": "schedule", "template_id": "template"})
+        except Conflict as error:
+            form.add_error(None, _conflict(error))
+        else:
+            messages.success(request, gettext("Pesquisa ligada. Vale para as consultas concluídas a partir de agora."))
+            return redirect("med_messages:settings", organization_id)
+    context = _settings_context(request, organization_id, survey_form=form)
+    return render(request, "med_messages/settings.html", context, status=400)
+
+
+@require_POST
+@clinic_page()
+def settings_survey(request: HttpRequest, organization_id: UUID, rule_id: UUID) -> HttpResponse:
+    """Turn a schedule's survey on or off (the button of its row)."""
+    try:
+        with transaction.atomic():
+            _service().set_survey_rule(
+                actor=request.user,
+                rule_id=rule_id,
+                is_active=request.POST.get("is_active") == "1",
+                expected_revision=_revision(request),
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except (InvalidInput, Conflict) as error:
+        messages.error(request, _conflict(error) if isinstance(error, Conflict) else _errors(error))
+    else:
+        messages.success(request, gettext("Pesquisa atualizada."))
+    return redirect("med_messages:settings", organization_id)
+
+
+@require_GET
+@clinic_page()
+def survey_report(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Configurações › Pesquisa de satisfação: the NPS by professional in a period (the last 30 days first)."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    today = timezone.localdate()
+    form = forms.PeriodForm(request.GET or {"date_from": today - timedelta(days=29), "date_to": today})
+    rows: tuple[Any, ...] = ()
+    status = 200
+    if form.is_valid():
+        try:
+            rows = _service().survey_report(
+                actor=request.user, date_from=form.cleaned_data["date_from"], date_to=form.cleaned_data["date_to"]
+            )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as error:
+            form.add_error(None, _errors(error))
+            status = 400
+    else:
+        status = 400
+    return render(
+        request,
+        "med_messages/survey_report.html",
+        {"organization_id": organization_id, "form": form, "rows": rows},
         status=status,
     )

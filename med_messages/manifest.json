@@ -82,6 +82,16 @@
           "scope": "organization",
           "section_id": "settings",
           "url_name": "med_messages:settings"
+        },
+        {
+          "id": "survey",
+          "kind": "custom",
+          "label": "Pesquisa de satisfação",
+          "order": 40,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_messages:survey_report"
         }
       ],
       "sections": [
@@ -108,6 +118,10 @@
       {
         "scope": "offer",
         "label": "Aceitar o horário liberado"
+      },
+      {
+        "scope": "survey",
+        "label": "Responder a pesquisa de satisfação"
       }
     ],
     "secret_fields": [

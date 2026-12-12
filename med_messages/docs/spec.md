@@ -10,7 +10,9 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 
 - `MessageCenter`: contêiner, um por organização.
 - `Message`: uma mensagem a um paciente, derivada da central. Guarda o paciente, o tipo, a finalidade de consentimento lida, o canal, a situação, o motivo em código e o `sysid` do registro de origem (a consulta). No lembrete, guarda também a regra, o modelo, o início da consulta lido, a hora de saída, a hora em que saiu, o id do provedor, as tentativas, o id do link público e a resposta do paciente. Na oferta da lista de espera, guarda a entrada da lista. Nunca guarda telefone, e-mail, nome nem texto.
-- `MessageTemplate`: um modelo de texto por tipo de mensagem, com o nome do modelo aprovado no WhatsApp. O `setup` cria o "Lembrete padrão" e a "Vaga liberada padrão".
+- `MessageTemplate`: um modelo de texto por tipo de mensagem, com o nome do modelo aprovado no WhatsApp. O `setup` cria o "Lembrete padrão" , a "Vaga liberada padrão" e a "Pesquisa padrão".
+- `SurveyRule`: a pesquisa de satisfação de uma agenda, `hours_after` (1 a 72) depois da consulta concluída, com um modelo de pesquisa. Uma por agenda.
+- `SurveyResponse`: a resposta de uma pesquisa: nota de 0 a 10, comentário opcional (campo pessoal: pode ter dado de saúde), a agenda e o nome do profissional como estavam. Uma por mensagem.
 - `ReminderRule`: o lembrete de uma agenda, `hours_before` (1 a 168) antes do início, com um modelo de lembrete. Uma regra por agenda e horas.
 
 **Quem decide se a mensagem sai (#87).** Não a app: a cada mensagem, `PatientService.contact_for` com a finalidade `med_patients.contact` do Medvita Core.
@@ -44,6 +46,13 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 - **Aceite.** "Quero este horário" marca pela agenda (`book_from_waitlist_by_patient`). Uma oferta anterior continua valendo até o início: o primeiro aceite fica com o horário e o seguinte vê "Este horário já foi ocupado", sem mudar nada. Na hora do envio, a lista é lida de novo: horário já ocupado ou entrada fora da lista cancela a oferta (`offer_closed`).
 - **Fora.** Prioridade clínica e o cadastro da lista de espera são do Medvita Core.
 
+**Pesquisa de satisfação (#91).**
+
+- **Quando.** O evento `appointment_completed` põe na fila uma pesquisa por consulta (`survey:<consulta>`), quando a agenda tem a pesquisa ligada, para `hours_after` depois. No envio, a consulta precisa seguir concluída e a pesquisa ligada (senão `survey_off`), e o consentimento é lido de novo.
+- **A página.** O link (escopo `survey`, uso único, 7 dias) mostra a data e o profissional, a pergunta de 0 a 10 e um comentário opcional de até 1000 caracteres, com o aviso para não escrever dado de saúde. Responder de novo é recusado: o link já foi usado e a resposta é única por mensagem.
+- **Resultado.** Configurações › Pesquisa de satisfação (só administrador da organização) mostra, por profissional e período (até um ano), as respostas, o NPS (porcentagem de 9 e 10 menos a de 0 a 6), a média e os comentários, sem o paciente. A resposta do paciente entra no relatório do titular.
+- **Fora.** Publicação de avaliações.
+
 **Acesso.**
 
 - **Central.** O passo "Mensagens" do assistente de configuração cria a central e dá leitura aos grupos escolhidos. Vêm marcados os dos perfis Recepção, Médico e Profissional de saúde, que o manifesto alcança pela tabela da central.
@@ -68,7 +77,7 @@ Nada é apagado fisicamente.
 
 - Encaixe `med_patients.tabs`: a aba "Mensagens" (`med_messages.history_tab`, ordem 60, depois das abas do cadastro).
 - `register_setup_step("med_messages.center", ordem 60)` e `register_patient_data_provider("med_messages.messages")`, com a contagem por situação no relatório do titular.
-- Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, os links públicos `med_messages.answer` e `med_messages.offer`, o consumidor `med_messages.offer_on_cancelled`, o job `med_messages.offer_next` e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, os escopos `answer` e `offer` e a tela de administração "Mensagens".
+- Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, os links públicos `med_messages.answer` e `med_messages.offer`, o consumidor `med_messages.offer_on_cancelled`, o job `med_messages.offer_next`, o link `med_messages.survey`, o consumidor `med_messages.survey_on_completed`, a tela "Pesquisa de satisfação" e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, os escopos `answer`, `offer` e `survey` e a tela de administração "Mensagens".
 
 ## Acceptance
 
@@ -95,3 +104,7 @@ Nada é apagado fisicamente.
   - Com a opção da agenda ligada, o cancelamento oferece o horário ao primeiro da lista; com ela desligada, nada sai.
   - Sem resposta na janela, ou com recusa, a oferta vai ao seguinte.
   - O aceite marca a consulta pela agenda; um aceite tardio recebe "horário já ocupado".
+- **Pesquisa de satisfação (#91).**
+  - Pesquisa desligada não é enviada, nem a que já estava na fila.
+  - A consulta concluída recebe a pesquisa; a resposta pelo link entra no resultado por profissional.
+  - Responder duas vezes é recusado.

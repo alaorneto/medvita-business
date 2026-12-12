@@ -25,7 +25,7 @@ def reads_history(*, actor: Any, patient_id: UUID) -> bool:
 
 
 def patient_data(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...]:
-    """Section of the data subject's report: how many messages, by situation, the actor reads."""
+    """Section of the data subject's report: how many messages, by situation, and the survey answers."""
     from skeleton.service_api import NotFound
 
     from .models import Message
@@ -39,10 +39,23 @@ def patient_data(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...]
     counts: dict[str, int] = {}
     for row in rows:
         counts[row.status] = counts.get(row.status, 0) + 1
-    return tuple(
+    lines = [
         (gettext("Mensagens: %(status)s") % {"status": labels[status]}, str(count))
         for status, count in sorted(counts.items())
-    )
+    ]
+    # The patient's own survey answers (#91), with the comment: the personal data they wrote.
+    from django.utils import timezone
+
+    from .models import SurveyResponse
+
+    answers = SurveyResponse.objects.filter(message_id__in=[row.sysid for row in rows]).order_by("created_at")
+    for answer in answers:
+        day = timezone.localtime(answer.created_at).strftime("%d/%m/%Y")
+        text = gettext("nota %(score)s") % {"score": answer.score}
+        if answer.comment:
+            text = f"{text}; {answer.comment}"
+        lines.append((gettext("Pesquisa de satisfação de %(day)s") % {"day": day}, text))
+    return tuple(lines)
 
 
 def contributions() -> tuple[Any, ...]:
@@ -112,6 +125,21 @@ def register_answers() -> None:
 
     register_public_link(f"{APP_LABEL}.{reminders.ANSWER_SCOPE}", answers.answer)
     register_public_link(f"{APP_LABEL}.{reminders.OFFER_SCOPE}", answers.offer)
+    register_public_link(f"{APP_LABEL}.{reminders.SURVEY_SCOPE}", answers.survey)
+
+
+def register_surveys() -> None:
+    """The satisfaction survey (#91): the completion of an appointment queues it."""
+    from skeleton.events.registry import register_consumer
+
+    from . import surveys
+
+    register_consumer(
+        "med_scheduling.appointment_completed",
+        "med_messages.survey_on_completed",
+        surveys.on_appointment_completed,
+        owner_app=APP_LABEL,
+    )
 
 
 def register_waitlist() -> None:
@@ -147,6 +175,7 @@ def register_all() -> None:
     register_reminders()
     register_answers()
     register_waitlist()
+    register_surveys()
     register_patient_data_provider("med_messages.messages", patient_data)
     register_setup_step(SetupStep("med_messages.center", gettext("Mensagens"), "med_messages:setup", setup_done, 60))
     for contribution in contributions():

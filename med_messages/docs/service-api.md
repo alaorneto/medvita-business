@@ -19,15 +19,19 @@
 | `reminder_rules(*, actor) -> tuple[ReminderRuleInfo, ...]` | As regras de lembrete de todas as agendas |
 | `add_reminder_rule(*, actor, schedule_id, hours_before, template_id, idempotency_key) -> ReminderRuleInfo` | Lembrete de uma agenda, de 1 a 168 horas antes |
 | `set_reminder_rule(*, actor, rule_id, is_active, template_id, expected_revision) -> ReminderRuleInfo` | Liga, desliga ou troca o modelo de uma regra |
+| `survey_rules(*, actor) -> tuple[SurveyRuleInfo, ...]` | A pesquisa de satisfação de cada agenda que tem |
+| `add_survey_rule(*, actor, schedule_id, hours_after, template_id, idempotency_key) -> SurveyRuleInfo` | Liga a pesquisa numa agenda, de 1 a 72 horas depois da consulta |
+| `set_survey_rule(*, actor, rule_id, is_active, expected_revision) -> SurveyRuleInfo` | Liga ou desliga a pesquisa de uma agenda |
+| `survey_report(*, actor, date_from, date_to) -> tuple[SurveyReportRow, ...]` | NPS, média e comentários por profissional no período; só quem altera a central |
 
 ## DTOs
 
-`CenterInfo`, `MessageInfo`, `TemplateInfo` e `ReminderRuleInfo`, congelados, com datas em UTC. `MessageInfo` traz o tipo, a finalidade, o canal, a situação, o motivo em código e, no lembrete, a hora de saída, a de envio e a resposta do paciente pelo link (`answer`: `confirmed`, `cancelled`, `accepted` ou `declined`, e `answered_at`); nunca o contato, o texto nem o token do link. `CenterInfo` traz os identificadores da Meta, nunca o token.
+`CenterInfo`, `MessageInfo`, `TemplateInfo`, `ReminderRuleInfo`, `SurveyRuleInfo` e `SurveyReportRow` (média em `Decimal`, sem o paciente), congelados, com datas em UTC. `MessageInfo` traz o tipo, a finalidade, o canal, a situação, o motivo em código e, no lembrete, a hora de saída, a de envio e a resposta do paciente pelo link (`answer`: `confirmed`, `cancelled`, `accepted`, `declined` ou `answered`, e `answered_at`); nunca o contato, o texto nem o token do link. `CenterInfo` traz os identificadores da Meta, nunca o token.
 
 ## Pontos de extensão usados
 
-- **Medvita Core:** `PatientService.contact_for` (finalidade `med_patients.contact`), `PatientService.header`, `SchedulingService.appointment_notice`, `schedule`, `confirm_by_patient`, `cancel_by_patient`, `waitlist_offer_candidates` e `book_from_waitlist_by_patient`; os eventos `med_scheduling.appointment_booked`, `appointment_rescheduled` e `appointment_cancelled`.
-- **Núcleo:** `PublicLinkService` e `register_public_link` para `med_messages.answer` (#89) e `med_messages.offer` (#90), `JobService` também no job `med_messages.offer_next`, `JobService` (job `med_messages.send`), `OutboundService` (só `graph.facebook.com`), `AppSecretService` (`whatsapp_token`), `MailService` e `BillingService` com os medidores `med_messages.whatsapp_utility`, `med_messages.email` e `med_messages.sms`.
+- **Medvita Core:** `PatientService.contact_for` (finalidade `med_patients.contact`), `PatientService.header`, `SchedulingService.appointment_notice`, `schedule`, `confirm_by_patient`, `cancel_by_patient`, `waitlist_offer_candidates` e `book_from_waitlist_by_patient`; os eventos `med_scheduling.appointment_booked`, `appointment_rescheduled`, `appointment_cancelled` e `appointment_completed`.
+- **Núcleo:** `PublicLinkService` e `register_public_link` para `med_messages.answer` (#89) , `med_messages.offer` (#90) e `med_messages.survey` (#91), `JobService` também no job `med_messages.offer_next`, `JobService` (job `med_messages.send`), `OutboundService` (só `graph.facebook.com`), `AppSecretService` (`whatsapp_token`), `MailService` e `BillingService` com os medidores `med_messages.whatsapp_utility`, `med_messages.email` e `med_messages.sms`.
 - **Registries de `med_patients`:**
   - `register_setup_step("med_messages.center", order 60)`;
   - `register_patient_data_provider("med_messages.messages")`.

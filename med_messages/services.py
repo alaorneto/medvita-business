@@ -45,6 +45,7 @@ REASONS = {
     "link_unavailable": gettext_lazy("Sem endereço público para o link"),
     "too_late": gettext_lazy("A consulta começou antes do envio"),
     "offer_closed": gettext_lazy("O horário não está mais disponível"),
+    "survey_off": gettext_lazy("Pesquisa desligada"),
     # The errors of a send that made it fail for good (``backends.ERRORS``).
     "rate_limited": gettext_lazy("Limite de envio do provedor"),
     "invalid_recipient": gettext_lazy("Número ou e-mail recusado pelo provedor"),
@@ -60,6 +61,7 @@ ANSWERS = {
     "cancelled": gettext_lazy("Cancelou pelo link"),
     "accepted": gettext_lazy("Aceitou o horário pelo link"),
     "declined": gettext_lazy("Recusou o horário pelo link"),
+    "answered": gettext_lazy("Respondeu a pesquisa"),
 }
 
 CHANNELS = {
@@ -131,7 +133,40 @@ DEFAULT_TEMPLATES = {
         ),
         "medvita_vaga_liberada",
     ),
+    "med_messages.survey": (
+        gettext_lazy("Pesquisa padrão"),
+        gettext_lazy("Como foi sua consulta com {profissional} em {data}? Responda em um minuto: {link}"),
+        "medvita_pesquisa_satisfacao",
+    ),
 }
+
+# How many hours after the appointment a survey may go (#91), and how long its link answers.
+SURVEY_HOURS = (1, 72)
+SURVEY_DAYS = 7
+
+
+def nps(scores: Any) -> dict[str, int]:
+    """The Net Promoter Score of 0-10 scores: promoters 9-10, passives 7-8, detractors 0-6.
+
+    ``score`` is the percentage of promoters minus that of detractors, rounded half away from
+    zero (-100 to 100); with no answer it is 0 and ``answers`` says so.
+    """
+    values = [int(value) for value in scores]
+    promoters = sum(1 for value in values if value >= 9)
+    detractors = sum(1 for value in values if value <= 6)
+    total = len(values)
+    if not total:
+        return {"answers": 0, "promoters": 0, "passives": 0, "detractors": 0, "score": 0}
+    raw = 100 * (promoters - detractors) / total
+    score = int(raw + 0.5) if raw >= 0 else -int(-raw + 0.5)
+    return {
+        "answers": total,
+        "promoters": promoters,
+        "passives": total - promoters - detractors,
+        "detractors": detractors,
+        "score": score,
+    }
+
 
 # How many hours before the start a reminder may go: from one hour to a week.
 REMINDER_HOURS = (1, 168)

@@ -20,7 +20,7 @@ class MedMessagesConfig(AppConfig):
         from skeleton.system.registry import TableSpec, register
 
         from .integration import register_all
-        from .models import Message, MessageCenter, MessageTemplate, ReminderRule
+        from .models import Message, MessageCenter, MessageTemplate, ReminderRule, SurveyResponse, SurveyRule
 
         register_app(AppManifest.from_json(Path(self.path) / "manifest.json", app_config=self))
         register(
@@ -72,6 +72,23 @@ class MedMessagesConfig(AppConfig):
                     "answered_at",
                     "last_error",
                 ),
+                access_parent="center",
+            )
+        )
+        register(
+            TableSpec(
+                model=SurveyRule,
+                description=gettext_lazy("A pesquisa de satisfação de cada agenda, e quando ela sai."),
+                read_fields=("center", "schedule", "hours_after", "template", "is_active"),
+                access_parent="center",
+            )
+        )
+        register(
+            TableSpec(
+                model=SurveyResponse,
+                description=gettext_lazy("Respostas da pesquisa de satisfação: nota de 0 a 10 e comentário."),
+                read_fields=("center", "message", "schedule_id", "professional_name", "score", "comment"),
+                personal_fields=("comment",),
                 access_parent="center",
             )
         )

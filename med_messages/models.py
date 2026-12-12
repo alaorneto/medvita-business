@@ -77,6 +77,30 @@ class ReminderRule(OrganizationRecord):
         ordering = ("schedule", "-hours_before", "sysid")
 
 
+class SurveyRule(OrganizationRecord):
+    """A schedule's satisfaction survey (#91): sent ``hours_after`` an appointment is completed, with a template."""
+
+    center = models.ForeignKey(MessageCenter, on_delete=models.PROTECT, related_name="+")
+    schedule = models.ForeignKey("med_scheduling.Schedule", on_delete=models.PROTECT, related_name="+")
+    hours_after = models.PositiveIntegerField()
+    template = models.ForeignKey(MessageTemplate, on_delete=models.PROTECT, related_name="+")
+    is_active = models.BooleanField(default=True)
+    immutable_fields = ("center_id", "schedule_id")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "schedule"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_messages_one_survey_per_schedule",
+            ),
+            models.CheckConstraint(
+                condition=Q(hours_after__gte=1, hours_after__lte=72), name="med_messages_survey_hours_range"
+            ),
+        ]
+        ordering = ("schedule", "sysid")
+
+
 class Message(OrganizationRecord):
     """One message to a patient, decided by the channel and the contact consent of Medvita Core (#87)."""
 
@@ -117,6 +141,8 @@ class Message(OrganizationRecord):
     link_id = models.UUIDField(null=True, blank=True)
     answer = models.CharField(max_length=16, blank=True)
     answered_at = models.DateTimeField(null=True, blank=True)
+    # The schedule's survey a satisfaction survey goes by (#91).
+    survey_rule = models.ForeignKey(SurveyRule, on_delete=models.PROTECT, related_name="+", null=True, blank=True)
     # The waitlist entry a freed time is offered to (#90), in Medvita Core's scheduling.
     waitlist_entry_id = models.UUIDField(null=True, blank=True)
     immutable_fields = (
@@ -128,6 +154,7 @@ class Message(OrganizationRecord):
         "idempotency_key",
         "rule_id",
         "waitlist_entry_id",
+        "survey_rule_id",
         "template_id",
         "subject_starts_at",
     )
@@ -145,4 +172,32 @@ class Message(OrganizationRecord):
             models.Index(fields=("organization", "status"), name="med_msg_status"),
             models.Index(fields=("organization", "subject_id"), name="med_msg_subject"),
         ]
+        ordering = ("-created_at", "sysid")
+
+
+class SurveyResponse(OrganizationRecord):
+    """The answer to a satisfaction survey (#91): a score from 0 to 10 and an optional comment, once per message.
+
+    The comment is free text the patient wrote and may hold health data: it is a personal field.
+    The schedule and the professional's name are kept as they were, for the report by professional.
+    """
+
+    center = models.ForeignKey(MessageCenter, on_delete=models.PROTECT, related_name="+")
+    message = models.ForeignKey(Message, on_delete=models.PROTECT, related_name="+")
+    schedule_id = models.UUIDField()
+    professional_name = models.CharField(max_length=200)
+    score = models.PositiveSmallIntegerField()
+    comment = models.TextField(max_length=1000, blank=True)
+    immutable_fields = ("center_id", "message_id", "schedule_id", "professional_name", "score", "comment")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "message"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_messages_one_answer_per_survey",
+            ),
+            models.CheckConstraint(condition=Q(score__lte=10), name="med_messages_survey_score_range"),
+        ]
+        indexes = [models.Index(fields=("organization", "created_at"), name="med_msg_survey_when")]
         ordering = ("-created_at", "sysid")

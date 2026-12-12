@@ -11,7 +11,7 @@ Mensagens aos pacientes sobre o próprio atendimento (lembrete, confirmação, c
 ## Tabelas
 
 - **Contêiner:** `MessageCenter`.
-- **Derivadas:** `Message`, sem contato nem texto; `MessageTemplate`; `ReminderRule`, por agenda.
+- **Derivadas:** `Message`, sem contato nem texto; `MessageTemplate`; `ReminderRule` e `SurveyRule`, por agenda; `SurveyResponse`, com o comentário como campo pessoal.
 
 ## Invariantes
 
@@ -23,7 +23,8 @@ Mensagens aos pacientes sobre o próprio atendimento (lembrete, confirmação, c
 6. Na hora do envio, a consulta e o contato são lidos de novo: remarcada, cancelada, regra desligada ou sem consentimento, nada sai.
 7. O link de resposta é do núcleo (`PublicLinkService`): a app guarda só o id, a página mostra só data, hora e local, e a resposta vai por `confirm_by_patient` e `cancel_by_patient` com o início que a mensagem mostrou.
 8. O horário cancelado só é oferecido pela lista e pela opção da agenda do Medvita Core (`waitlist_offer_candidates`), um paciente de cada vez; quem marca é `book_from_waitlist_by_patient`, e o primeiro aceite vence.
-9. O provedor só é chamado por um backend de `backends/`, num job; os testes usam `backends.override` ou `outbound_double`. O token da Meta é o segredo `whatsapp_token` e nunca é gravado em modelo, log, erro ou mensagem.
+9. A pesquisa só sai da agenda com a pesquisa ligada e da consulta concluída; cada mensagem aceita uma resposta, e o resultado mostra os comentários sem o paciente, só a quem altera a central.
+10. O provedor só é chamado por um backend de `backends/`, num job; os testes usam `backends.override` ou `outbound_double`. O token da Meta é o segredo `whatsapp_token` e nunca é gravado em modelo, log, erro ou mensagem.
 
 ## Testes e especificação
 

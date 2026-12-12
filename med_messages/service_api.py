@@ -16,7 +16,8 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from uuid import UUID
 
@@ -35,14 +36,22 @@ from skeleton.service_api import (
 )
 
 from . import services
-from .models import Message, MessageCenter, MessageTemplate, ReminderRule
+from .models import Message, MessageCenter, MessageTemplate, ReminderRule, SurveyResponse, SurveyRule
 
 APP_LABEL = "med_messages"
 CENTER_TABLE = "med_messages.messagecenter"
 HISTORY_LIMIT = 100
 _KEY = re.compile(r"^[A-Za-z0-9:._-]{1,200}$")
 
-__all__ = ["CenterInfo", "MessageInfo", "MessagesService", "ReminderRuleInfo", "TemplateInfo"]
+__all__ = [
+    "CenterInfo",
+    "MessageInfo",
+    "MessagesService",
+    "ReminderRuleInfo",
+    "SurveyReportRow",
+    "SurveyRuleInfo",
+    "TemplateInfo",
+]
 
 
 # --------------------------------------------------------------------------------------- DTOs
@@ -96,6 +105,34 @@ class MessageInfo:
     sent_at: datetime | None = None
     answer: str = ""
     answered_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SurveyRuleInfo:
+    sysid: UUID
+    schedule_id: UUID
+    hours_after: int
+    template_id: UUID
+    is_active: bool
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class SurveyReportRow:
+    """The surveys of one professional in a period (#91): the NPS, the average and the comments, without the patient."""
+
+    professional_name: str
+    answers: int
+    promoters: int
+    passives: int
+    detractors: int
+    nps: int
+    average: Decimal
+    comments: tuple[str, ...]
+
+
+def survey_rule_info(row: SurveyRule) -> SurveyRuleInfo:
+    return SurveyRuleInfo(row.pk, row.schedule_id, row.hours_after, row.template_id, row.is_active, row.revision)
 
 
 def message_info(row: Message) -> MessageInfo:
@@ -573,3 +610,129 @@ class MessagesService(ServiceAPI):
         row.is_active, row.template = is_active, template
         row.save(update_fields={"is_active", "template"})
         return rule_info(row)
+
+    # ---------------------------------------------------------------- satisfaction survey (#91)
+
+    @service_method(read_only=True, since="0.1.0")
+    def survey_rules(self, *, actor: Any) -> tuple[SurveyRuleInfo, ...]:
+        """The satisfaction survey of each schedule that has one.
+
+        Autorização: leitura da central.
+        Erros: NotFound sem central legível.
+        Efeitos: nenhum.
+        """
+        center = _center(actor)
+        return tuple(survey_rule_info(row) for row in SurveyRule.objects.filter(center=center))
+
+    @service_method(read_only=False, since="0.1.0")
+    def add_survey_rule(
+        self, *, actor: Any, schedule_id: UUID, hours_after: int, template_id: UUID, idempotency_key: str
+    ) -> SurveyRuleInfo:
+        """Send a satisfaction survey ``hours_after`` each appointment of a schedule is completed.
+
+        Autorização: alteração na central e leitura da agenda.
+        Erros: NotFound sem central; Forbidden se só lê; InvalidInput para agenda ilegível, horas fora
+        de 1 a 72 ou modelo que não é de pesquisa; Conflict("survey_exists") para agenda que já tem.
+        Efeitos: grava a pesquisa da agenda, ligada; a mesma chave devolve a já criada.
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+
+        center = _center(actor, write=True)
+        _key(idempotency_key)
+        sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-messages:survey:{center.pk}:{idempotency_key}")
+        existing = SurveyRule.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return survey_rule_info(existing)
+        errors: dict[str, list[str]] = {}
+        try:
+            schedule = SchedulingService().schedule(actor=actor, schedule_id=as_uuid(schedule_id, field="schedule_id"))
+        except (NotFound, Forbidden, InvalidInput):
+            errors["schedule_id"] = [gettext("Escolha uma agenda.")]
+        low, high = services.SURVEY_HOURS
+        if type(hours_after) is not int or not low <= hours_after <= high:
+            errors["hours_after"] = [gettext("Use de 1 a 72 horas.")]
+        template = MessageTemplate.objects.filter(
+            center=center, kind="med_messages.survey", pk=as_uuid(template_id, field="template_id")
+        ).first()
+        if template is None:
+            errors["template_id"] = [gettext("Escolha um modelo de pesquisa.")]
+        if errors:
+            raise InvalidInput(errors)
+        if SurveyRule.objects.filter(center=center, schedule_id=schedule.sysid).exists():
+            raise Conflict("survey_exists")
+        row = SurveyRule(
+            sysid=sysid,
+            organization_id=center.organization_id,
+            center=center,
+            schedule_id=schedule.sysid,
+            hours_after=hours_after,
+            template=template,
+        )
+        _save_unique(row, "survey_exists")
+        return survey_rule_info(row)
+
+    @service_method(read_only=False, since="0.1.0")
+    def set_survey_rule(self, *, actor: Any, rule_id: UUID, is_active: bool, expected_revision: int) -> SurveyRuleInfo:
+        """Turn a schedule's survey on or off; off, the queued surveys of the schedule do not go.
+
+        Autorização: alteração na central.
+        Erros: NotFound; Forbidden se só lê; InvalidInput; Conflict("stale_revision").
+        Efeitos: grava a pesquisa da agenda.
+        """
+        center = _center(actor, write=True)
+        row = SurveyRule.objects.filter(center=center, pk=as_uuid(rule_id, field="rule_id")).first()
+        if row is None:
+            raise NotFound()
+        if type(is_active) is not bool:
+            raise InvalidInput({"is_active": [gettext("Escolha ligada ou desligada.")]})
+        _revision(row, expected_revision)
+        row.is_active = is_active
+        row.save(update_fields={"is_active"})
+        return survey_rule_info(row)
+
+    @service_method(read_only=True, since="0.1.0")
+    def survey_report(self, *, actor: Any, date_from: date, date_to: date) -> tuple[SurveyReportRow, ...]:
+        """The answers of a period by professional: NPS, average and comments, never the patient.
+
+        Os dias são os da organização, de ``date_from`` a ``date_to`` inclusive, até 366 dias.
+        Autorização: alteração na central (o comentário é dado pessoal).
+        Erros: NotFound sem central; Forbidden se só lê; InvalidInput para período invertido ou longo.
+        Efeitos: nenhum.
+        """
+        from django.utils import timezone
+
+        center = _center(actor, write=True)
+        if (
+            not isinstance(date_from, date)
+            or not isinstance(date_to, date)
+            or date_from > date_to
+            or (date_to - date_from).days > 365
+        ):
+            raise InvalidInput({"date_from": [gettext("Use um período de até um ano.")]})
+        zone = timezone.get_current_timezone()
+        start = datetime.combine(date_from, time.min, tzinfo=zone)
+        end = datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=zone)
+        rows = SurveyResponse.objects.filter(center=center, created_at__gte=start, created_at__lt=end).order_by(
+            "professional_name", "-created_at"
+        )
+        grouped: dict[str, list[SurveyResponse]] = {}
+        for row in rows[:5000]:
+            grouped.setdefault(row.professional_name, []).append(row)
+        report = []
+        for name, answers in grouped.items():
+            summary = services.nps(answer.score for answer in answers)
+            report.append(
+                SurveyReportRow(
+                    name,
+                    summary["answers"],
+                    summary["promoters"],
+                    summary["passives"],
+                    summary["detractors"],
+                    summary["score"],
+                    (Decimal(sum(answer.score for answer in answers)) / len(answers)).quantize(
+                        Decimal("0.1"), rounding=ROUND_HALF_UP
+                    ),
+                    tuple(answer.comment for answer in answers if answer.comment)[:50],
+                )
+            )
+        return tuple(report)
