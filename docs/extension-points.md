@@ -27,7 +27,7 @@ Cada item vale "quando couber": a `docs/spec.md` da app diz quais se aplicam e p
 | Dados do titular | `register_patient_data_provider(code, provider)` de `med_patients` | A app guarda dado pessoal do paciente que o relatório do titular precisa mostrar |
 | Leitura na trilha | `RecordsService().record_read(...)` de `med_records` | A app mostra conteúdo clínico próprio (receita, transcrição, guia com CID) |
 | Origem de conta | `register_charge_origin` ou `register_bill_origin` de `med_finance` | A app cria contas a receber (pacote, convênio) ou a pagar (repasse) |
-| Encaixes | `SlotContribution` nos encaixes das telas do Core, provada com `assert_slot_contract` | A app põe painel, aba ou ação nas telas do paciente, da agenda, do prontuário ou do caixa |
+| Encaixes | `SlotContribution` nos encaixes das telas do Core, provada com `assert_slot_contract`. Na **v6** (`E2`), o painel de extensão é um cartão com o nome do aplicativo e uma ação secundária, **sem marcador "Business" nem selo de suíte** ("para quem usa, é tudo Medvita") | A app põe painel, aba ou ação nas telas do paciente, da agenda, do prontuário ou do caixa |
 | Consumidores de evento | `register_consumer(...)` no `ready()`, idempotente pelo `sysid` | A app reage ao que acontece em outra app; o consumidor roda sem ator e registra o pendente, que uma ação de quem lê completa |
 | Integração externa | Interface de backend da app, dublê nos testes, job do núcleo com idempotência e nova tentativa | A app fala com governo, operadora, provedor ou PSP; antes, uma issue de investigação que termina num ADR (`AGENTS.md`) |
 | Conformidade | Linha da app em [`docs/compliance.md`](compliance.md) | Sempre |

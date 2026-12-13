@@ -55,3 +55,15 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
 Pacientes, Agenda médica, Prontuário e Financeiro são apps do Medvita Core; as demais são daqui. A ordem da tabela é a do roteiro (`docs/roadmap.md`, epic #3), que respeita essas dependências. Dependência opcional é usada só quando a outra app está ativa, por registry ou evento, nunca por import obrigatório.
 
 Cada dependência é declarada em `dependencies` do manifesto da app, com a faixa da versão instalada.
+
+## Posicionamento no menu lateral (v6)
+
+No sistema de design **v6** (`DESIGN.md` do Medvita Core, pranchas `E0` e `E2`, tela `C15`), o trilho agrupa aplicativos **por assunto, nunca por suíte**, com 2 a 5 itens por grupo e sem exibir aplicativos não contratados:
+
+| Grupo no trilho | Apps do Business (quando contratadas e ativas) |
+|---|---|
+| **Atendimento** | Telemedicina (`med_telehealth`), além de apps clínicas que criam registros de atendimento |
+| **Relacionamento** | Mensagens (`med_messages`) e Portal do paciente (`med_portal`). Enquanto o Portal não existir ou não estiver contratado, um grupo de um item se junta ao assunto mais próximo — Mensagens entra em **Atendimento** |
+| **Gestão** | Receita Saúde (`med_health_receipt`), Indicadores (`med_insights`), além de apps fiscais e financeiras |
+
+Apps sem entrada própria no trilho (como Assinatura digital, Prescrição e Pagamento online) se plugam nas telas do Core por painéis de extensão, ações e eventos — sempre sem marcador "Business" nem selo de suíte (`docs/extension-points.md`). Planos, suítes e add-ons ficam em **Configurações › Plano e aplicativos**.

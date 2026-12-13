@@ -5,7 +5,7 @@
 Valem integralmente aqui, e não são repetidos:
 
 - o `AGENTS.md` do Skeleton, na tag da release do núcleo instalada (`SKELETON_REF` em `.github/workflows/ci.yml`): <https://github.com/alaorneto/skeleton/blob/v0.21.0/AGENTS.md>;
-- o `AGENTS.md` do Medvita Core, na tag da release instalada (`MEDVITA_CORE_REF` em `.github/workflows/ci.yml`): <https://github.com/alaorneto/medvita-core/blob/v0.9.0/AGENTS.md>. As regras da suíte (camadas, acesso por contêiner, relações entre apps, dinheiro, datas, texto visível, interface, dados pessoais e de saúde, retenção, testes) são as de lá.
+- o `AGENTS.md` do Medvita Core, na tag da release instalada (`MEDVITA_CORE_REF` em `.github/workflows/ci.yml`): <https://github.com/alaorneto/medvita-core/blob/v0.9.0/AGENTS.md>, e o sistema de design **v6** em `DESIGN.md` do Medvita Core (`alaorneto/medvita-core#329`). As regras da suíte (camadas, acesso por contêiner, relações entre apps, dinheiro, datas, texto visível, interface v6, dados pessoais e de saúde, retenção, testes) são as de lá.
 
 Em divergência, vale o do núcleo; depois, o do Medvita Core. Este arquivo guarda só o que é próprio do Medvita Business.
 
@@ -24,6 +24,15 @@ Em divergência, vale o do núcleo; depois, o do Medvita Core. Este arquivo guar
 - Uma app só importa de outra o `service_api` dela. O sentido contrário é feito por eventos de domínio do núcleo e pelos registries exportados no `service_api`.
 - Quando uma app precisa de um ponto de extensão que o Medvita Core não tem, a mudança é uma issue no Medvita Core; nunca se contorna lendo modelo de outra app.
 - `tests/` da raiz guarda os cenários que cruzam apps; `tools/` guarda scripts de desenvolvimento, que nunca entram num pacote.
+
+## Interface (v6)
+
+As telas e os painéis das apps do Medvita Business seguem o sistema de design **v6** (Base Skeleton + Extensão Medvita em `medvita-core/DESIGN.md`, pranchas `E0`–`E2`, `B02`–`B05`, `M2a`–`M2b`; issue #145):
+
+- **Trilho por assunto, nunca por suíte:** nenhuma app entra num grupo "Medvita Business" nem ganha cor ou selo de suíte. Cada app entra no grupo do seu assunto (**Atendimento**, **Relacionamento** ou **Gestão**; apps não contratadas não aparecem no menu; planos e add-ons ficam em **Configurações › Plano e aplicativos**).
+- **Painel de extensão sem selo de suíte (`E2`):** quando uma app do Business aparece numa tela do Core, o painel é um cartão com o nome do aplicativo e uma ação secundária — **sem marcador "Business"** ("para quem usa, é tudo Medvita").
+- **Cinco tons de estado fixos da base:** usar sempre `status_badge`/`marker` nos cinco tons fixos (nunca `<span class="badge">` manual nem `Em andamento` atrelado à cor de marca).
+- **Padrões de domínio (`E2`):** conversa em bolhas planas com borda e canal sempre escrito em texto (nunca só ícone); gráficos em azul da marca + comparação em ardósia/identidade, sem arco-íris e com valores em texto; painel lateral para correções contextuais (`M2b`).
 
 ## Integrações externas
 
