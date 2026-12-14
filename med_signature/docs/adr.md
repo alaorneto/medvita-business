@@ -2,7 +2,7 @@
 
 ## 1. Certificado em nuvem, custódia do A1, formato e verificação (#94)
 
-Situação: **proposta**, à espera do responsável pelo produto.
+Situação: **aceita** pelo responsável pelo produto em 14/12/2026.
 
 ## Context
 
