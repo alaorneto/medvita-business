@@ -1,0 +1,166 @@
+# Decisões: Assinatura digital
+
+## 1. Certificado em nuvem, custódia do A1, formato e verificação (#94)
+
+Situação: **proposta**, à espera do responsável pelo produto.
+
+## Context
+
+Pesquisa de 14/12/2026, nas fontes oficiais citadas. "Não confirmado" marca o que não tem fonte oficial ou o que não foi possível abrir (o portal do ITI ficou instável durante a pesquisa).
+
+### O que a suíte precisa
+
+- **O profissional assina** o PDF do atendimento, da receita, do atestado, do pedido de exame e do laudo (#96, #160), e a Prescrição (#99) depende disso.
+- **A clínica assina** a NFS-e com o A1 do CNPJ (#9), sem ninguém presente: o envio é um job.
+- **Qualquer pessoa confere** o documento: a farmácia, o paciente, outro serviço (#98).
+- **O cofre serve a outras apps** pelo `service_api` (Prescrição, NFS-e, Interoperabilidade), sem que elas leiam o certificado.
+
+### O que o núcleo e o Medvita Core oferecem (Skeleton v0.27.0, Medvita Core v0.12.0)
+
+- **Núcleo:**
+  - `RecordService.seal`: um resumo SHA-256 do registro, dos anexos e de um `extra_digest` da app. O núcleo diz que não assina e entrega esse resumo às apps de assinatura (`docs/service-api.md`).
+  - `DocumentService.issue`: o PDF emitido, com `sha256`; o corpo e a chave do armazenamento nunca saem do núcleo.
+  - `OutboundService`: HTTP de saída só para os hosts de `runtime.outbound_hosts`, fora de uma requisição, que é por onde a app fala com o PSC.
+  - `AppSecretService`: segredos de texto declarados em `runtime.secret_fields`, de escopo `organization` ou `instance`, cifrados com `APP_SECRET_ENCRYPTION_KEYS` e lidos só pela app dona.
+  - Jobs com nova tentativa e medidores de uso (`register_usage_meter`, `BillingService.record_usage`).
+  - Keyrings Fernet da implantação, com a chave fora do banco, rotação (`rotate_encryption_keys`) e checks `skeleton.E026`/`E027`. O `EncryptedTextField` usa esses keyrings, mas fica em `skeleton.common.crypto`, fora das superfícies públicas para apps: importá-lo gera `skeleton.W019`.
+  - `PublicLinkService`: link sem conta, mas com validade de no máximo 90 dias e de 1 a 100 usos.
+- **Medvita Core:** os painéis no atendimento e no documento e o tipo do documento emitido (alaorneto/medvita-core#100). O laudo emitido, com evento e encaixe, ainda está aberto (alaorneto/medvita-core#359), e é dele que #160 depende.
+
+### Regras
+
+- **Exclusividade da chave.** A chave privada fica sob "exclusivo controle, uso e conhecimento" do titular ([MP 2.200-2/2001, art. 6º](https://www.planalto.gov.br/ccivil_03/mpv/antigas_2001/2200-2.htm)). Guardar a chave de terceiros para assinar por eles é a atividade do PSC credenciado, em HSM homologado e com acesso de dois fatores ([DOC-ICP-17.01 v3.0, §§ 6.1 e 7.4.1, IN ITI 20/2020](https://www.gov.br/iti/pt-br/assuntos/legislacao/instrucoes-normativas/IN_20_2020_DOC_17.01_assinada.pdf)). Não se achou norma que trate de um SaaS guardar o A1 de pessoa física: não confirmado.
+- **Documento médico.** [Resolução CFM 2.299/2021](https://abmes.org.br/public/arquivos/legislacoes/Resolucao-CFM-2299-2021-09-30.pdf):
+  - prescrição, atestado, relatório, pedido de exame, laudo e parecer eletrônicos exigem assinatura ICP-Brasil (NGS2), verificável pelo validador do ITI (art. 4º);
+  - o documento traz nome, CRM e endereço do médico, RQE quando cita especialidade, nome e documento do paciente, data e hora (art. 2º);
+  - a plataforma de prescrição tem registro no CRM e diretor técnico médico (art. 5º) e confere a situação do médico no CFM (art. 8º). Isso é da Prescrição (#99).
+- **Receita de controle.** Receita de controle especial e atestado eletrônicos só valem com assinatura qualificada, isto é, ICP-Brasil ([Lei 14.063/2020, art. 13](https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2020/lei/l14063.htm)). Na Portaria 344/98 não há exceção. A receita de antimicrobiano aceita assinatura avançada, gov.br inclusive. A notificação eletrônica é numerada pelo SNCR, e só plataforma integrada a ele emite ([Anvisa, perguntas e respostas da RDC 1.000/2025](https://www.gov.br/anvisa/pt-br/centraisdeconteudo/publicacoes/medicamentos/controlados/perguntas-e-respostas-rdc-1000-2025-1-ed.pdf)). O SNCR é da Prescrição (#99).
+
+### Certificado em nuvem (PSC)
+
+- **API padrão.** O [DOC-ICP-17.01 v3.0, § 6.4](https://www.gov.br/iti/pt-br/assuntos/legislacao/instrucoes-normativas/IN_20_2020_DOC_17.01_assinada.pdf) obriga todo PSC à mesma interface, versão `v0`:
+  - OAuth 2.0 com código de autorização e PKCE `S256` obrigatório, e `login_hint` com o CPF ou CNPJ;
+  - sem *refresh token*;
+  - a aplicação nunca coleta os fatores de autenticação do titular;
+  - escopos:
+    - `single_signature`: um hash, uso único;
+    - `multi_signature`: vários hashes numa chamada, uso único;
+    - `signature_session`: várias chamadas até o token vencer, em no máximo 7 dias para pessoa física e 30 para jurídica;
+  - `POST /oauth/signature` recebe os hashes (Base64, algoritmo por OID) e devolve a assinatura `RAW` ou um CMS destacado;
+  - `certificate-discovery` devolve o certificado;
+  - o `client_id` sai de `/oauth/application_cert`, com um JWS assinado por certificado SSL ICP-Brasil da aplicação.
+- **Os PSCs que o médico usa:**
+  - **VIDaaS (Valid).** O certificado gratuito do CFM para médicos adimplentes é um A3 em nuvem da Valid, no VIDaaS, por um ano e renovável quatro vezes ([CFM](https://certificadodigital.cfm.org.br/perguntas-frequentes/)). A API é a IntegraICP v3 ([documentação](https://developers.integraicp.com.br/api-reference/v3/index.html)). A chave de acesso sai pelo time comercial de Saúde da Valid. Custo e aderência ao padrão do ITI: não confirmados.
+  - **BirdID (Soluti).** `POST https://api.birdid.com.br/v0/oauth/signature`, nos campos do padrão ([documentação](https://docs.vaultid.com.br/workspace/cloud/api/uso-de-certificado/assinatura-digital)). A documentação manda o hash em hexadecimal, e o padrão em Base64. Credencial e custo: não confirmados.
+  - **NeoID (Serpro).** Segue o § 6.4 ([procedimentos do PSC Serpro](https://repositorio.serpro.gov.br/docs/pcopsc.pdf)). A integração seria gratuita, mas só foi vista no resumo da busca da loja do Serpro: não confirmado.
+  - **SafeID (Safeweb).** Cadastro da aplicação gratuito e por conta própria ([documentação](https://pscsafeweb.safewebpss.com.br/Docs/)). Os planos do integrador ([preços](https://www.safeweb.com.br/produtos/safeidintegracao)) são por mês:
+    - 50 assinaturas: grátis;
+    - 100: R$ 100, mais R$ 0,90 por excedente;
+    - 500: R$ 400, mais R$ 0,64 por excedente;
+    - 1.000: R$ 640, mais R$ 0,48 por excedente.
+  - **RemoteID (Certisign).** A URL `…/api/v0/oauth/authorize` com PKCE e `single_signature` aparece em integrações do gov.br. A documentação pública não foi achada: não confirmado.
+
+### Formato e verificação
+
+- **O que o ITI pede.** O [guia do desenvolvedor do Validar](https://validar.iti.gov.br/guia-desenvolvedor.html) pede:
+  - PAdES ICP-Brasil com a política AD-RB ou AD-RT do DOC-ICP-15;
+  - o DocMDP; sem ele, o resultado é "Indeterminada";
+  - no documento de saúde, os OIDs do CRM (`2.16.76.1.4.2.2.1`), da UF do CRM (`2.16.76.1.4.2.2.2`) e do tipo:
+    - receita: `2.16.76.1.12.1.1`;
+    - atestado: `…1.2`;
+    - pedido de exame: `…1.3`;
+    - registro de atendimento: `…1.6`;
+    - laudo: `…1.11`.
+
+  Onde esses OIDs ficam no PDF: não confirmado.
+- **A política.** Na política PAdES do [DOC-ICP-15.03 v8.0](https://www.gov.br/iti/pt-br/assuntos/legislacao/instrucoes-normativas/IN032021_DOC_15.03_assinada.pdf), `sigPolicyId` é obrigatório e `signingTime` é proibido (tabela A.14). O CMS que o PSC devolve traz `signingTime` e não traz a política, então **não serve** para PAdES ICP-Brasil: a assinatura usa o modo `RAW`, e os atributos assinados são montados pela app. Os OIDs da v9.0 (IN 33/2025) não foram abertos: não confirmado.
+- **Validar.** Não tem API pública de validação; recebe o arquivo, a URL ou o QR code e emite o relatório de conformidade. Pelo QR code, o Validar chama a URL do documento com `_format=application/validador-iti+json&_secretCode=<código>`, e espera o JSON com a URL do PDF assinado, 401 para código errado e 404 para documento desconhecido (guia do desenvolvedor).
+
+### Bibliotecas
+
+- [pyHanko](https://pypi.org/project/pyHanko/) (MIT, Python ≥ 3.11) assina PAdES em etapas, como pede o PSC ([assinatura interrompida](https://docs.pyhanko.eu/en/latest/lib-guide/signing.html)):
+  1. calcula o hash do documento;
+  2. monta os atributos assinados, com a política (`CAdESSignedAttrSpec`);
+  3. manda o hash dos atributos ao PSC;
+  4. recebe a assinatura e fecha o PDF.
+
+  A biblioteca não interpreta políticas ICP-Brasil: a conformidade é da app, conferida no Validar.
+- [cryptography](https://pypi.org/project/cryptography/) (Apache-2.0 ou BSD-3-Clause) lê o PKCS#12. Ela já vem instalada como dependência do núcleo, mas a app não a declara.
+- Nenhuma das duas é dependência declarada das apps daqui: cada uma entra por uma issue própria (`AGENTS.md`).
+
+## Decision
+
+### Certificado do profissional: só em nuvem, pelo PSC
+
+- O profissional (pessoa física) **assina só pelo PSC**: a app nunca recebe, guarda nem usa o A1 dele. A regra de exclusividade da chave (MP 2.200-2, art. 6º) e o DOC-ICP-17.01 põem a custódia de terceiros no PSC. O A3 em token ou cartão fica fora, porque exige software na máquina do usuário.
+- **Interface:** a API padrão do DOC-ICP-17.01 § 6.4, num cliente único. Cada PSC é um backend que só traz o que diverge: URL base, codificação do hash e o fluxo próprio, quando o PSC não segue o padrão.
+- **Ordem dos PSCs:**
+  1. **VIDaaS**, porque é o certificado gratuito do CFM e o que a maioria dos médicos terá. Depende do acordo de canal com a Valid.
+  2. **SafeID**, que tem cadastro por conta própria e cota gratuita: é o ambiente de desenvolvimento e homologação, e o segundo em produção.
+  3. **BirdID** e **NeoID**, depois, pelo mesmo cliente.
+- **Autorização:** a cada lote de assinaturas, o profissional autoriza no PSC (código + PKCE, `login_hint` com o CPF dele) com o escopo `signature_session`. O `lifetime` é o menor entre o que ele escolher e o fim do expediente, nunca mais que 12 horas. O token fica cifrado na app, no mesmo campo cifrado do A1, ligado ao profissional e ao certificado, e nunca vai para outra pessoa, log, evento ou URL. Ao vencer, o PSC pede a autorização de novo.
+- **Credencial da aplicação:** o `client_id` e o `client_secret` de cada PSC são segredos de app da instância (`"scope": "instance"`), gravados pelo operador da plataforma. O certificado SSL ICP-Brasil da aplicação, que o `application_cert` exige, é da operação.
+
+### A1 do CNPJ: só para a NFS-e, cifrado com chave fora do banco
+
+- O cofre guarda o **A1 de pessoa jurídica** (e-CNPJ) da clínica, só para assinatura automática (NFS-e, #9). O A1 de pessoa física não é aceito.
+- **No envio do arquivo:**
+  - o titular, ou quem a organização autorizar a cadastrar, envia o `.pfx` e a senha uma vez;
+  - a app abre o PKCS#12 e confere a cadeia, o CNPJ e a validade;
+  - a chave privada (PKCS#8) e a cadeia são gravadas numa coluna cifrada com um keyring da implantação, com a chave fora do banco, como os demais segredos do núcleo. A app não inventa cifra nem guarda chave: usa o mecanismo do núcleo, com rotação e checks.
+- **Pedido ao núcleo:** hoje esse mecanismo não é superfície pública para apps. Antes de #95, uma issue no Skeleton pede um campo cifrado público para apps, com keyring próprio das apps e incluído em `rotate_encryption_keys`. Contornar isso importando `skeleton.common.crypto` está fora (`AGENTS.md`).
+- **O que nunca é guardado nem devolvido:** o arquivo `.pfx` e a senha. Nenhuma tela, API ou exportação devolve a chave.
+- **Uso:** só no job da app dona, pelo `service_api` do cofre, com auditoria de cada assinatura (quem pediu, certificado, hash, finalidade). A chave decifrada vive só na memória do job.
+- **Validade:** certificado vencido ou revogado é recusado. O cofre avisa 30 dias antes do vencimento.
+
+### Formato
+
+- **PAdES AD-RB** do DOC-ICP-15.03, com DocMDP e os OIDs de saúde do guia do Validar no documento médico. O AD-RT, com carimbo do tempo de uma ACT, fica para depois.
+- A assinatura no PSC usa o modo `RAW`, sobre os atributos assinados que a app monta com o pyHanko.
+- O hash do documento é SHA-256.
+
+### Verificação
+
+- A página pública de verificação (#98) mostra o documento assinado, quem assinou, quando e o resultado. Ela atende ao contrato do QR code do Validar: a URL no QR code, o código secreto de até 64 caracteres com o paciente, o JSON para o Validar, 401 e 404.
+- O resultado oficial é o do Validar, e a página leva até ele. O selo SHA-256 do núcleo continua existindo, e a assinatura ICP o completa.
+- O QR code precisa valer enquanto o documento valer, e o `PublicLinkService` vence em até 90 dias e 100 usos. Como servir uma página pública permanente e sem conta é decidido em #98, com uma issue no núcleo se ele não oferecer o caminho.
+
+### Interface do cofre
+
+O `service_api` da Assinatura digital oferece às outras apps:
+
+| Método | Para quê |
+|---|---|
+| `certificates(*, actor)` | Os certificados que o ator pode usar: os dele, no PSC, e os da organização que ele opera |
+| `authorize_url(*, actor, certificate_id, return_url, lifetime)` | Começa a autorização no PSC, com PKCE; devolve a URL para onde a tela leva o profissional |
+| `complete_authorization(*, actor, state, code)` | Fecha a autorização na volta do PSC |
+| `sign_digests(*, actor, certificate_id, digests, purpose, idempotency_key)` | Assina hashes SHA-256 (até 50 por chamada). Pela PF, só o titular com sessão viva; pelo A1, só o sistema em job de app autorizada. Grava cada uso na auditoria |
+| `certificate_chain(*, actor, certificate_id)` | O certificado e a cadeia, para montar o PAdES |
+
+- O PAdES em si (montar os atributos, embutir a assinatura) fica numa função do `service_api` que usa `sign_digests`. A Prescrição e o laudo chamam essa função, e nenhuma app lê o certificado.
+- O backend de cada PSC é um módulo da app (`backends/`), e o teste usa um dublê que assina com uma AC de teste. O CI nunca chama um PSC.
+
+### Fora desta decisão
+
+- A1 de pessoa física e A3 em token ou cartão.
+- Carimbo do tempo (AD-RT).
+- SNCR e a conferência da situação do médico no CFM, que são da Prescrição (#99).
+- Assinatura gov.br (avançada), aceita só em parte das receitas.
+
+## Consequences
+
+- **Do responsável pelo produto:**
+  - o acordo de canal com a Valid para o VIDaaS;
+  - o cadastro no SafeID;
+  - o certificado SSL ICP-Brasil da aplicação;
+  - o keyring das apps configurado em produção, com a chave fora do banco.
+- **O custo por assinatura** depende do PSC: o VIDaaS do CFM não cobra o médico, e o SafeID cobra o integrador por plano. A app registra cada assinatura num medidor (`med_signature.signature`) para a cobrança decidir.
+- **Duas issues de biblioteca** entram antes do código: `cryptography` (cofre, #95) e `pyHanko` (PAdES, #96).
+- **Uma issue no Skeleton** entra antes de #95: o campo cifrado público para apps.
+- **A conformidade é conferida no Validar**, porque a biblioteca não conhece as políticas ICP-Brasil. Os testes conferem a estrutura: política, ausência de `signingTime` e DocMDP. A homologação confere o resultado no `validar.staging.iti.br`.
+- **Ficam abertos:**
+  - a versão vigente do DOC-ICP-15.03 (v9.0) e dos OIDs da política;
+  - onde os OIDs de saúde ficam no PDF;
+  - a aderência do VIDaaS e do RemoteID à API padrão.
+
+  Cada um é conferido na issue que o usa.
