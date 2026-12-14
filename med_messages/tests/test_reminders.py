@@ -71,6 +71,7 @@ def test_send_time_and_values_in_the_clinic_time_zone():
         clinic_state="DF",
         professional_name="Dra. Ana",
         type_label="Psiquiatria",
+        clinic_phone="(61) 3000-1234",
     )
     values = services.notice_values(notice)
     assert values == {
@@ -78,6 +79,7 @@ def test_send_time_and_values_in_the_clinic_time_zone():
         "hora": "08:00",
         "local": "Clínica, Rua A, 1, Brasília/DF",
         "profissional": "Dra. Ana",
+        "telefone": "(61) 3000-1234",
     }
     notice.modality = "telehealth"
     assert services.notice_values(notice)["local"] == "Teleconsulta"

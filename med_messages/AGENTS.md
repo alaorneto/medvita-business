@@ -25,7 +25,8 @@ Mensagens aos pacientes sobre o próprio atendimento (lembrete, confirmação, c
 8. O horário cancelado só é oferecido pela lista e pela opção da agenda do Medvita Core (`waitlist_offer_candidates`), um paciente de cada vez; quem marca é `book_from_waitlist_by_patient`, e o primeiro aceite vence.
 9. A pesquisa só sai da agenda com a pesquisa ligada e da consulta concluída; cada mensagem aceita uma resposta, e o resultado mostra os comentários sem o paciente, só a quem altera a central.
 10. O evento do provedor só faz a mensagem avançar (enviada → entregue → lida; falha só da enviada) e nunca guarda o texto do provedor; o webhook confere a assinatura com a chave secreta da plataforma (segredo da instância, nunca da clínica) e o número da organização antes de qualquer efeito.
-11. O provedor só é chamado por um backend de `backends/`, num job; os testes usam `backends.override` ou `outbound_double`. O token da Meta é o segredo `whatsapp_token` e nunca é gravado em modelo, log, erro ou mensagem.
+11. O aviso de retorno só diz o dia, o profissional, a clínica e o telefone dela, nunca o recado do pedido nem o tipo do retorno, e é lido de novo na hora do envio: retorno marcado não recebe aviso.
+12. O provedor só é chamado por um backend de `backends/`, num job; os testes usam `backends.override` ou `outbound_double`. O token da Meta é o segredo `whatsapp_token` e nunca é gravado em modelo, log, erro ou mensagem.
 
 ## Testes e especificação
 

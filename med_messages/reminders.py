@@ -24,6 +24,7 @@ from .models import Message, MessageCenter, ReminderRule
 REMINDER = "med_messages.reminder"
 WAITLIST_OFFER = "med_messages.waitlist_offer"
 SURVEY = "med_messages.survey"
+RETURN = services.RETURN_KIND
 SEND_JOB = "med_messages.send"
 # The appointments a reminder may still announce.
 ACTIVE = frozenset({"scheduled", "confirmed"})
@@ -255,8 +256,14 @@ def send(message_id: UUID) -> str:
     now = timezone.now()
     if row.send_at is not None and row.send_at - EARLY > now:
         return row.status
-    notice = _notice(row.subject_id) if row.subject_id else None
-    stale = _stale(row, notice, now)
+    if row.kind == RETURN:
+        from .returns import standing
+
+        notice, values, stale = standing(row)
+    else:
+        notice = _notice(row.subject_id) if row.subject_id else None
+        stale = _stale(row, notice, now)
+        values = services.notice_values(notice) if not stale else {}
     if stale:
         _close(row, Message.Status.CANCELLED, stale)
         return row.status
@@ -281,7 +288,6 @@ def send(message_id: UUID) -> str:
         if not _count(row):
             _close(row, Message.Status.BLOCKED, "quota_exceeded", counted=False)
             return row.status
-    values = services.notice_values(notice)
     if "link" in services.template_fields(row.template.body):
         values["link"] = _answer_link(row, notice)
         if not values["link"]:

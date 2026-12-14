@@ -113,8 +113,11 @@ PLACEHOLDERS = {
     "local": gettext_lazy("clínica e endereço, ou teleconsulta"),
     "profissional": gettext_lazy("nome do profissional"),
     "link": gettext_lazy("link para confirmar ou cancelar"),
+    "telefone": gettext_lazy("telefone da clínica"),
 }
 _FIELD = re.compile(r"\{([^{}]*)\}")
+
+RETURN_KIND = "med_messages.return"
 
 # The template every center starts with, per kind, and the Meta template it goes as on WhatsApp.
 DEFAULT_TEMPLATES = {
@@ -138,6 +141,14 @@ DEFAULT_TEMPLATES = {
         gettext_lazy("Pesquisa padrão"),
         gettext_lazy("Como foi sua consulta com {profissional} em {data}? Responda em um minuto: {link}"),
         "medvita_pesquisa_satisfacao",
+    ),
+    "med_messages.return": (
+        gettext_lazy("Retorno padrão"),
+        gettext_lazy(
+            "{profissional} pediu que você volte para um retorno por volta de {data}. "
+            "Para marcar, fale com a recepção: {telefone}. Local: {local}."
+        ),
+        "medvita_aviso_retorno",
     ),
 }
 
@@ -241,6 +252,7 @@ def notice_values(notice: Any) -> dict[str, str]:
         "hora": local.strftime("%H:%M"),
         "local": place,
         "profissional": notice.professional_name,
+        "telefone": notice.clinic_phone,
     }
 
 

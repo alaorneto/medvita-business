@@ -247,13 +247,19 @@ def _fill_template(row: MessageTemplate, *, name: object, body: object, whatsapp
         errors["body"] = [gettext("Escreva um texto de até 1000 caracteres.")]
     else:
         try:
-            services.template_fields(body)
+            fields = services.template_fields(body)
         except ValueError as error:
             text = {
                 "empty": gettext("Escreva o texto da mensagem."),
                 "unbalanced": gettext("Feche cada marcador com chaves, como {data}."),
-            }.get(str(error), gettext("Use só os marcadores {data}, {hora}, {local}, {profissional} e {link}."))
+            }.get(
+                str(error),
+                gettext("Use só os marcadores {data}, {hora}, {local}, {profissional}, {telefone} e {link}."),
+            )
             errors["body"] = [text]
+        else:
+            if row.kind == services.RETURN_KIND and "link" in fields:
+                errors["body"] = [gettext("O aviso de retorno não tem link: use {telefone} para a recepção.")]
     if not isinstance(whatsapp_template, str) or not _WHATSAPP_TEMPLATE.match(whatsapp_template):
         errors["whatsapp_template"] = [gettext("Use letras minúsculas, números e sublinhado.")]
     if errors:

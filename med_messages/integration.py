@@ -201,6 +201,20 @@ def register_waitlist() -> None:
     )
 
 
+def register_returns() -> None:
+    """The return notice (#128): a return asked for by the physician is told to the patient on its day."""
+    from skeleton.events.registry import register_consumer
+
+    from . import returns
+
+    register_consumer(
+        "med_scheduling.return_requested",
+        "med_messages.notice_on_return",
+        returns.on_return_requested,
+        owner_app=APP_LABEL,
+    )
+
+
 def register_deliveries() -> None:
     """The delivery of each message (#92): Meta's webhook, its verifier and the job that applies each call."""
     from skeleton.jobs.registry import JobType, register_job_type
@@ -232,6 +246,7 @@ def register_all() -> None:
     register_waitlist()
     register_surveys()
     register_deliveries()
+    register_returns()
     register_patient_data_provider("med_messages.messages", patient_data)
     register_setup_step(SetupStep("med_messages.center", gettext("Mensagens"), "med_messages:setup", setup_done, 60))
     for contribution in contributions():

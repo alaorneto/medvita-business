@@ -26,7 +26,7 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 
 - **Quando.** Os eventos `appointment_booked` e `appointment_rescheduled` da agenda planejam um lembrete por regra ativa da agenda, para `início − horas`. Hora de saída já passada não gera lembrete. A chave `reminder:<consulta>:<regra>:<início>` torna o evento repetido inofensivo.
 - **Remarcação e cancelamento.** Remarcar cancela o lembrete do horário antigo (`cancelled`, `rescheduled`) e planeja o do novo. `appointment_cancelled` cancela os da consulta (`appointment_cancelled`). Na hora do envio, a consulta é lida de novo: horário mudado, consulta fora de marcada ou confirmada, ou regra desligada cancelam a mensagem.
-- **O que sai.** Só os marcadores `{data}`, `{hora}`, `{local}`, `{profissional}` e `{link}`, na hora local da clínica. `{local}` é o nome e o endereço da clínica ou "Teleconsulta". O tipo de atendimento nunca é marcador, nem o rótulo de um tipo discreto. Modelo com outro marcador é recusado.
+- **O que sai.** Só os marcadores `{data}`, `{hora}`, `{local}`, `{profissional}`, `{telefone}` (o da clínica) e `{link}`, na hora local da clínica. `{local}` é o nome e o endereço da clínica ou "Teleconsulta". O tipo de atendimento nunca é marcador, nem o rótulo de um tipo discreto. Modelo com outro marcador é recusado.
 - **Canal.** WhatsApp pela Cloud API da Meta (modelo de utilidade aprovado, variáveis na ordem dos marcadores) ou e-mail pelo `MailService` do núcleo. Telefone e SMS não têm envio automático: a mensagem fica "Não enviada" com `channel_unavailable`.
 - **Envio.** Um job do núcleo (`med_messages.send`) por mensagem, na hora de saída, com idempotência pelo `sysid` da mensagem. Antes do provedor, o consentimento e o contato são lidos de novo (`contact_for`). Erro passageiro (`rate_limited`, `provider_error`, `network_error`) tenta de novo em 5, 15, 60 e 180 minutos, até 5 tentativas. Erro final deixa "Falhou" com o código.
 - **Cobrança.** O consumo (`med_messages.whatsapp_utility`, `med_messages.email`) é registrado na transação que enfileira. Cota esgotada deixa "Não enviada" com `quota_exceeded`. Falha final ou cancelamento devolvem o consumo.
@@ -52,6 +52,13 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 - **A página.** O link (escopo `survey`, uso único, 7 dias) mostra a data e o profissional, a pergunta de 0 a 10 e um comentário opcional de até 1000 caracteres, com o aviso para não escrever dado de saúde. Responder de novo é recusado: o link já foi usado e a resposta é única por mensagem.
 - **Resultado.** Configurações › Pesquisa de satisfação (só administrador da organização) mostra, por profissional e período (até um ano), as respostas, o NPS (porcentagem de 9 e 10 menos a de 0 a 6), a média e os comentários, sem o paciente. A resposta do paciente entra no relatório do titular.
 - **Fora.** Publicação de avaliações.
+
+**Aviso de retorno (#128).**
+
+- **Quando.** O evento `med_scheduling.return_requested` do Medvita Core põe na fila um aviso por pedido de retorno (`return:<pedido>`), para as 9 h do dia do retorno, no fuso da clínica. Pedido feito no próprio dia sai na hora; dia já passado não gera aviso. Pedido já marcado, dispensado, ou paciente com consulta por vir na mesma agenda não geram aviso.
+- **No envio.** O pedido é lido de novo (`SchedulingService.return_notice`, ator de sistema): retorno marcado ou consulta por vir na agenda cancelam o aviso (`already_booked`); pedido dispensado ou que sumiu, também (`return_closed`). O consentimento e o contato são lidos de novo, como no lembrete.
+- **O que sai.** O modelo "Retorno padrão": `{profissional}`, `{data}` (o dia do retorno), `{telefone}` (o telefone da clínica) e `{local}`. Nunca o recado à recepção, o tipo do retorno nem nada do prontuário. O aviso não tem `{link}`: até o portal (#131), o paciente marca pela recepção, e o modelo de retorno com `{link}` é recusado.
+- **Fora.** Ligar ou desligar o aviso por agenda e a marcação pelo próprio paciente.
 
 **Entrega e uso do mês (#92).**
 
@@ -81,7 +88,7 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 |---|---|
 | Na fila (`queued`) | O Medvita Core deixou a mensagem sair |
 | Não enviada (`blocked`) | O Medvita Core recusou; `reason` diz por quê |
-| Cancelada (`cancelled`) | A consulta foi remarcada ou cancelada, ou a regra desligada, antes do envio |
+| Cancelada (`cancelled`) | A consulta foi remarcada ou cancelada, a regra desligada, ou o retorno marcado ou dispensado, antes do envio |
 | Enviada (`sent`) | O provedor aceitou; guarda a hora e o id do provedor |
 | Falhou (`failed`) | Erro final do provedor, tentativas esgotadas ou o evento de falha do provedor depois do envio; `reason` diz o código |
 | Entregue (`delivered`), Lida (`read`) | O evento do provedor (#92); guarda a hora da entrega e a da leitura |
@@ -93,7 +100,7 @@ Nada é apagado fisicamente.
 - Encaixe `med_patients.tabs`: a aba "Mensagens" (`med_messages.history_tab`, ordem 60, depois das abas do cadastro).
 - Encaixe `med_scheduling.appointment_panels`: o painel "Mensagens" da consulta (`med_messages.appointment_panel`, ordem 60, #92).
 - `register_setup_step("med_messages.center", ordem 60)` e `register_patient_data_provider("med_messages.messages")`, com a contagem por situação no relatório do titular.
-- Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, os links públicos `med_messages.answer` e `med_messages.offer`, o consumidor `med_messages.offer_on_cancelled`, o job `med_messages.offer_next`, o link `med_messages.survey`, o consumidor `med_messages.survey_on_completed`, o webhook `med_messages.whatsapp` e o job `med_messages.whatsapp_status` (#92), as telas "Pesquisa de satisfação" e "Uso das mensagens" e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, os escopos `answer`, `offer` e `survey` e a tela de administração "Mensagens".
+- Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, os links públicos `med_messages.answer` e `med_messages.offer`, o consumidor `med_messages.offer_on_cancelled`, o job `med_messages.offer_next`, o link `med_messages.survey`, o consumidor `med_messages.survey_on_completed`, o consumidor `med_messages.notice_on_return` (#128), o webhook `med_messages.whatsapp` e o job `med_messages.whatsapp_status` (#92), as telas "Pesquisa de satisfação" e "Uso das mensagens" e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, os escopos `answer`, `offer` e `survey` e a tela de administração "Mensagens".
 
 ## Acceptance
 
@@ -108,7 +115,7 @@ Nada é apagado fisicamente.
   - Consulta marcada numa agenda com regra de 48 horas recebe um lembrete na fila para 48 horas antes; ele sai na hora, uma vez, pelo canal preferido.
   - Consulta remarcada nunca recebe o lembrete do horário antigo: ele fica "Cancelada" e o novo horário ganha o seu.
   - Consulta cancelada, regra desligada ou consentimento revogado depois da fila: nada sai.
-  - Modelo com marcador fora de `{data}`, `{hora}`, `{local}` e `{profissional}` é recusado.
+  - Modelo com marcador fora de `{data}`, `{hora}`, `{local}`, `{profissional}`, `{telefone}` e `{link}` é recusado.
   - Nenhuma mensagem leva o tipo de atendimento, mesmo discreto, nem diagnóstico.
   - Erro passageiro do provedor tenta de novo; erro final deixa "Falhou" com o código.
 - **Resposta por link (#89).**
@@ -120,6 +127,10 @@ Nada é apagado fisicamente.
   - Com a opção da agenda ligada, o cancelamento oferece o horário ao primeiro da lista; com ela desligada, nada sai.
   - Sem resposta na janela, ou com recusa, a oferta vai ao seguinte.
   - O aceite marca a consulta pela agenda; um aceite tardio recebe "horário já ocupado".
+- **Aviso de retorno (#128).**
+  - Pedido de retorno sem consulta marcada gera um aviso às 9 h do dia do retorno, uma vez, com o dia, o profissional e o telefone da clínica.
+  - Com consulta já marcada na agenda até o envio, o aviso não sai (`already_booked`).
+  - Paciente sem consentimento de contato não recebe o aviso.
 - **Pesquisa de satisfação (#91).**
   - Pesquisa desligada não é enviada, nem a que já estava na fila.
   - A consulta concluída recebe a pesquisa; a resposta pelo link entra no resultado por profissional.
