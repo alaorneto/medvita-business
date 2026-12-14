@@ -116,6 +116,12 @@
     "default_enabled": false,
     "documentation_root": "docs",
     "model_ui": [],
+    "inbound_webhooks": [
+      {
+        "code": "whatsapp",
+        "label": "Situação das mensagens do WhatsApp"
+      }
+    ],
     "navigation": [],
     "outbound_hosts": [
       "graph.facebook.com"
@@ -139,6 +145,18 @@
         "name": "whatsapp_token",
         "label": "Token do WhatsApp",
         "help_text": "Token de usuário de sistema da conta do WhatsApp da clínica na Meta. Fica cifrado e nunca aparece de novo."
+      },
+      {
+        "name": "whatsapp_app_secret",
+        "label": "Chave secreta do app do WhatsApp",
+        "help_text": "A chave secreta do app da plataforma na Meta, que assina as chamadas do webhook. Vale para todas as clínicas.",
+        "scope": "instance"
+      },
+      {
+        "name": "whatsapp_verify_token",
+        "label": "Token de verificação do webhook do WhatsApp",
+        "help_text": "O texto informado na Meta ao cadastrar o endereço do webhook. Vale para todas as clínicas.",
+        "scope": "instance"
       }
     ],
     "service_api": {

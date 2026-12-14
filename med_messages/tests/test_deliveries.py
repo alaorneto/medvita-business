@@ -1,14 +1,15 @@
 """Delivery of each message and the month's usage (#92): Meta's statuses move a message forward, the month adds up.
 
-The webhook's route and its verifier wait for the platform's app secret (core v0.23.0); here the
-signature check, the reading of Meta's payload and its effect are tested on their own, with the
-statuses a verified call would carry.
+The signature check, the reading of Meta's payload and its effect are tested on their own; the
+webhook's route (``/hooks/<org>/med_messages/whatsapp/``) is tested end to end, with the platform's
+app secret and verify token written as secrets of the instance.
 """
 
 from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -204,3 +205,87 @@ def test_only_the_admin_sees_the_usage_page(ready, whatsapp):
     reception = Client()
     reception.force_login(ready.side.reception)
     assert reception.get(reverse("med_messages:usage", args=(org,))).status_code in (403, 404)
+
+
+VERIFY_TOKEN = "token-de-verificacao"  # noqa: S105 - a test value
+
+
+def connect(ready, settings, number=NUMBER):
+    """The clinic's number at Meta and the platform's two secrets of the instance."""
+    from cryptography.fernet import Fernet
+
+    settings.APP_SECRET_ENCRYPTION_KEYS = [Fernet.generate_key().decode()]
+    with ready.clinic.as_user(ready.side.admin) as admin:
+        center = MessagesService().center(actor=admin)
+        MessagesService().connect_whatsapp(
+            actor=admin, phone_number_id=number, business_account_id="987654321", expected_revision=center.revision
+        )
+    ready.clinic.write_instance_secret("med_messages", "whatsapp_app_secret", SECRET)
+    ready.clinic.write_instance_secret("med_messages", "whatsapp_verify_token", VERIFY_TOKEN)
+
+
+def hook(ready, organization=None):
+    return f"/hooks/{(organization or ready.clinic.org_a).pk}/med_messages/whatsapp/"
+
+
+def post(ready, body, *, secret=SECRET, organization=None):
+    raw = json.dumps(body).encode()
+    signature = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+    return Client().post(
+        hook(ready, organization), raw, content_type="application/json", headers={"X-Hub-Signature-256": signature}
+    )
+
+
+def test_the_webhook_applies_meta_statuses(ready, whatsapp, settings):
+    """Integration (#92): a signed call of Meta is recorded once and its job moves the message forward."""
+    connect(ready, settings)
+    (patient,) = send_reminders(ready, 1)
+    body = payload(status(whatsapp_id(ready, patient), "delivered", timezone.now()))
+    first = post(ready, body)
+    assert first.status_code == 200 and first.json() == {"received": True}
+    again = post(ready, body)
+    assert again.status_code == 200 and again.json().get("duplicate") is True
+    ready.at(timezone.now() + timedelta(seconds=5))
+    assert ready.messages(patient)[0].status == "delivered"
+
+
+def test_the_webhook_refuses_what_meta_did_not_sign(ready, whatsapp, settings, subtests):
+    """Negative (#92): wrong signature, another number, not Meta's body or no secret answer 401 and change nothing."""
+    (patient,) = send_reminders(ready, 1)
+    body = payload(status(whatsapp_id(ready, patient), "read", timezone.now()))
+    with subtests.test("no app secret written yet"):
+        assert post(ready, body).status_code == 401
+    connect(ready, settings)
+    with subtests.test("signed with another secret"):
+        assert post(ready, body, secret="outro-segredo").status_code == 401
+    with subtests.test("no signature"):
+        response = Client().post(hook(ready), json.dumps(body).encode(), content_type="application/json")
+        assert response.status_code == 401
+    with subtests.test("another clinic's number"):
+        assert (
+            post(ready, payload(status(whatsapp_id(ready, patient), "read", timezone.now()), number="999")).status_code
+            == 401
+        )
+    with subtests.test("not a body of Meta"):
+        assert post(ready, {"object": "page", "entry": []}).status_code == 401
+    with subtests.test("organization B has no number"):
+        assert post(ready, body, organization=ready.clinic.org_b).status_code == 401
+    ready.at(timezone.now() + timedelta(seconds=5))
+    assert ready.messages(patient)[0].status == "sent"
+
+
+def test_the_webhook_answers_meta_confirmation_only_with_the_token(ready, settings, subtests):
+    """Negative (#92): Meta's GET gets ``hub.challenge`` back only with the platform's verify token."""
+    connect(ready, settings)
+    for token, mode, expected in (
+        (VERIFY_TOKEN, "subscribe", 200),
+        ("outro", "subscribe", 404),
+        (VERIFY_TOKEN, "unsubscribe", 404),
+    ):
+        with subtests.test(token=token, mode=mode):
+            response = Client().get(
+                hook(ready), {"hub.mode": mode, "hub.verify_token": token, "hub.challenge": "1158201444"}
+            )
+            assert response.status_code == expected
+            if expected == 200:
+                assert response.content.decode() == "1158201444"

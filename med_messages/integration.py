@@ -201,6 +201,27 @@ def register_waitlist() -> None:
     )
 
 
+def register_deliveries() -> None:
+    """The delivery of each message (#92): Meta's webhook, its verifier and the job that applies each call."""
+    from skeleton.jobs.registry import JobType, register_job_type
+    from skeleton.service_api.inbound_webhooks import register_inbound_webhook
+
+    from . import deliveries
+    from .backends.whatsapp import WebhookVerifier
+
+    register_job_type(
+        JobType(
+            code=deliveries.STATUS_JOB,
+            handler=deliveries.status_job,
+            payload_schema={"delivery_id": "uuid"},
+            run_as="system",
+            owner_app=APP_LABEL,
+            queue="default",
+        )
+    )
+    register_inbound_webhook(f"{APP_LABEL}.{deliveries.WEBHOOK_CODE}", WebhookVerifier(), deliveries.STATUS_JOB)
+
+
 def register_all() -> None:
     """Called in ``ready()``: the reminders, the setup step, the data subject's section and the patient's tab."""
     from applications.med_patients.service_api import SetupStep, register_patient_data_provider, register_setup_step
@@ -210,6 +231,7 @@ def register_all() -> None:
     register_answers()
     register_waitlist()
     register_surveys()
+    register_deliveries()
     register_patient_data_provider("med_messages.messages", patient_data)
     register_setup_step(SetupStep("med_messages.center", gettext("Mensagens"), "med_messages:setup", setup_done, 60))
     for contribution in contributions():

@@ -33,7 +33,7 @@
 ## Pontos de extensão usados
 
 - **Medvita Core:** `PatientService.contact_for` (finalidade `med_patients.contact`), `PatientService.header`, `SchedulingService.appointment_notice`, `schedule`, `confirm_by_patient`, `cancel_by_patient`, `waitlist_offer_candidates`, `book_from_waitlist_by_patient` e `appointment` (o painel da consulta); os eventos `med_scheduling.appointment_booked`, `appointment_rescheduled`, `appointment_cancelled` e `appointment_completed`.
-- **Núcleo:** `PublicLinkService` e `register_public_link` para `med_messages.answer` (#89) , `med_messages.offer` (#90) e `med_messages.survey` (#91), `JobService` também no job `med_messages.offer_next`, `JobService` (job `med_messages.send`), `OutboundService` (só `graph.facebook.com`), `AppSecretService` (`whatsapp_token`), `MailService` e `BillingService` com os medidores `med_messages.whatsapp_utility`, `med_messages.email` e `med_messages.sms`.
+- **Núcleo:** `PublicLinkService` e `register_public_link` para `med_messages.answer` (#89) , `med_messages.offer` (#90) e `med_messages.survey` (#91), `JobService` também no job `med_messages.offer_next`, `JobService` (job `med_messages.send`), `OutboundService` (só `graph.facebook.com`), `AppSecretService` (`whatsapp_token` da organização; `whatsapp_app_secret` e `whatsapp_verify_token` da instância), `register_inbound_webhook` e `InboundWebhookService` (webhook `med_messages.whatsapp` e job `med_messages.whatsapp_status`, #92), `MailService` e `BillingService` com os medidores `med_messages.whatsapp_utility`, `med_messages.email` e `med_messages.sms`.
 - **Registries de `med_patients`:**
   - `register_setup_step("med_messages.center", order 60)`;
   - `register_patient_data_provider("med_messages.messages")`.

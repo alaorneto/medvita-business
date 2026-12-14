@@ -104,6 +104,24 @@ class Clinic:
         with self.as_user(side.admin, side.organization) as admin:
             write_secrets(app_label, user=admin, values={name: value})
 
+    def write_instance_secret(self, app_label: str, name: str, value: str) -> None:
+        """Write an app secret of ``"scope": "instance"`` as the platform operator would (skeleton#1208).
+
+        The secret is the same for every organization, written outside any of them. Like
+        ``write_app_secret``, this uses the function the platform's screen uses: the kit has no helper.
+        """
+        from uuid import uuid4
+
+        from skeleton.accounts.services import bootstrap_identity
+        from skeleton.system.app_secrets import write_instance_secrets
+        from skeleton.tenancy.context import request_context
+
+        operator, _ = bootstrap_identity(
+            email="platform-operator@clinic.example.test", organization="clinic-platform", name="P", password=PASSWORD
+        )
+        with request_context(actor=operator, request_id=uuid4(), source="test:clinic-platform"):
+            write_instance_secrets(app_label, user=operator, values={name: value})
+
     def activate(self, app_label: str, *organizations: Any) -> None:
         """Open ``app_label`` and activate it in ``organizations`` (A and B by default), as a contract would."""
         from skeleton.access.profiles import reconcile_app_profiles

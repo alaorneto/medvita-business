@@ -22,6 +22,11 @@ HOST = "graph.facebook.com"
 # The Graph API version the app speaks; a new one is a change with its own test.
 GRAPH_VERSION = "v23.0"
 TOKEN_SECRET_NAME = "whatsapp_token"  # noqa: S105 - the name of the app secret, not its value
+# The platform's secrets of the instance (#92, skeleton#1208): Meta's app secret signs every webhook
+# call, and the verify token answers the GET that confirms the webhook's address. One value for all
+# the organizations, written by the platform operator, never by a clinic.
+APP_SECRET_NAME = "whatsapp_app_secret"  # noqa: S105 - the name of the app secret, not its value
+VERIFY_TOKEN_NAME = "whatsapp_verify_token"  # noqa: S105 - the name of the app secret, not its value
 LANGUAGE = "pt_BR"
 
 # Meta's error codes that are not the generic "provider_error".
@@ -130,6 +135,53 @@ def _center() -> Any:
     from ..models import MessageCenter
 
     return MessageCenter.objects.order_by("created_at").first()
+
+
+def _instance_secret(name: str) -> str:
+    from skeleton.service_api.app_secrets import AppSecretService
+
+    secret = AppSecretService().get(actor=None, name=name)
+    return secret.reveal() if secret is not None else ""
+
+
+class WebhookVerifier:
+    """The verifier of Meta's webhook (#92), called by the core in ``system_context`` of the organization.
+
+    A call is accepted only with ``X-Hub-Signature-256`` of the raw body by the platform's app secret,
+    a JSON body and, when it names clinic numbers, only the organization's own. Meta has no id per
+    call, so the event id is the SHA-256 of the body: a retry of the same batch is a duplicate the
+    core answers without a new job. Nothing of the body, the headers or the secrets is logged.
+    """
+
+    def verify(self, request: Any) -> Any:
+        from skeleton.service_api.inbound_webhooks import InboundEvent, InboundRejected
+
+        secret = _instance_secret(APP_SECRET_NAME)
+        if not secret:
+            raise InboundRejected("not_configured")
+        if not signature_ok(request.body, request.header(SIGNATURE_HEADER), secret):
+            raise InboundRejected("invalid_signature")
+        try:
+            payload = request.json()
+        except ValueError:
+            raise InboundRejected("invalid_body") from None
+        if not isinstance(payload, dict) or payload.get("object") != "whatsapp_business_account":
+            raise InboundRejected("invalid_body")
+        center = _center()
+        number = center.whatsapp_phone_number_id if center is not None else ""
+        if not number or phone_number_ids(payload) - {number}:
+            raise InboundRejected("other_number")
+        return InboundEvent(event_id=hashlib.sha256(request.body).hexdigest(), event_type="statuses")
+
+    def challenge(self, request: Any) -> str | None:
+        """Meta's GET when the address is saved: ``hub.challenge`` back only with the right verify token."""
+        if request.query.get("hub.mode") != "subscribe":
+            return None
+        token = _instance_secret(VERIFY_TOKEN_NAME)
+        given = request.query.get("hub.verify_token", "")
+        if not token or not hmac.compare_digest(given.encode("utf-8"), token.encode("utf-8")):
+            return None
+        return request.query.get("hub.challenge", "")[:200] or None
 
 
 class WhatsAppCloudBackend:

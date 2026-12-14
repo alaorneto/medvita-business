@@ -37,7 +37,7 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 - **O link.** Quando o modelo tem `{link}` (o padrão tem), cada envio emite um link público do núcleo (`PublicLinkService`, escopo `answer`) para a mensagem: uso único, válido até o início da consulta. O caminho é `/l/<organização>/<token>/`, sem dado pessoal. A app guarda só o id do link, nunca o token. Uma nova tentativa revoga o link anterior e emite outro. Sem endereço público (`SKELETON_PUBLIC_URL` ou o site da organização), a mensagem falha com `link_unavailable`. Consulta que começou antes do envio fica "Cancelada" com `too_late`.
 - **A página.** Sem conta: mostra só data, hora e local, e os botões "Confirmar consulta" e "Cancelar consulta" (só "Cancelar" se já confirmada). O núcleo confere o link, limita a taxa, audita e mostra a página neutra para link desconhecido, alterado, vencido ou usado.
 - **A resposta.** `confirm_by_patient` ou `cancel_by_patient` da agenda, com o início que a mensagem mostrou; a consulta grava a origem `patient_link`. Horário mudado, consulta já começada, com chegada ou encerrada são recusados sem gastar o link. A mensagem guarda a resposta e a hora, e a aba do paciente mostra "Confirmou pelo link" ou "Cancelou pelo link". O cancelamento publica o evento da agenda, que cancela os outros lembretes da consulta.
-- **Fora desta versão.** A resposta pelo próprio WhatsApp depende do recebimento (#120, skeleton#1208).
+- **Fora desta versão.** A resposta pelo próprio WhatsApp depende da caixa de entrada (#120, #125).
 
 **Horário cancelado oferecido à lista de espera (#90).**
 
@@ -58,7 +58,14 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 - **Entrega.** O que a Meta diz de cada mensagem enviada (entregue, lida, falhou) só faz a mensagem avançar: enviada → entregue → lida, guardando a hora da entrega e a da leitura. Os eventos chegam em lote, fora de ordem e repetidos; um evento que não avança nada é ignorado. "Falhou" só vale para mensagem ainda "enviada" (a Meta não falha o que entregou), com o motivo em código, e devolve o consumo. Evento de mensagem desconhecida ou de outro número é ignorado.
 - **Onde aparece.** Na aba "Mensagens" do paciente e no painel "Mensagens" da página da consulta (encaixe `med_scheduling.appointment_panels`), para quem lê a central e a consulta, só quando há mensagem da consulta.
 - **Uso do mês.** Configurações › Uso das mensagens (só administrador da organização): por canal e categoria, as enviadas no mês (pela hora do envio, no fuso da organização), as entregues, as lidas e as que falharam. O custo estimado do WhatsApp é o preço de tabela da Meta no Brasil, do dia do envio, vezes as entregues, porque a Meta cobra o entregue direto da conta da clínica. A tabela fica em `services.WHATSAPP_PRICES`, com a data de vigência; a faixa de volume fica fora.
-- **Ainda fora.** A rota do webhook (`/hooks/<org>/med_messages/whatsapp/`) e o verificador, que conferem `X-Hub-Signature-256` com o *app secret* da plataforma, esperam o segredo de app da instância (núcleo v0.23.0, alaorneto/skeleton#1208). A conferência da assinatura (`backends.whatsapp.signature_ok`), a leitura do evento e o efeito já estão prontos e testados.
+- **Webhook.** A Meta chama `POST /hooks/<org>/med_messages/whatsapp/`, o webhook de entrada da app no núcleo. O verificador (`backends.whatsapp.WebhookVerifier`) recusa com 401, sem gravar nada:
+  - chamada sem `X-Hub-Signature-256` do corpo pela chave secreta do app da plataforma na Meta;
+  - corpo que não é JSON da conta do WhatsApp;
+  - chamada que cita um número que não é o da organização, ou organização sem número.
+
+  A chamada aceita é gravada uma vez (o id do evento é o SHA-256 do corpo, porque a Meta não manda um id por chamada; a mesma chamada repetida não gera outro job), e o job `med_messages.whatsapp_status` aplica as situações. O `GET` de confirmação devolve `hub.challenge` só com o token de verificação certo.
+- **Segredos da plataforma.** A chave secreta do app (`whatsapp_app_secret`) e o token de verificação (`whatsapp_verify_token`) são segredos de app da instância (`"scope": "instance"`): o operador da plataforma grava uma vez em Plataforma › Aplicativos › Mensagens › Segredos da instância, e a clínica não vê nem grava. Sem a chave, toda chamada é recusada.
+- **Mensagem do paciente.** O corpo de uma chamada com mensagem escrita pelo paciente fica cifrado no núcleo pelo prazo curto dele (72 h) e a app não lê nada além das situações; a caixa de entrada é da #125.
 - **Fora.** O faturamento à clínica, que é do núcleo; a devolução e a reclamação de e-mail.
 
 **Acesso.**
@@ -86,7 +93,7 @@ Nada é apagado fisicamente.
 - Encaixe `med_patients.tabs`: a aba "Mensagens" (`med_messages.history_tab`, ordem 60, depois das abas do cadastro).
 - Encaixe `med_scheduling.appointment_panels`: o painel "Mensagens" da consulta (`med_messages.appointment_panel`, ordem 60, #92).
 - `register_setup_step("med_messages.center", ordem 60)` e `register_patient_data_provider("med_messages.messages")`, com a contagem por situação no relatório do titular.
-- Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, os links públicos `med_messages.answer` e `med_messages.offer`, o consumidor `med_messages.offer_on_cancelled`, o job `med_messages.offer_next`, o link `med_messages.survey`, o consumidor `med_messages.survey_on_completed`, as telas "Pesquisa de satisfação" e "Uso das mensagens" e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, os escopos `answer`, `offer` e `survey` e a tela de administração "Mensagens".
+- Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, os links públicos `med_messages.answer` e `med_messages.offer`, o consumidor `med_messages.offer_on_cancelled`, o job `med_messages.offer_next`, o link `med_messages.survey`, o consumidor `med_messages.survey_on_completed`, o webhook `med_messages.whatsapp` e o job `med_messages.whatsapp_status` (#92), as telas "Pesquisa de satisfação" e "Uso das mensagens" e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, os escopos `answer`, `offer` e `survey` e a tela de administração "Mensagens".
 
 ## Acceptance
 
@@ -121,4 +128,5 @@ Nada é apagado fisicamente.
   - O total do mês bate com os envios: cada mensagem aceita pelo provedor conta uma vez, no mês do envio.
   - Os eventos do provedor só fazem a mensagem avançar, fora de ordem ou repetidos; falha depois da entrega e evento de outro número são ignorados.
   - O custo estimado conta só as entregues, ao preço da tabela vigente no dia do envio.
-  - Assinatura inválida é recusada (a conferência; a rota espera o núcleo v0.23.0).
+  - Chamada do webhook com assinatura inválida, sem assinatura, de outro número ou sem a chave da plataforma é recusada com 401 e não muda nada; a mesma chamada repetida é aplicada uma vez.
+  - O `GET` de confirmação só devolve o desafio com o token de verificação da plataforma.

@@ -17,6 +17,8 @@ from django.db import transaction
 from .backends import DELIVERY_STATUSES, ProviderEvent
 from .models import Message
 
+WEBHOOK_CODE = "whatsapp"
+STATUS_JOB = "med_messages.whatsapp_status"
 RANK = {status: position for position, status in enumerate(DELIVERY_STATUSES, start=1)}
 
 
@@ -71,3 +73,20 @@ def handle_whatsapp(payload: Any, *, phone_number_id: str) -> int:
     if not phone_number_id or phone_number_ids(payload) - {phone_number_id}:
         return 0
     return apply(parse_statuses(payload))
+
+
+def status_job(*, delivery_id: Any) -> None:
+    """The job of Meta's webhook: reads the call the core verified and recorded, and applies it.
+
+    Runs in ``system_context`` of the organization of the route. A body already purged (past the
+    core's short retention) or an organization without the center changes nothing.
+    """
+    from skeleton.service_api.inbound_webhooks import InboundWebhookService
+
+    from .backends.whatsapp import _center
+
+    delivery = InboundWebhookService().delivery(actor=None, delivery_id=delivery_id)
+    center = _center()
+    if delivery.body_purged or center is None:
+        return
+    handle_whatsapp(delivery.json(), phone_number_id=center.whatsapp_phone_number_id)
