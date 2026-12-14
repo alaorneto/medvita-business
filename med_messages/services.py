@@ -17,6 +17,9 @@ from django.utils.translation import gettext_lazy
 # The consent purpose of Medvita Core for notices about the patient's own care (reminders,
 # confirmations): the app has no purpose of its own for them (#87); marketing is #129's.
 CONTACT_PURPOSE = "med_patients.contact"
+# The app's own consent purpose for the campaigns (#129): marketing, separate from the notices above.
+MARKETING_PURPOSE = "med_messages.marketing"
+CAMPAIGN_KIND = "med_messages.campaign"
 
 # The kinds of message of the app, by code, with the label of the patient's history.
 KINDS = {
@@ -26,6 +29,7 @@ KINDS = {
     "med_messages.waitlist_offer": gettext_lazy("Vaga liberada"),
     "med_messages.survey": gettext_lazy("Pesquisa de satisfação"),
     "med_messages.return": gettext_lazy("Aviso de retorno"),
+    "med_messages.campaign": gettext_lazy("Campanha"),
 }
 
 # Why a message does not go: the reasons of ``PatientContact`` (``CONTACT_REASONS`` of Medvita Core).
@@ -47,6 +51,7 @@ REASONS = {
     "too_late": gettext_lazy("A consulta começou antes do envio"),
     "offer_closed": gettext_lazy("O horário não está mais disponível"),
     "survey_off": gettext_lazy("Pesquisa desligada"),
+    "campaign_cancelled": gettext_lazy("Campanha cancelada"),
     # The errors of a send that made it fail for good (``backends.ERRORS``).
     "rate_limited": gettext_lazy("Limite de envio do provedor"),
     "invalid_recipient": gettext_lazy("Número ou e-mail recusado pelo provedor"),
@@ -63,6 +68,7 @@ ANSWERS = {
     "accepted": gettext_lazy("Aceitou o horário pelo link"),
     "declined": gettext_lazy("Recusou o horário pelo link"),
     "answered": gettext_lazy("Respondeu a pesquisa"),
+    "unsubscribed": gettext_lazy("Descadastrou-se das campanhas"),
 }
 
 CHANNELS = {
@@ -114,10 +120,32 @@ PLACEHOLDERS = {
     "profissional": gettext_lazy("nome do profissional"),
     "link": gettext_lazy("link para confirmar ou cancelar"),
     "telefone": gettext_lazy("telefone da clínica"),
+    "descadastro": gettext_lazy("link para não receber mais campanhas"),
 }
 _FIELD = re.compile(r"\{([^{}]*)\}")
 
 RETURN_KIND = "med_messages.return"
+# The placeholders of an appointment, which a campaign has none of: it may only say how to leave it.
+APPOINTMENT_FIELDS = frozenset({"data", "hora", "local", "profissional", "link", "telefone"})
+
+
+def kind_error(kind: str, fields: tuple[str, ...]) -> str:
+    """Why ``fields`` do not fit a template of ``kind``, as a code; "" when they do.
+
+    A campaign (#129) has no appointment: only ``{descadastro}``, which it must have, since every
+    marketing message says how to stop them. ``{descadastro}`` is a campaign's only; the return
+    notice (#128) has no ``{link}``.
+    """
+    if kind == CAMPAIGN_KIND:
+        if APPOINTMENT_FIELDS.intersection(fields):
+            return "campaign_fields"
+        return "" if "descadastro" in fields else "unsubscribe_missing"
+    if "descadastro" in fields:
+        return "unsubscribe_outside"
+    if kind == RETURN_KIND and "link" in fields:
+        return "return_link"
+    return ""
+
 
 # The template every center starts with, per kind, and the Meta template it goes as on WhatsApp.
 DEFAULT_TEMPLATES = {
@@ -150,7 +178,59 @@ DEFAULT_TEMPLATES = {
         ),
         "medvita_aviso_retorno",
     ),
+    "med_messages.campaign": (
+        gettext_lazy("Campanha padrão"),
+        gettext_lazy(
+            "Faz tempo que não nos vemos! Quando quiser marcar uma consulta, fale com a recepção. "
+            "Para não receber mais mensagens como esta: {descadastro}"
+        ),
+        "medvita_campanha",
+    ),
 }
+
+# ------------------------------------------------------------------------------------ campaigns (#129)
+
+# The ready-made segments: only registry and schedule data, never a diagnosis or the record.
+SEGMENTS = {
+    "birthday_day": gettext_lazy("Aniversariantes do dia"),
+    "birthday_month": gettext_lazy("Aniversariantes do mês"),
+    "inactive": gettext_lazy("Inativos há N meses"),
+}
+INACTIVE_MONTHS = (1, 36)
+# The e-mail's subject of a campaign when the clinic's name was not readable.
+CAMPAIGN_SUBJECT = gettext_lazy("Mensagem da clínica")
+# How long the unsubscribe link of a campaign message answers (the core's longest).
+UNSUBSCRIBE_DAYS = 90
+
+
+def months_before(day: date, months: int) -> date:
+    """``day`` moved back ``months`` months; the 31st of a shorter month is its last day."""
+    import calendar
+
+    index = day.year * 12 + day.month - 1 - months
+    year, month = divmod(index, 12)
+    month += 1
+    return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
+
+
+def segment_query(segment: str, months: int | None, day: date) -> dict[str, Any]:
+    """The arguments of Medvita Core's list for a segment, on ``day`` (the send's day on the clinic's clock).
+
+    Birthdays go by ``PatientService.birthday_patients`` (``month``, ``day`` and ``year``: the 29th of
+    February comes on the 28th of a common year); the inactive by ``SchedulingService.inactive_patients``
+    (``since``: the last appointment attended before that day, none to come).
+    """
+    if segment == "birthday_day":
+        return {"month": day.month, "day": day.day, "year": day.year}
+    if segment == "birthday_month":
+        return {"month": day.month, "year": day.year}
+    if segment == "inactive":
+        low, high = INACTIVE_MONTHS
+        if months is None or not low <= months <= high:
+            raise ValueError("months")
+        return {"since": months_before(day, months)}
+    raise ValueError("segment")
+
 
 # How many hours after the appointment a survey may go (#91), and how long its link answers.
 SURVEY_HOURS = (1, 72)
@@ -182,9 +262,9 @@ def nps(scores: Any) -> dict[str, int]:
 
 # How many hours before the start a reminder may go: from one hour to a week.
 # The month's usage (#92). The WhatsApp category of each kind: every notice of the app is utility, tied
-# to the patient's appointment (ADR 1); the campaigns (#129) will be marketing.
+# to the patient's appointment (ADR 1); the campaigns (#129) are marketing.
 CATEGORIES = {"utility": gettext_lazy("Utilidade"), "marketing": gettext_lazy("Marketing")}
-KIND_CATEGORY: dict[str, str] = {}
+KIND_CATEGORY: dict[str, str] = {CAMPAIGN_KIND: "marketing"}
 
 # Meta's price per delivered template in Brazil, in reais, by the day it holds from (ADR 1, "Preço").
 # A new table is a new line with its date; the months before it keep their own price. The volume tier

@@ -18,6 +18,9 @@ urlpatterns = [
     path("survey/", views.survey_report, name="survey_report"),
     # Configurações › Uso das mensagens (#92): the month by channel and the estimated cost.
     path("usage/", views.usage, name="usage"),
+    # Campanhas (#129): the rail's "Relacionamento", for who changes the center.
+    path("campaigns/", views.campaigns, name="campaigns"),
+    path("campaigns/<uuid:campaign_id>/cancel/", views.campaign_cancel, name="campaign_cancel"),
     path("settings/templates/new/", views.settings_template, name="settings_template_new"),
     path("settings/templates/<uuid:template_id>/", views.settings_template, name="settings_template"),
 ]

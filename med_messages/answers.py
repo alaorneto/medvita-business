@@ -176,3 +176,41 @@ def survey(visit: PublicLinkVisit) -> PublicLinkPage:
     row.answer, row.answered_at = "answered", timezone.now()
     row.save(update_fields={"answer", "answered_at"})
     return PublicLinkPage(SURVEY_TEMPLATE, {**context, "done": True})
+
+
+UNSUBSCRIBE_TEMPLATE = "med_messages/public_unsubscribe.html"
+
+
+def unsubscribe(visit: PublicLinkVisit) -> PublicLinkPage:
+    """GET: one button to stop the campaigns. POST: the marketing consent revoked, at once (#129).
+
+    The GET changes nothing, since a message app may open the link to preview it; the patient's one
+    tap is the button. The page names only the clinic, never the patient or the campaign.
+    """
+    from applications.med_patients.service_api import PatientService
+
+    row = (
+        Message.objects.select_related("campaign")
+        .filter(pk=visit.record_id, link_id=visit.link_id, kind=services.CAMPAIGN_KIND)
+        .first()
+    )
+    if row is None or row.campaign is None:
+        return PublicLinkPage(UNSUBSCRIBE_TEMPLATE, {"closed": gettext("Este link não pode ser usado.")}, status=404)
+    context: dict[str, Any] = {"clinic": row.campaign.clinic_name}
+    if visit.method != "POST":
+        return PublicLinkPage(UNSUBSCRIBE_TEMPLATE, context)
+    try:
+        PatientService().revoke_consent_by_patient(
+            actor=None, patient_id=row.patient_id, purpose=services.MARKETING_PURPOSE
+        )
+    except Conflict as error:
+        if error.code != "not_granted":
+            return PublicLinkPage(
+                UNSUBSCRIBE_TEMPLATE, {"closed": gettext("Este link não pode ser usado.")}, status=409
+            )
+        # Already without the consent (revoked at the clinic, or by another message): the answer is the same.
+    except (NotFound, Forbidden, InvalidInput):
+        return PublicLinkPage(UNSUBSCRIBE_TEMPLATE, {"closed": gettext("Este link não pode ser usado.")}, status=404)
+    row.answer, row.answered_at = "unsubscribed", timezone.now()
+    row.save(update_fields={"answer", "answered_at"})
+    return PublicLinkPage(UNSUBSCRIBE_TEMPLATE, {**context, "done": True})

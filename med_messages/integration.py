@@ -160,6 +160,7 @@ def register_answers() -> None:
     register_public_link(f"{APP_LABEL}.{reminders.ANSWER_SCOPE}", answers.answer)
     register_public_link(f"{APP_LABEL}.{reminders.OFFER_SCOPE}", answers.offer)
     register_public_link(f"{APP_LABEL}.{reminders.SURVEY_SCOPE}", answers.survey)
+    register_public_link(f"{APP_LABEL}.{reminders.UNSUBSCRIBE_SCOPE}", answers.unsubscribe)
 
 
 def register_surveys() -> None:
@@ -215,6 +216,37 @@ def register_returns() -> None:
     )
 
 
+def register_campaigns() -> None:
+    """The campaigns (#129): the app's own marketing consent purpose and the job that runs each campaign."""
+    from django.utils.translation import gettext_lazy
+
+    from applications.med_patients.service_api import ConsentPurpose, register_consent_purpose
+    from skeleton.jobs.registry import JobType, register_job_type
+
+    from . import campaigns, services
+
+    register_consent_purpose(
+        ConsentPurpose(
+            code=services.MARKETING_PURPOSE,
+            label=gettext_lazy("Campanhas da clínica"),
+            description=gettext_lazy(
+                "Mensagens de divulgação, como aniversário e convite para voltar, pelo WhatsApp ou e-mail. "
+                "Cada mensagem traz o link para não receber mais."
+            ),
+        )
+    )
+    register_job_type(
+        JobType(
+            code=campaigns.RUN_JOB,
+            handler=campaigns.run_job,
+            payload_schema={"campaign_id": "uuid"},
+            run_as="system",
+            owner_app=APP_LABEL,
+            queue="default",
+        )
+    )
+
+
 def register_deliveries() -> None:
     """The delivery of each message (#92): Meta's webhook, its verifier and the job that applies each call."""
     from skeleton.jobs.registry import JobType, register_job_type
@@ -247,6 +279,7 @@ def register_all() -> None:
     register_surveys()
     register_deliveries()
     register_returns()
+    register_campaigns()
     register_patient_data_provider("med_messages.messages", patient_data)
     register_setup_step(SetupStep("med_messages.center", gettext("Mensagens"), "med_messages:setup", setup_done, 60))
     for contribution in contributions():
