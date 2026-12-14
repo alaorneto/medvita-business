@@ -5,13 +5,13 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.22.0,<0.23.0"
+    "skeleton": ">=0.27.0,<0.28.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.11.0,<0.12.0",
-    "io.medvita.patients": ">=0.11.0,<0.12.0",
-    "io.medvita.scheduling": ">=0.11.0,<0.12.0"
+    "io.medvita.finance": ">=0.12.0,<0.13.0",
+    "io.medvita.patients": ">=0.12.0,<0.13.0",
+    "io.medvita.scheduling": ">=0.12.0,<0.13.0"
   },
   "description": "Recibo do Receita Saúde de cada consulta paga por pessoa física: conferência do pagamento, lote para o Carnê-Leão Web, registro da emissão e do cancelamento.",
   "files": [],
@@ -28,7 +28,7 @@
       "med_health_receipt"
     ],
     "leaves": [
-      "0002_record_infrastructure"
+      "0003_record_infrastructure"
     ]
   },
   "name": "Receita Saúde",
@@ -104,6 +104,7 @@
       {
         "action": "read",
         "label": "Receita Saúde",
+        "subject": "Gestão",
         "table_key": "med_health_receipt.healthreceiptbook",
         "url_name": "med_health_receipt:home"
       }
