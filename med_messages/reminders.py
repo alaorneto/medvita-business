@@ -25,11 +25,13 @@ REMINDER = "med_messages.reminder"
 WAITLIST_OFFER = "med_messages.waitlist_offer"
 SURVEY = "med_messages.survey"
 RETURN = services.RETURN_KIND
+CAMPAIGN = services.CAMPAIGN_KIND
 SEND_JOB = "med_messages.send"
 # The appointments a reminder may still announce.
 ACTIVE = frozenset({"scheduled", "confirmed"})
-# The usage meter of each channel (ADR 1, "Custo na cobrança"); the reminders are utility.
-METERS = {"whatsapp": "med_messages.whatsapp_utility", "email": "med_messages.email", "sms": "med_messages.sms"}
+# The usage meter of each channel (ADR 1, "Custo na cobrança"); WhatsApp by the kind's category: the
+# notices are utility, the campaigns (#129) marketing.
+METERS = {"email": "med_messages.email", "sms": "med_messages.sms"}
 # A send that starts a little before its time is fine (the worker's clock); earlier, it waits.
 EARLY = timedelta(minutes=1)
 
@@ -47,10 +49,17 @@ def _notice(appointment_id: UUID) -> Any:
         return None
 
 
-def _contact(patient_id: UUID) -> Any:
+def _contact(patient_id: UUID, *, purpose: str = services.CONTACT_PURPOSE) -> Any:
     from applications.med_patients.service_api import PatientService
 
-    return PatientService().contact_for(actor=None, patient_id=patient_id, purpose=services.CONTACT_PURPOSE)
+    return PatientService().contact_for(actor=None, patient_id=patient_id, purpose=purpose)
+
+
+def _meter(message: Message, channel: str | None = None) -> str | None:
+    channel = channel or message.channel
+    if channel == "whatsapp":
+        return f"med_messages.whatsapp_{services.category_of(message.kind)}"
+    return METERS.get(channel)
 
 
 def _usage_key(message: Message) -> str:
@@ -61,7 +70,7 @@ def _count(message: Message) -> bool:
     """Count the message in its channel's meter; False when the plan's limit is reached."""
     from skeleton.service_api.billing import BillingService
 
-    meter = METERS.get(message.channel)
+    meter = _meter(message)
     if meter is None:
         return True
     try:
@@ -75,7 +84,7 @@ def _give_back(message: Message, channel: str | None = None) -> None:
     """Give back the message's consumption: it will not go (an open period only; a closed one stays)."""
     from skeleton.service_api.billing import BillingService
 
-    meter = METERS.get(channel or message.channel)
+    meter = _meter(message, channel)
     if meter is None:
         return
     try:
@@ -99,7 +108,16 @@ def _enqueue(message: Message, *, attempt: int, run_after: Any) -> None:
 ANSWER_SCOPE = "answer"
 OFFER_SCOPE = "offer"
 SURVEY_SCOPE = "survey"
-SCOPES = {WAITLIST_OFFER: OFFER_SCOPE, SURVEY: SURVEY_SCOPE}
+UNSUBSCRIBE_SCOPE = "unsubscribe"
+SCOPES = {WAITLIST_OFFER: OFFER_SCOPE, SURVEY: SURVEY_SCOPE, CAMPAIGN: UNSUBSCRIBE_SCOPE}
+
+
+def _expires(message: Message, notice: Any) -> Any:
+    if message.kind == SURVEY:
+        return timezone.now() + timedelta(days=services.SURVEY_DAYS)
+    if message.kind == CAMPAIGN:
+        return timezone.now() + timedelta(days=services.UNSUBSCRIBE_DAYS)
+    return notice.starts_at
 
 
 def _answer_link(message: Message, notice: Any) -> str:
@@ -107,7 +125,8 @@ def _answer_link(message: Message, notice: Any) -> str:
 
     A reminder's link confirms or cancels (scope ``answer``); a waitlist offer's accepts or declines
     the freed time (scope ``offer``), both until the start; a survey's (scope ``survey``, #91)
-    takes one answer for ``services.SURVEY_DAYS``.
+    takes one answer for ``services.SURVEY_DAYS``; a campaign's (scope ``unsubscribe``, #129) stops
+    the campaigns for ``services.UNSUBSCRIBE_DAYS``.
 
     Each attempt issues its own link, since the core returns the token only once; the link of a
     failed attempt never reached the patient. Returns the URL, or "" without a public address.
@@ -125,9 +144,7 @@ def _answer_link(message: Message, notice: Any) -> str:
         scope=SCOPES.get(message.kind, ANSWER_SCOPE),
         table_key="med_messages.message",
         record_id=message.pk,
-        expires_at=(
-            timezone.now() + timedelta(days=services.SURVEY_DAYS) if message.kind == SURVEY else notice.starts_at
-        ),
+        expires_at=_expires(message, notice),
         max_uses=1,
     )
     message.link_id = issued.sysid
@@ -217,6 +234,8 @@ def plan(appointment_id: UUID) -> int:
 
 def _stale(row: Message, notice: Any, now: Any) -> str:
     """Why the subject of the message no longer stands, read right before the send; "" when it does."""
+    if row.kind == CAMPAIGN:
+        return "" if row.campaign is not None and row.campaign.status != "cancelled" else "campaign_cancelled"
     if row.kind == SURVEY:
         if notice is None or notice.status != "completed":
             return "appointment_cancelled"
@@ -247,7 +266,7 @@ def send(message_id: UUID) -> str:
     """
     row = (
         Message.objects.select_for_update(of=("self",))
-        .select_related("rule", "survey_rule", "template")
+        .select_related("rule", "survey_rule", "template", "campaign")
         .filter(pk=message_id)
         .first()
     )
@@ -260,6 +279,9 @@ def send(message_id: UUID) -> str:
         from .returns import standing
 
         notice, values, stale = standing(row)
+    elif row.kind == CAMPAIGN:
+        # A campaign has no appointment: its only placeholder is the unsubscribe link, made below.
+        notice, values, stale = None, {}, _stale(row, None, now)
     else:
         notice = _notice(row.subject_id) if row.subject_id else None
         stale = _stale(row, notice, now)
@@ -268,7 +290,7 @@ def send(message_id: UUID) -> str:
         _close(row, Message.Status.CANCELLED, stale)
         return row.status
     try:
-        contact = _contact(row.patient_id)
+        contact = _contact(row.patient_id, purpose=row.purpose)
     except NotFound:
         _close(row, Message.Status.BLOCKED, "anonymized")
         return row.status
@@ -288,9 +310,10 @@ def send(message_id: UUID) -> str:
         if not _count(row):
             _close(row, Message.Status.BLOCKED, "quota_exceeded", counted=False)
             return row.status
-    if "link" in services.template_fields(row.template.body):
-        values["link"] = _answer_link(row, notice)
-        if not values["link"]:
+    link_field = "descadastro" if row.kind == CAMPAIGN else "link"
+    if link_field in services.template_fields(row.template.body):
+        values[link_field] = _answer_link(row, notice)
+        if not values[link_field]:
             row.attempts += 1
             row.status, row.reason, row.last_error = Message.Status.FAILED, "link_unavailable", "link_unavailable"
             row.save(update_fields={"status", "reason", "attempts", "last_error"})
@@ -305,7 +328,7 @@ def send(message_id: UUID) -> str:
             template=row.template.whatsapp_template,
             variables=variables,
             text=text,
-            subject=f"{notice.clinic_name}: {services.KINDS[row.kind]}",
+            subject=_subject(row, notice),
         )
     )
     row.attempts += 1
@@ -322,6 +345,13 @@ def send(message_id: UUID) -> str:
     row.save(update_fields={"status", "reason", "attempts", "last_error"})
     _give_back(row)
     return row.status
+
+
+def _subject(row: Message, notice: Any) -> str:
+    """The e-mail's subject: the clinic and the kind; a campaign's is the clinic only (its name is the clinic's)."""
+    if row.kind == CAMPAIGN:
+        return row.campaign.clinic_name or str(services.CAMPAIGN_SUBJECT)
+    return f"{notice.clinic_name}: {services.KINDS[row.kind]}"
 
 
 def on_appointment_changed(envelope: Any) -> None:

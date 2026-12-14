@@ -48,15 +48,16 @@ class TemplateForm(forms.Form):
         max_length=1000,
         widget=forms.Textarea(attrs={"rows": 4}),
         help_text=gettext_lazy(
-            "Use só os marcadores {data}, {hora}, {local}, {profissional} e {link}. Nunca escreva o tipo de atendimento, "
-            "procedimento ou diagnóstico."
+            "Use só os marcadores {data}, {hora}, {local}, {profissional}, {telefone} e {link}; numa campanha, só "
+            "{descadastro}, que é obrigatório. Nunca escreva o tipo de atendimento, procedimento ou diagnóstico."
         ),
     )
     whatsapp_template = forms.CharField(
         label=gettext_lazy("Modelo aprovado no WhatsApp"),
         max_length=120,
         help_text=gettext_lazy(
-            "Nome do modelo de utilidade aprovado na Meta, com as variáveis na ordem dos marcadores do texto."
+            "Nome do modelo aprovado na Meta (de utilidade; de marketing, numa campanha), com as variáveis na ordem "
+            "dos marcadores do texto."
         ),
         widget=forms.TextInput(attrs={"autocomplete": "off"}),
     )
@@ -114,3 +115,59 @@ class MonthForm(forms.Form):
 class PeriodForm(forms.Form):
     date_from = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(attrs={"type": "date"}))
     date_to = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(attrs={"type": "date"}))
+
+
+class CampaignForm(forms.Form):
+    """A new campaign (#129): the segment is read on the send's day; only who consented receives it."""
+
+    request_key = forms.UUIDField(widget=forms.HiddenInput)
+    name = forms.CharField(
+        label=gettext_lazy("Nome"),
+        max_length=120,
+        help_text=gettext_lazy("Só a clínica vê o nome. Por exemplo: “Aniversariantes de março”."),
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
+    )
+    segment = forms.ChoiceField(label=gettext_lazy("Para quem"), widget=forms.RadioSelect)
+    inactive_months = forms.IntegerField(
+        label=gettext_lazy("Meses sem consulta"),
+        required=False,
+        min_value=1,
+        max_value=36,
+        initial=12,
+        help_text=gettext_lazy(
+            "Só para “Inativos há N meses”: a última consulta realizada foi antes disso e não há outra marcada."
+        ),
+    )
+    template = forms.ChoiceField(label=gettext_lazy("Modelo"))
+    send_date = forms.DateField(label=gettext_lazy("Dia do envio"), widget=forms.DateInput(attrs={"type": "date"}))
+    send_time = forms.TimeField(
+        label=gettext_lazy("Hora do envio"), initial="09:00", widget=forms.TimeInput(attrs={"type": "time"})
+    )
+
+    def __init__(self, *args: Any, templates: Any = (), **kwargs: Any) -> None:
+        from uuid import uuid4
+
+        from django.utils import timezone
+
+        from . import services
+
+        kwargs.setdefault("initial", {})
+        kwargs["initial"].setdefault("request_key", uuid4())
+        kwargs["initial"].setdefault("send_date", timezone.localdate())
+        super().__init__(*args, **kwargs)
+        self.fields["segment"].choices = list(services.SEGMENTS.items())
+        self.fields["template"].choices = [(str(row.sysid), row.name) for row in templates]
+
+    def clean(self) -> dict[str, Any]:
+        from datetime import datetime
+
+        from django.utils import timezone
+
+        values = super().clean()
+        if values.get("segment") == "inactive" and values.get("inactive_months") is None:
+            self.add_error("inactive_months", gettext_lazy("Informe quantos meses sem consulta."))
+        if values.get("send_date") and values.get("send_time"):
+            values["send_at"] = datetime.combine(
+                values["send_date"], values["send_time"], tzinfo=timezone.get_current_timezone()
+            )
+        return values

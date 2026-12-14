@@ -4,7 +4,8 @@ The center is the app's only container; a message derives from it (``access_pare
 keeps who it is for (the patient, by a ``PROTECT`` foreign key read only through ``PatientService``),
 what it is (``kind``) and its situation, never the phone, the e-mail or the filled-in text: the contact
 is read from Medvita Core when the message is decided and again when it is sent (``docs/spec.md``).
-The templates and the reminder rules of each schedule (#88) derive from the center too.
+The templates and the reminder rules of each schedule (#88) derive from the center too, and so do the
+campaigns (#129), whose messages are decided by the app's own marketing consent.
 """
 
 from __future__ import annotations
@@ -101,6 +102,51 @@ class SurveyRule(OrganizationRecord):
         ordering = ("schedule", "sysid")
 
 
+class Campaign(OrganizationRecord):
+    """A campaign (#129): one template to a ready-made segment, at a time, to who consented to marketing.
+
+    The segment is a code of ``services.SEGMENTS`` (registry and schedule data only, never the
+    record), read when the campaign runs; ``inactive_months`` is the N of "inativos há N meses".
+    The run goes a page of Medvita Core's list at a time (``cursor``); each patient gets one message.
+    """
+
+    class Status(models.TextChoices):
+        SCHEDULED = "scheduled", gettext_lazy("Agendada")
+        RUNNING = "running", gettext_lazy("Enviando")
+        DONE = "done", gettext_lazy("Concluída")
+        CANCELLED = "cancelled", gettext_lazy("Cancelada")
+
+    center = models.ForeignKey(MessageCenter, on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=120)
+    segment = models.CharField(max_length=20)
+    inactive_months = models.PositiveSmallIntegerField(null=True, blank=True)
+    template = models.ForeignKey(MessageTemplate, on_delete=models.PROTECT, related_name="+")
+    send_at = models.DateTimeField()
+    # The clinic's time zone when it was scheduled: the day of the segment is the send's day there.
+    timezone = models.CharField(max_length=60)
+    # The clinic's name, for the e-mail's subject: the campaign has no appointment to read it from.
+    clinic_name = models.CharField(max_length=200, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.SCHEDULED)
+    # Where the run stopped in Medvita Core's list, and how many pages it read.
+    cursor = models.CharField(max_length=500, blank=True)
+    pages = models.PositiveIntegerField(default=0)
+    immutable_fields = ("center_id", "segment", "inactive_months", "template_id", "send_at", "timezone")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.CheckConstraint(
+                condition=Q(segment__in=("birthday_day", "birthday_month", "inactive")),
+                name="med_messages_campaign_segment",
+            ),
+            models.CheckConstraint(
+                condition=(Q(segment="inactive") & Q(inactive_months__gte=1) & Q(inactive_months__lte=36))
+                | (~Q(segment="inactive") & Q(inactive_months__isnull=True)),
+                name="med_messages_campaign_months",
+            ),
+        ]
+        ordering = ("-send_at", "sysid")
+
+
 class Message(OrganizationRecord):
     """One message to a patient, decided by the channel and the contact consent of Medvita Core (#87)."""
 
@@ -148,6 +194,8 @@ class Message(OrganizationRecord):
     survey_rule = models.ForeignKey(SurveyRule, on_delete=models.PROTECT, related_name="+", null=True, blank=True)
     # The waitlist entry a freed time is offered to (#90), in Medvita Core's scheduling.
     waitlist_entry_id = models.UUIDField(null=True, blank=True)
+    # The campaign a marketing message belongs to (#129).
+    campaign = models.ForeignKey(Campaign, on_delete=models.PROTECT, related_name="+", null=True, blank=True)
     immutable_fields = (
         "center_id",
         "patient_id",
@@ -158,6 +206,7 @@ class Message(OrganizationRecord):
         "rule_id",
         "waitlist_entry_id",
         "survey_rule_id",
+        "campaign_id",
         "template_id",
         "subject_starts_at",
     )

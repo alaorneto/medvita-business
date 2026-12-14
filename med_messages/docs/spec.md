@@ -1,6 +1,6 @@
 # Mensagens
 
-Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, cancelamento, vaga da lista de espera, pesquisa de satisfação e aviso de retorno. As decisões de provedor, custo e recebimento estão em [adr.md](adr.md); o contrato do serviço em [service-api.md](service-api.md).
+Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, cancelamento, vaga da lista de espera, pesquisa de satisfação e aviso de retorno; e campanhas de divulgação a segmentos prontos, só a quem consentiu com marketing. As decisões de provedor, custo e recebimento estão em [adr.md](adr.md); o contrato do serviço em [service-api.md](service-api.md).
 
 ## Contract
 
@@ -14,10 +14,11 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 - `SurveyRule`: a pesquisa de satisfação de uma agenda, `hours_after` (1 a 72) depois da consulta concluída, com um modelo de pesquisa. Uma por agenda.
 - `SurveyResponse`: a resposta de uma pesquisa: nota de 0 a 10, comentário opcional (campo pessoal: pode ter dado de saúde), a agenda e o nome do profissional como estavam. Uma por mensagem.
 - `ReminderRule`: o lembrete de uma agenda, `hours_before` (1 a 168) antes do início, com um modelo de lembrete. Uma regra por agenda e horas.
+- `Campaign`: uma campanha (#129): nome (só a clínica vê), segmento, meses dos inativos, modelo de campanha, hora do envio, fuso e nome da clínica, situação e até onde a lista do Medvita Core já foi lida. Nunca guarda a lista de pacientes: cada um vira uma `Message` com a campanha.
 
-**Quem decide se a mensagem sai (#87).** Não a app: a cada mensagem, `PatientService.contact_for` com a finalidade `med_patients.contact` do Medvita Core.
+**Quem decide se a mensagem sai (#87).** Não a app: a cada mensagem, `PatientService.contact_for` com a finalidade `med_patients.contact` do Medvita Core; na campanha (#129), com a finalidade própria `med_messages.marketing`.
 
-- A app não tem canal nem finalidade de consentimento próprios. O canal é o `contact_preference` do cadastro.
+- A app não tem canal próprio: o canal é o `contact_preference` do cadastro. A única finalidade própria é a de marketing, das campanhas.
 - Sem consentimento vivo, com tratamento restrito, paciente falecido ou anonimizado, menor sem responsável ou sem contato no canal preferido, a mensagem é gravada como "Não enviada", com o motivo em código (`CONTACT_REASONS` do Medvita Core), e nada sai.
 - Com tudo certo, a mensagem entra "Na fila" com o canal. O envio (#88) chama `recheck` logo antes do provedor: uma revogação depois da fila também vale.
 - O telefone e o e-mail são lidos de novo a cada envio e nunca copiados.
@@ -26,7 +27,7 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 
 - **Quando.** Os eventos `appointment_booked` e `appointment_rescheduled` da agenda planejam um lembrete por regra ativa da agenda, para `início − horas`. Hora de saída já passada não gera lembrete. A chave `reminder:<consulta>:<regra>:<início>` torna o evento repetido inofensivo.
 - **Remarcação e cancelamento.** Remarcar cancela o lembrete do horário antigo (`cancelled`, `rescheduled`) e planeja o do novo. `appointment_cancelled` cancela os da consulta (`appointment_cancelled`). Na hora do envio, a consulta é lida de novo: horário mudado, consulta fora de marcada ou confirmada, ou regra desligada cancelam a mensagem.
-- **O que sai.** Só os marcadores `{data}`, `{hora}`, `{local}`, `{profissional}`, `{telefone}` (o da clínica) e `{link}`, na hora local da clínica. `{local}` é o nome e o endereço da clínica ou "Teleconsulta". O tipo de atendimento nunca é marcador, nem o rótulo de um tipo discreto. Modelo com outro marcador é recusado.
+- **O que sai.** Só os marcadores `{data}`, `{hora}`, `{local}`, `{profissional}`, `{telefone}` (o da clínica) e `{link}`, na hora local da clínica; a campanha só tem `{descadastro}` (#129). `{local}` é o nome e o endereço da clínica ou "Teleconsulta". O tipo de atendimento nunca é marcador, nem o rótulo de um tipo discreto. Modelo com outro marcador é recusado.
 - **Canal.** WhatsApp pela Cloud API da Meta (modelo de utilidade aprovado, variáveis na ordem dos marcadores) ou e-mail pelo `MailService` do núcleo. Telefone e SMS não têm envio automático: a mensagem fica "Não enviada" com `channel_unavailable`.
 - **Envio.** Um job do núcleo (`med_messages.send`) por mensagem, na hora de saída, com idempotência pelo `sysid` da mensagem. Antes do provedor, o consentimento e o contato são lidos de novo (`contact_for`). Erro passageiro (`rate_limited`, `provider_error`, `network_error`) tenta de novo em 5, 15, 60 e 180 minutos, até 5 tentativas. Erro final deixa "Falhou" com o código.
 - **Cobrança.** O consumo (`med_messages.whatsapp_utility`, `med_messages.email`) é registrado na transação que enfileira. Cota esgotada deixa "Não enviada" com `quota_exceeded`. Falha final ou cancelamento devolvem o consumo.
@@ -60,6 +61,15 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 - **O que sai.** O modelo "Retorno padrão": `{profissional}`, `{data}` (o dia do retorno), `{telefone}` (o telefone da clínica) e `{local}`. Nunca o recado à recepção, o tipo do retorno nem nada do prontuário. O aviso não tem `{link}`: até o portal (#131), o paciente marca pela recepção, e o modelo de retorno com `{link}` é recusado.
 - **Fora.** Ligar ou desligar o aviso por agenda e a marcação pelo próprio paciente.
 
+**Campanhas (#129).**
+
+- **Base legal.** A finalidade de consentimento `med_messages.marketing` ("Campanhas da clínica"), registrada no Medvita Core e separada da de contato: a recepção a registra na Privacidade do paciente, e sem ela nenhuma campanha sai (`no_consent`), mesmo com o consentimento dos lembretes. Descadastrar-se das campanhas não mexe nos lembretes.
+- **Segmentos prontos.** Aniversariantes do dia, aniversariantes do mês (`PatientService.birthday_patients`; quem nasceu em 29 de fevereiro entra no dia 28 de ano comum) e inativos há N meses, de 1 a 36 (`SchedulingService.inactive_patients`: a última consulta realizada antes de N meses atrás e nenhuma por vir). O segmento é lido no dia do envio, no fuso da clínica. Só cadastro e agenda; nunca prontuário, diagnóstico ou tipo de atendimento. As listas deixam de fora o anonimizado, o falecido, o inativo e o restrito.
+- **Agendamento.** Em Campanhas (trilho "Relacionamento", só quem altera a central): nome, segmento, modelo de campanha, dia e hora (de agora até um ano adiante). Na hora, o job `med_messages.campaign_run` lê uma página de 100 por vez; cada paciente recebe uma mensagem (`campaign:<campanha>:<paciente>`), decidida pelo consentimento de marketing, e o envio é o mesmo job dos lembretes, que lê o consentimento de novo. Cancelar a campanha para a leitura e cancela o que está na fila (`campaign_cancelled`), com o consumo devolvido.
+- **O texto.** O modelo de campanha só aceita `{descadastro}`, que é obrigatório; nenhum marcador da consulta, nem o nome do paciente. Os outros tipos recusam `{descadastro}`. No WhatsApp, sai como modelo de marketing aprovado na Meta (`medvita_campanha`, o padrão) e conta no medidor `med_messages.whatsapp_marketing`; o uso do mês mostra a categoria Marketing pelo preço de tabela. O e-mail leva no assunto só o nome da clínica.
+- **Descadastro em um toque.** `{descadastro}` é um link público do núcleo (escopo `unsubscribe`, uso único, 90 dias). A página mostra só o nome da clínica e um botão, "Não quero mais receber": abrir o link não muda nada (o WhatsApp abre links para a prévia), e o toque no botão revoga o consentimento de marketing por `revoke_consent_by_patient`. Vale na hora: o que ainda está na fila é bloqueado no envio. A mensagem guarda a resposta ("Descadastrou-se das campanhas").
+- **Fora.** Segmentação por dado clínico, campanha recorrente (o aniversário de cada dia é uma campanha por dia), o consentimento pelo próprio paciente por link e a prévia do tamanho do segmento.
+
 **Entrega e uso do mês (#92).**
 
 - **Entrega.** O que a Meta diz de cada mensagem enviada (entregue, lida, falhou) só faz a mensagem avançar: enviada → entregue → lida, guardando a hora da entrega e a da leitura. Os eventos chegam em lote, fora de ordem e repetidos; um evento que não avança nada é ignorado. "Falhou" só vale para mensagem ainda "enviada" (a Meta não falha o que entregou), com o motivo em código, e devolve o consumo. Evento de mensagem desconhecida ou de outro número é ignorado.
@@ -88,7 +98,7 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 |---|---|
 | Na fila (`queued`) | O Medvita Core deixou a mensagem sair |
 | Não enviada (`blocked`) | O Medvita Core recusou; `reason` diz por quê |
-| Cancelada (`cancelled`) | A consulta foi remarcada ou cancelada, a regra desligada, ou o retorno marcado ou dispensado, antes do envio |
+| Cancelada (`cancelled`) | A consulta foi remarcada ou cancelada, a regra desligada, o retorno marcado ou dispensado, ou a campanha cancelada, antes do envio |
 | Enviada (`sent`) | O provedor aceitou; guarda a hora e o id do provedor |
 | Falhou (`failed`) | Erro final do provedor, tentativas esgotadas ou o evento de falha do provedor depois do envio; `reason` diz o código |
 | Entregue (`delivered`), Lida (`read`) | O evento do provedor (#92); guarda a hora da entrega e a da leitura |
@@ -100,7 +110,7 @@ Nada é apagado fisicamente.
 - Encaixe `med_patients.tabs`: a aba "Mensagens" (`med_messages.history_tab`, ordem 60, depois das abas do cadastro).
 - Encaixe `med_scheduling.appointment_panels`: o painel "Mensagens" da consulta (`med_messages.appointment_panel`, ordem 60, #92).
 - `register_setup_step("med_messages.center", ordem 60)` e `register_patient_data_provider("med_messages.messages")`, com a contagem por situação no relatório do titular.
-- Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, os links públicos `med_messages.answer` e `med_messages.offer`, o consumidor `med_messages.offer_on_cancelled`, o job `med_messages.offer_next`, o link `med_messages.survey`, o consumidor `med_messages.survey_on_completed`, o consumidor `med_messages.notice_on_return` (#128), o webhook `med_messages.whatsapp` e o job `med_messages.whatsapp_status` (#92), as telas "Pesquisa de satisfação" e "Uso das mensagens" e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, os escopos `answer`, `offer` e `survey` e a tela de administração "Mensagens".
+- Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, os links públicos `med_messages.answer` e `med_messages.offer`, o consumidor `med_messages.offer_on_cancelled`, o job `med_messages.offer_next`, o link `med_messages.survey`, o consumidor `med_messages.survey_on_completed`, o consumidor `med_messages.notice_on_return` (#128), a finalidade de consentimento `med_messages.marketing`, o job `med_messages.campaign_run`, o link `med_messages.unsubscribe` e a entrada "Campanhas" do trilho, em Relacionamento (#129), o webhook `med_messages.whatsapp` e o job `med_messages.whatsapp_status` (#92), as telas "Pesquisa de satisfação" e "Uso das mensagens" e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, os escopos `answer`, `offer` e `survey` e a tela de administração "Mensagens".
 
 ## Acceptance
 
@@ -131,6 +141,11 @@ Nada é apagado fisicamente.
   - Pedido de retorno sem consulta marcada gera um aviso às 9 h do dia do retorno, uma vez, com o dia, o profissional e o telefone da clínica.
   - Com consulta já marcada na agenda até o envio, o aviso não sai (`already_booked`).
   - Paciente sem consentimento de contato não recebe o aviso.
+- **Campanhas (#129).**
+  - Segmentos prontos: aniversariantes do dia e do mês e inativos há N meses, lidos no dia do envio.
+  - Finalidade de consentimento própria (`med_messages.marketing`), separada do lembrete: sem ela nada sai, e o descadastro não mexe nos lembretes.
+  - Toda mensagem de campanha tem o link de descadastro; um toque no botão revoga o consentimento, e o que está na fila não sai mais.
+  - O WhatsApp da campanha conta no medidor de marketing.
 - **Pesquisa de satisfação (#91).**
   - Pesquisa desligada não é enviada, nem a que já estava na fila.
   - A consulta concluída recebe a pesquisa; a resposta pelo link entra no resultado por profissional.

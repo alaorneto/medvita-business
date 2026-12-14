@@ -12,7 +12,7 @@
     "io.medvita.patients": ">=0.12.0,<0.13.0",
     "io.medvita.scheduling": ">=0.12.0,<0.13.0"
   },
-  "description": "Mensagens aos pacientes (lembrete, confirmação, lista de espera, pesquisa e retorno) pelo canal e pelo consentimento de contato do cadastro do Medvita Core.",
+  "description": "Mensagens aos pacientes (lembrete, confirmação, lista de espera, pesquisa e retorno) pelo canal e pelo consentimento de contato do cadastro do Medvita Core, e campanhas a quem consentiu com marketing.",
   "files": [],
   "kind": "app",
   "lifecycle": {
@@ -27,7 +27,7 @@
       "med_messages"
     ],
     "leaves": [
-      "0003_record_infrastructure"
+      "0005_record_infrastructure"
     ]
   },
   "name": "Mensagens",
@@ -122,7 +122,15 @@
         "label": "Situação das mensagens do WhatsApp"
       }
     ],
-    "navigation": [],
+    "navigation": [
+      {
+        "action": "update",
+        "label": "Campanhas",
+        "subject": "Relacionamento",
+        "table_key": "med_messages.messagecenter",
+        "url_name": "med_messages:campaigns"
+      }
+    ],
     "outbound_hosts": [
       "graph.facebook.com"
     ],
@@ -138,6 +146,10 @@
       {
         "scope": "survey",
         "label": "Responder a pesquisa de satisfação"
+      },
+      {
+        "scope": "unsubscribe",
+        "label": "Não receber mais campanhas"
       }
     ],
     "secret_fields": [

@@ -14,7 +14,7 @@ from django.contrib import messages
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
-from django.utils.translation import gettext, gettext_lazy
+from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.http import require_GET, require_POST
 
 from applications.med_patients.service_api import PatientService, clinic_page
@@ -153,6 +153,7 @@ CONFLICTS = {
     "template_exists": gettext_lazy("Já existe um modelo com este nome neste tipo de mensagem."),
     "rule_exists": gettext_lazy("Esta agenda já tem um lembrete com estas horas."),
     "survey_exists": gettext_lazy("Esta agenda já tem pesquisa de satisfação."),
+    "campaign_closed": gettext_lazy("Esta campanha já terminou ou foi cancelada."),
 }
 
 
@@ -518,3 +519,111 @@ def usage(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         },
         status=status,
     )
+
+
+# ------------------------------------------------------------------------------------ campaigns (#129)
+
+CAMPAIGN_STATUS = {
+    # The five fixed tones of the base: scheduled and sending are under way, done is success.
+    "scheduled": "queued",
+    "running": "running",
+    "done": "completed",
+    "cancelled": "cancelled",
+}
+
+
+def _campaign_row(item: Any, templates: dict[UUID, str]) -> dict[str, Any]:
+    from .models import Campaign
+
+    labels = dict(Message.Status.choices)
+    counts = dict(item.messages)
+    went = sum(counts.get(code, 0) for code in ("sent", "delivered", "read"))
+    parts = [gettext("%(count)s enviadas") % {"count": went}] if went else []
+    for code in ("queued", "blocked", "failed", "cancelled"):
+        if counts.get(code):
+            parts.append(f"{counts[code]} {str(labels[code]).lower()}")
+    segment = str(services.SEGMENTS.get(item.segment, item.segment))
+    if item.segment == "inactive":
+        segment = ngettext("Inativos há %(months)s mês", "Inativos há %(months)s meses", item.inactive_months) % {
+            "months": item.inactive_months
+        }
+    return {
+        "item": item,
+        "segment": segment,
+        "template": templates.get(item.template_id, ""),
+        "status_code": CAMPAIGN_STATUS.get(item.status, item.status),
+        "status_label": dict(Campaign.Status.choices).get(item.status, item.status),
+        "messages": " · ".join(parts),
+        "open": item.status in ("scheduled", "running"),
+    }
+
+
+def _campaigns_context(request: HttpRequest, organization_id: UUID, form: Any = None) -> dict[str, Any]:
+    service = _service()
+    try:
+        rows = service.campaigns(actor=request.user)
+        templates = [row for row in service.templates(actor=request.user) if row.kind == services.CAMPAIGN_KIND]
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    names = {row.sysid: row.name for row in templates}
+    return {
+        "organization_id": organization_id,
+        "rows": [_campaign_row(row, names) for row in rows],
+        "form": form or forms.CampaignForm(templates=templates),
+        "has_templates": bool(templates),
+    }
+
+
+@clinic_page()
+def campaigns(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Campanhas (#129): the campaigns scheduled and a new one, to a ready-made segment."""
+    if request.method not in ("GET", "POST"):
+        return HttpResponse(status=405)
+    if request.method == "GET":
+        return render(request, "med_messages/campaigns.html", _campaigns_context(request, organization_id))
+    service = _service()
+    try:
+        templates = [row for row in service.templates(actor=request.user) if row.kind == services.CAMPAIGN_KIND]
+    except NotFound:
+        raise Http404 from None
+    form = forms.CampaignForm(request.POST, templates=templates)
+    if form.is_valid():
+        values = form.cleaned_data
+        try:
+            with transaction.atomic():
+                service.schedule_campaign(
+                    actor=request.user,
+                    name=values["name"],
+                    segment=values["segment"],
+                    inactive_months=values["inactive_months"] if values["segment"] == "inactive" else None,
+                    template_id=UUID(values["template"]),
+                    send_at=values["send_at"],
+                    idempotency_key=f"campaign-{values['request_key']}",
+                )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as error:
+            _add_errors(form, error, {"template_id": "template", "send_at": "send_date"})
+        else:
+            messages.success(request, gettext("Campanha agendada. Só recebe quem consentiu com campanhas."))
+            return redirect("med_messages:campaigns", organization_id)
+    context = _campaigns_context(request, organization_id, form=form)
+    return render(request, "med_messages/campaigns.html", context, status=400)
+
+
+@require_POST
+@clinic_page()
+def campaign_cancel(request: HttpRequest, organization_id: UUID, campaign_id: UUID) -> HttpResponse:
+    """Cancel a campaign (the button of its row): what is still queued does not go."""
+    try:
+        with transaction.atomic():
+            _service().cancel_campaign(
+                actor=request.user, campaign_id=campaign_id, expected_revision=_revision(request)
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except Conflict as error:
+        messages.error(request, _conflict(error))
+    else:
+        messages.success(request, gettext("Campanha cancelada. O que estava na fila não sai."))
+    return redirect("med_messages:campaigns", organization_id)

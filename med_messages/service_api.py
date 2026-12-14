@@ -36,7 +36,7 @@ from skeleton.service_api import (
 )
 
 from . import services
-from .models import Message, MessageCenter, MessageTemplate, ReminderRule, SurveyResponse, SurveyRule
+from .models import Campaign, Message, MessageCenter, MessageTemplate, ReminderRule, SurveyResponse, SurveyRule
 
 APP_LABEL = "med_messages"
 CENTER_TABLE = "med_messages.messagecenter"
@@ -44,6 +44,7 @@ HISTORY_LIMIT = 100
 _KEY = re.compile(r"^[A-Za-z0-9:._-]{1,200}$")
 
 __all__ = [
+    "CampaignInfo",
     "CenterInfo",
     "MessageInfo",
     "MessagesService",
@@ -153,6 +154,35 @@ class UsageRow:
     estimated_cost: Decimal | None
 
 
+@dataclass(frozen=True, slots=True)
+class CampaignInfo:
+    """A campaign (#129) and how its messages stand: ``messages`` by situation, never a patient."""
+
+    sysid: UUID
+    name: str
+    segment: str
+    inactive_months: int | None
+    template_id: UUID
+    send_at: datetime
+    status: str
+    revision: int
+    messages: tuple[tuple[str, int], ...] = ()
+
+
+def campaign_info(row: Campaign, counts: dict[str, int] | None = None) -> CampaignInfo:
+    return CampaignInfo(
+        row.pk,
+        row.name,
+        row.segment,
+        row.inactive_months,
+        row.template_id,
+        row.send_at,
+        row.status,
+        row.revision,
+        tuple(sorted((counts or {}).items())),
+    )
+
+
 def survey_rule_info(row: SurveyRule) -> SurveyRuleInfo:
     return SurveyRuleInfo(row.pk, row.schedule_id, row.hours_after, row.template_id, row.is_active, row.revision)
 
@@ -254,12 +284,25 @@ def _fill_template(row: MessageTemplate, *, name: object, body: object, whatsapp
                 "unbalanced": gettext("Feche cada marcador com chaves, como {data}."),
             }.get(
                 str(error),
-                gettext("Use só os marcadores {data}, {hora}, {local}, {profissional}, {telefone} e {link}."),
+                gettext(
+                    "Use só os marcadores {data}, {hora}, {local}, {profissional}, {telefone} e {link}; "
+                    "numa campanha, {descadastro}."
+                ),
             )
             errors["body"] = [text]
         else:
-            if row.kind == services.RETURN_KIND and "link" in fields:
-                errors["body"] = [gettext("O aviso de retorno não tem link: use {telefone} para a recepção.")]
+            problem = services.kind_error(row.kind, fields)
+            if problem:
+                errors["body"] = [
+                    {
+                        "return_link": gettext("O aviso de retorno não tem link: use {telefone} para a recepção."),
+                        "campaign_fields": gettext("A campanha não fala de consulta: use só {descadastro}."),
+                        "unsubscribe_missing": gettext(
+                            "Toda campanha leva {descadastro}, o link para não receber mais mensagens como esta."
+                        ),
+                        "unsubscribe_outside": gettext("{descadastro} é só das campanhas."),
+                    }[problem]
+                ]
     if not isinstance(whatsapp_template, str) or not _WHATSAPP_TEMPLATE.match(whatsapp_template):
         errors["whatsapp_template"] = [gettext("Use letras minúsculas, números e sublinhado.")]
     if errors:
@@ -282,10 +325,20 @@ def _system_only(actor: Any) -> None:
         raise Forbidden()
 
 
-def _contact(patient_id: UUID) -> Any:
+def _clinic_name(actor: Any) -> str:
+    """The clinic's name as the manager reads it, for the campaign e-mail's subject; "" when unreadable."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    try:
+        return SchedulingService().practice(actor=actor).name[:200]
+    except (NotFound, Forbidden):
+        return ""
+
+
+def _contact(patient_id: UUID, purpose: str = services.CONTACT_PURPOSE) -> Any:
     from applications.med_patients.service_api import PatientService
 
-    return PatientService().contact_for(actor=None, patient_id=patient_id, purpose=services.CONTACT_PURPOSE)
+    return PatientService().contact_for(actor=None, patient_id=patient_id, purpose=purpose)
 
 
 # ------------------------------------------------------------------------------------ service
@@ -400,7 +453,8 @@ class MessagesService(ServiceAPI):
         """
         _system_only(actor)
         _key(idempotency_key)
-        if not isinstance(kind, str) or kind not in services.KINDS:
+        if not isinstance(kind, str) or kind not in services.KINDS or services.category_of(kind) != "utility":
+            # A campaign (#129) goes only by ``schedule_campaign``, with the marketing consent.
             raise InvalidInput({"kind": [gettext("Tipo de mensagem desconhecido.")]})
         patient = as_uuid(patient_id, field="patient_id")
         subject = as_uuid(subject_id, field="subject_id") if subject_id is not None else None
@@ -446,7 +500,7 @@ class MessagesService(ServiceAPI):
             if row is None:
                 raise NotFound()
             if row.status == Message.Status.QUEUED:
-                services.recheck(row, _contact(row.patient_id))
+                services.recheck(row, _contact(row.patient_id, row.purpose))
         return message_info(row)
 
     @service_method(read_only=True, since="0.1.0")
@@ -845,3 +899,129 @@ class MessagesService(ServiceAPI):
             raise NotFound() from None
         rows = authorized_queryset(Message, user=actor, action="read").filter(center=center, subject_id=appointment)
         return tuple(message_info(row) for row in rows.order_by("-created_at", "sysid")[:HISTORY_LIMIT])
+
+    # ---------------------------------------------------------------- campaigns (#129)
+
+    @service_method(read_only=True, since="0.1.0")
+    def campaigns(self, *, actor: Any) -> tuple[CampaignInfo, ...]:
+        """The campaigns of the center, the latest send first, with their messages counted by situation.
+
+        Autorização: alteração na central (o gestor da clínica).
+        Erros: NotFound sem central; Forbidden se só lê.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Count
+
+        center = _center(actor, write=True)
+        rows = list(Campaign.objects.filter(center=center).order_by("-send_at", "sysid")[:HISTORY_LIMIT])
+        counts: dict[UUID, dict[str, int]] = {}
+        totals = (
+            Message.objects.filter(campaign__in=rows).values("campaign_id", "status").annotate(total=Count("sysid"))
+        )
+        for line in totals:
+            counts.setdefault(line["campaign_id"], {})[line["status"]] = line["total"]
+        return tuple(campaign_info(row, counts.get(row.pk)) for row in rows)
+
+    @service_method(read_only=False, since="0.1.0")
+    def schedule_campaign(
+        self,
+        *,
+        actor: Any,
+        name: str,
+        segment: str,
+        template_id: UUID,
+        send_at: datetime,
+        idempotency_key: str,
+        inactive_months: int | None = None,
+    ) -> CampaignInfo:
+        """Schedule a campaign to a ready-made segment, read on the send's day (#129).
+
+        ``segment`` is ``birthday_day``, ``birthday_month`` or ``inactive`` (with ``inactive_months``,
+        1 to 36). At ``send_at`` (now, at the earliest, up to a year ahead), each patient of the
+        segment gets one message, decided by ``contact_for`` with ``med_messages.marketing``: without
+        that consent nothing goes. The segments are registry and schedule data, never the record.
+        Autorização: alteração na central (o gestor da clínica).
+        Erros: NotFound; Forbidden se só lê; InvalidInput para nome, segmento, meses, modelo que não
+        é de campanha, data passada ou distante, ou chave inválidos.
+        Efeitos: grava a campanha e agenda o job ``med_messages.campaign_run``; a mesma chave
+        devolve a já agendada.
+        """
+        from django.utils import timezone
+
+        from . import campaigns
+
+        center = _center(actor, write=True)
+        _key(idempotency_key)
+        sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-messages:campaign:{center.pk}:{idempotency_key}")
+        existing = Campaign.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return campaign_info(existing)
+        errors: dict[str, list[str]] = {}
+        if not isinstance(name, str) or not name.strip() or len(name) > 120:
+            errors["name"] = [gettext("Informe um nome de até 120 caracteres.")]
+        if not isinstance(segment, str) or segment not in services.SEGMENTS:
+            errors["segment"] = [gettext("Escolha um dos segmentos prontos.")]
+        elif segment == "inactive":
+            low, high = services.INACTIVE_MONTHS
+            if type(inactive_months) is not int or not low <= inactive_months <= high:
+                errors["inactive_months"] = [gettext("Use de 1 a 36 meses.")]
+        else:
+            inactive_months = None
+        template = None
+        try:
+            template = MessageTemplate.objects.filter(
+                center=center, kind=services.CAMPAIGN_KIND, pk=as_uuid(template_id, field="template_id")
+            ).first()
+        except InvalidInput:
+            pass
+        if template is None:
+            errors["template_id"] = [gettext("Escolha um modelo de campanha.")]
+        now = timezone.now()
+        try:
+            when = as_utc(send_at)
+        except (TypeError, ValueError):
+            when = None
+        if when is None or when < now - timedelta(minutes=5) or when > now + timedelta(days=366):
+            errors["send_at"] = [gettext("Escolha um momento de agora até um ano adiante.")]
+        if errors:
+            raise InvalidInput(errors)
+        row = Campaign(
+            sysid=sysid,
+            organization_id=center.organization_id,
+            center=center,
+            name=name.strip(),
+            segment=segment,
+            inactive_months=inactive_months,
+            template=template,
+            send_at=max(when, now),
+            timezone=timezone.get_current_timezone_name(),
+            clinic_name=_clinic_name(actor),
+        )
+        row.save()
+        campaigns.enqueue_run(row, run_after=row.send_at, actor=actor)
+        return campaign_info(row)
+
+    @service_method(read_only=False, since="0.1.0")
+    def cancel_campaign(self, *, actor: Any, campaign_id: UUID, expected_revision: int) -> CampaignInfo:
+        """Stop a campaign: nothing more of it goes, and its queued messages are cancelled.
+
+        Autorização: alteração na central (o gestor da clínica).
+        Erros: NotFound; Forbidden se só lê; Conflict("stale_revision");
+        Conflict("campaign_closed") para campanha concluída ou já cancelada.
+        Efeitos: a campanha fica "Cancelada" e as mensagens na fila, "Cancelada", com o consumo devolvido.
+        """
+        from . import campaigns
+
+        center = _center(actor, write=True)
+        row = (
+            Campaign.objects.select_for_update()
+            .filter(center=center, pk=as_uuid(campaign_id, field="campaign_id"))
+            .first()
+        )
+        if row is None:
+            raise NotFound()
+        if row.status in (Campaign.Status.DONE, Campaign.Status.CANCELLED):
+            raise Conflict("campaign_closed")
+        _revision(row, expected_revision)
+        campaigns.cancel(row)
+        return campaign_info(row)

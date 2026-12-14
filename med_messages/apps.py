@@ -20,7 +20,15 @@ class MedMessagesConfig(AppConfig):
         from skeleton.system.registry import TableSpec, register
 
         from .integration import register_all
-        from .models import Message, MessageCenter, MessageTemplate, ReminderRule, SurveyResponse, SurveyRule
+        from .models import (
+            Campaign,
+            Message,
+            MessageCenter,
+            MessageTemplate,
+            ReminderRule,
+            SurveyResponse,
+            SurveyRule,
+        )
 
         register_app(AppManifest.from_json(Path(self.path) / "manifest.json", app_config=self))
         register(
@@ -71,6 +79,7 @@ class MedMessagesConfig(AppConfig):
                     "answer",
                     "answered_at",
                     "last_error",
+                    "campaign",
                 ),
                 access_parent="center",
             )
@@ -89,6 +98,22 @@ class MedMessagesConfig(AppConfig):
                 description=gettext_lazy("Respostas da pesquisa de satisfação: nota de 0 a 10 e comentário."),
                 read_fields=("center", "message", "schedule_id", "professional_name", "score", "comment"),
                 personal_fields=("comment",),
+                access_parent="center",
+            )
+        )
+        register(
+            TableSpec(
+                model=Campaign,
+                description=gettext_lazy("Campanhas a segmentos prontos, só a quem consentiu com marketing."),
+                read_fields=(
+                    "center",
+                    "name",
+                    "segment",
+                    "inactive_months",
+                    "template",
+                    "send_at",
+                    "status",
+                ),
                 access_parent="center",
             )
         )
