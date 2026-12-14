@@ -1,0 +1,7 @@
+{% extends "med_patients/setup_step.html" %}{% load i18n %}{% block title %}{% translate "Mensagens" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
+{% block heading %}{% translate "Mensagens" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "Cria a central das mensagens aos pacientes. Cada mensagem sai pelo canal preferido do cadastro e só com o consentimento de contato do paciente." %}</p>{% endblock %}
+{% block body %}{% if done %}<section class="card max-w-3xl mb-6"><p>{% translate "As Mensagens estão configuradas." %}</p></section>
+{% else %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "med_messages/_fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
+{% include "med_patients/_setup_actions.html" %}
+{% endblock %}

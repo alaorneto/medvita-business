@@ -81,6 +81,47 @@ class Clinic:
         with acting_as(user, organization or self.org_a, source="test:clinic") as actor:
             yield actor
 
+    @contextmanager
+    def as_system(self, organization: Any | None = None):
+        """The context a job or an event consumer runs in: no actor, the organization's tenant (A by default).
+
+        Yields ``None``, the actor the ``allow_system`` methods take there, as ``clinic.as_system`` of
+        Medvita Core's tests does.
+        """
+        from skeleton.tenancy.context import system_context
+
+        with system_context(reason="test:clinic-job", organization_id=(organization or self.org_a).pk):
+            yield None
+
+    def write_app_secret(self, app_label: str, name: str, value: str, organization: Any | None = None) -> None:
+        """Write an app secret as the organization's administrator would, on the app's configuration screen.
+
+        The core kit has no public helper for it; this uses the function the screen uses.
+        """
+        from skeleton.system.app_secrets import write_secrets
+
+        side = self.side(organization or self.org_a)
+        with self.as_user(side.admin, side.organization) as admin:
+            write_secrets(app_label, user=admin, values={name: value})
+
+    def write_instance_secret(self, app_label: str, name: str, value: str) -> None:
+        """Write an app secret of ``"scope": "instance"`` as the platform operator would (skeleton#1208).
+
+        The secret is the same for every organization, written outside any of them. Like
+        ``write_app_secret``, this uses the function the platform's screen uses: the kit has no helper.
+        """
+        from uuid import uuid4
+
+        from skeleton.accounts.services import bootstrap_identity
+        from skeleton.system.app_secrets import write_instance_secrets
+        from skeleton.tenancy.context import request_context
+
+        operator, _ = bootstrap_identity(
+            email="platform-operator@clinic.example.test", organization="clinic-platform", name="P", password=PASSWORD
+        )
+        with request_context(actor=operator, request_id=uuid4(), source="test:clinic-platform"):
+            write_instance_secrets(app_label, user=operator, values={name: value})
+
     def activate(self, app_label: str, *organizations: Any) -> None:
         """Open ``app_label`` and activate it in ``organizations`` (A and B by default), as a contract would."""
         from skeleton.access.profiles import reconcile_app_profiles

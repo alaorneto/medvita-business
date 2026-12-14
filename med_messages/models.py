@@ -1,0 +1,208 @@
+"""Tables of the Messages app: the message center (container) and the messages to patients.
+
+The center is the app's only container; a message derives from it (``access_parent``). A message
+keeps who it is for (the patient, by a ``PROTECT`` foreign key read only through ``PatientService``),
+what it is (``kind``) and its situation, never the phone, the e-mail or the filled-in text: the contact
+is read from Medvita Core when the message is decided and again when it is sent (``docs/spec.md``).
+The templates and the reminder rules of each schedule (#88) derive from the center too.
+"""
+
+from __future__ import annotations
+
+from django.db import models
+from django.db.models import Q
+from django.utils.translation import gettext_lazy
+
+from skeleton.common.models import OrganizationRecord, SecuredRecord
+
+
+class MessageCenter(SecuredRecord):
+    """The messages of the organization: one center per organization, made by the setup."""
+
+    name = models.CharField(max_length=120)
+    # The clinic's WhatsApp number at Meta (#88): identifiers, not secrets; the token is an app secret.
+    whatsapp_phone_number_id = models.CharField(max_length=40, blank=True)
+    whatsapp_business_account_id = models.CharField(max_length=40, blank=True)
+
+    class Meta(SecuredRecord.Meta):
+        ordering = ("created_at", "sysid")
+
+
+class MessageTemplate(OrganizationRecord):
+    """The text of a kind of message (#88): only the placeholders of ``services.PLACEHOLDERS``.
+
+    The e-mail goes with the text filled in; the WhatsApp goes as the approved Meta template
+    ``whatsapp_template``, with the placeholders as its variables, in the order they appear.
+    """
+
+    center = models.ForeignKey(MessageCenter, on_delete=models.PROTECT, related_name="+")
+    kind = models.CharField(max_length=60)
+    name = models.CharField(max_length=120)
+    body = models.TextField(max_length=1000)
+    whatsapp_template = models.CharField(max_length=120)
+    immutable_fields = ("center_id", "kind")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "kind", "name"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_messages_one_template_name_per_kind",
+            ),
+        ]
+        ordering = ("kind", "name", "sysid")
+
+
+class ReminderRule(OrganizationRecord):
+    """When a schedule reminds its appointments (#88): ``hours_before`` the start, with a template."""
+
+    center = models.ForeignKey(MessageCenter, on_delete=models.PROTECT, related_name="+")
+    schedule = models.ForeignKey("med_scheduling.Schedule", on_delete=models.PROTECT, related_name="+")
+    hours_before = models.PositiveIntegerField()
+    template = models.ForeignKey(MessageTemplate, on_delete=models.PROTECT, related_name="+")
+    is_active = models.BooleanField(default=True)
+    immutable_fields = ("center_id", "schedule_id", "hours_before")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "schedule", "hours_before"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_messages_one_rule_per_schedule_and_time",
+            ),
+            models.CheckConstraint(
+                condition=Q(hours_before__gte=1, hours_before__lte=168), name="med_messages_rule_hours_range"
+            ),
+        ]
+        ordering = ("schedule", "-hours_before", "sysid")
+
+
+class SurveyRule(OrganizationRecord):
+    """A schedule's satisfaction survey (#91): sent ``hours_after`` an appointment is completed, with a template."""
+
+    center = models.ForeignKey(MessageCenter, on_delete=models.PROTECT, related_name="+")
+    schedule = models.ForeignKey("med_scheduling.Schedule", on_delete=models.PROTECT, related_name="+")
+    hours_after = models.PositiveIntegerField()
+    template = models.ForeignKey(MessageTemplate, on_delete=models.PROTECT, related_name="+")
+    is_active = models.BooleanField(default=True)
+    immutable_fields = ("center_id", "schedule_id")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "schedule"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_messages_one_survey_per_schedule",
+            ),
+            models.CheckConstraint(
+                condition=Q(hours_after__gte=1, hours_after__lte=72), name="med_messages_survey_hours_range"
+            ),
+        ]
+        ordering = ("schedule", "sysid")
+
+
+class Message(OrganizationRecord):
+    """One message to a patient, decided by the channel and the contact consent of Medvita Core (#87)."""
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", gettext_lazy("Na fila")
+        BLOCKED = "blocked", gettext_lazy("Não enviada")
+        SENT = "sent", gettext_lazy("Enviada")
+        DELIVERED = "delivered", gettext_lazy("Entregue")
+        READ = "read", gettext_lazy("Lida")
+        FAILED = "failed", gettext_lazy("Falhou")
+        CANCELLED = "cancelled", gettext_lazy("Cancelada")
+
+    center = models.ForeignKey(MessageCenter, on_delete=models.PROTECT, related_name="+")
+    patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
+    # What the message is, as a code of the app's kinds (``med_messages.reminder``...).
+    kind = models.CharField(max_length=60)
+    # The consent purpose of Medvita Core the decision read (``med_patients.contact``).
+    purpose = models.CharField(max_length=80)
+    # The channel the patient prefers, when the message may go (``whatsapp``, ``email``, ``phone``).
+    channel = models.CharField(max_length=20, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices)
+    # Why it does not go, as a code of ``CONTACT_REASONS`` of Medvita Core: never a name or a contact.
+    reason = models.CharField(max_length=40, blank=True)
+    # The record of another app the message is about (an appointment), by ``sysid`` only.
+    subject_id = models.UUIDField(null=True, blank=True)
+    idempotency_key = models.CharField(max_length=200)
+    # The reminder (#88): the rule and template that made it, the start it announces and when it goes.
+    rule = models.ForeignKey(ReminderRule, on_delete=models.PROTECT, related_name="+", null=True, blank=True)
+    template = models.ForeignKey(MessageTemplate, on_delete=models.PROTECT, related_name="+", null=True, blank=True)
+    subject_starts_at = models.DateTimeField(null=True, blank=True)
+    send_at = models.DateTimeField(null=True, blank=True)
+    # The send: when, the provider's id of the message and the attempts; the error is a code.
+    sent_at = models.DateTimeField(null=True, blank=True)
+    provider_id = models.CharField(max_length=120, blank=True)
+    # What the provider said after the send (#92): delivered to the phone, read by the patient.
+    delivered_at = models.DateTimeField(null=True, blank=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveIntegerField(default=0)
+    last_error = models.CharField(max_length=40, blank=True)
+    # The public link of the message (#89): only the core's link id, never the token.
+    link_id = models.UUIDField(null=True, blank=True)
+    answer = models.CharField(max_length=16, blank=True)
+    answered_at = models.DateTimeField(null=True, blank=True)
+    # The schedule's survey a satisfaction survey goes by (#91).
+    survey_rule = models.ForeignKey(SurveyRule, on_delete=models.PROTECT, related_name="+", null=True, blank=True)
+    # The waitlist entry a freed time is offered to (#90), in Medvita Core's scheduling.
+    waitlist_entry_id = models.UUIDField(null=True, blank=True)
+    immutable_fields = (
+        "center_id",
+        "patient_id",
+        "kind",
+        "purpose",
+        "subject_id",
+        "idempotency_key",
+        "rule_id",
+        "waitlist_entry_id",
+        "survey_rule_id",
+        "template_id",
+        "subject_starts_at",
+    )
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "idempotency_key"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_messages_one_message_per_key",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=("organization", "patient", "created_at"), name="med_msg_patient"),
+            models.Index(fields=("organization", "status"), name="med_msg_status"),
+            models.Index(fields=("organization", "subject_id"), name="med_msg_subject"),
+            models.Index(fields=("organization", "provider_id"), name="med_msg_provider"),
+            models.Index(fields=("organization", "sent_at"), name="med_msg_sent"),
+        ]
+        ordering = ("-created_at", "sysid")
+
+
+class SurveyResponse(OrganizationRecord):
+    """The answer to a satisfaction survey (#91): a score from 0 to 10 and an optional comment, once per message.
+
+    The comment is free text the patient wrote and may hold health data: it is a personal field.
+    The schedule and the professional's name are kept as they were, for the report by professional.
+    """
+
+    center = models.ForeignKey(MessageCenter, on_delete=models.PROTECT, related_name="+")
+    message = models.ForeignKey(Message, on_delete=models.PROTECT, related_name="+")
+    schedule_id = models.UUIDField()
+    professional_name = models.CharField(max_length=200)
+    score = models.PositiveSmallIntegerField()
+    comment = models.TextField(max_length=1000, blank=True)
+    immutable_fields = ("center_id", "message_id", "schedule_id", "professional_name", "score", "comment")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "message"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_messages_one_answer_per_survey",
+            ),
+            models.CheckConstraint(condition=Q(score__lte=10), name="med_messages_survey_score_range"),
+        ]
+        indexes = [models.Index(fields=("organization", "created_at"), name="med_msg_survey_when")]
+        ordering = ("-created_at", "sysid")

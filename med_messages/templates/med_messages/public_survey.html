@@ -1,0 +1,14 @@
+{% extends "account/base_entrance.html" %}{% load i18n %}{% block head_title %}{% translate "Pesquisa de satisfação" %}{% endblock %}
+{% block content %}<h1>{% translate "Como foi sua consulta?" %}</h1>
+{% if data %}<p class="mt-1.5 text-sm/6 text-body">{% blocktranslate %}Consulta de {{ data }} com {{ profissional }}.{% endblocktranslate %}</p>{% endif %}
+{% if done %}<p class="mt-4 text-sm/6 text-body" role="status">{% translate "Resposta registrada. Obrigado." %}</p>
+{% elif closed %}<p class="mt-4 text-sm/6 text-body" role="status">{{ closed }}</p>
+{% else %}<form method="post" class="mt-4">{% csrf_token %}{% if error %}<p class="mb-3 text-sm/6 text-fg-danger" role="alert">{{ error }}</p>{% endif %}
+<fieldset><legend class="text-sm/6 font-medium">{% translate "De 0 a 10, quanto você recomendaria a clínica a um amigo ou parente?" %}</legend>
+<div class="mt-2 flex flex-wrap gap-x-4 gap-y-2">{% for value in scores %}<label class="inline-flex items-center gap-1.5 text-sm/6"><input type="radio" name="score" value="{{ value }}" required>{{ value }}</label>{% endfor %}</div>
+<div class="mt-1 flex justify-between text-xs/5 text-body-subtle"><span>{% translate "Nada provável" %}</span><span>{% translate "Muito provável" %}</span></div></fieldset>
+<label class="mt-4 block text-sm/6 font-medium" for="survey-comment">{% translate "Comentário (opcional)" %}</label>
+<textarea id="survey-comment" name="comment" rows="3" maxlength="1000" class="mt-1 w-full">{{ comment }}</textarea>
+<p class="mt-1 text-xs/5 text-body-subtle">{% translate "Não escreva diagnóstico nem dado de saúde. O comentário fica com a clínica." %}</p>
+<button type="submit" class="btn btn-primary mt-4">{% translate "Enviar resposta" %}</button></form>{% endif %}
+{% endblock %}
