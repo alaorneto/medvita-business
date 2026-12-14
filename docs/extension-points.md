@@ -45,7 +45,8 @@ O contrato de cada superfície se fecha na `docs/spec.md` e na `docs/service-api
 | Pagamento online (`med_online_payments`) | Link de pagamento de uma conta do Financeiro, pelo serviço; o pagamento confirmado entra no Core como `payment_registered` | #112 |
 | Portal do paciente (`med_portal`) | Identidade do paciente externo (`register_portal_patients` do Core); encaixes no portal para outras apps (teleconsulta, renovação de receita, termos, pagamento) | #44 |
 | NFS-e (`med_nfse`) | Situação da nota de um pagamento, pelo serviço; trava de retenção pelo prazo fiscal | #9 |
-| Repasse (`med_payout`) | Demonstrativo do profissional; contas a pagar pelo `register_bill_origin` do Core | #54 |
+| Equipamentos (`med_equipment`) | Equipamentos em uso no atendimento pelo `register_consumable_provider` do Core; eventos `med_equipment.equipment_used` (equipamento, atendimento, profissional, sem paciente) e `med_equipment.cost_recorded` (equipamento, origem da conta, categoria, valor); contas a pagar pelo `register_bill_origin` do Core; quadro de manutenções vencidas no painel | #150 |
+| Repasse e rateio (`med_payout`) | Demonstrativo do profissional; contas a pagar pelo `register_bill_origin` do Core; consome os eventos da app Equipamentos, sem importá-la, para o rateio por equipamento | #54 |
 | Convênios (`med_insurance`) | Operadora, plano e tabela de preço de uma consulta, pelo serviço; contas a receber de convênio | #105 |
 | Pacotes (`med_packages`) | Saldo de sessões do paciente, pelo serviço e por encaixe na página do paciente | #60 |
 | Telemedicina (`med_telehealth`) | Sala da teleconsulta de uma consulta `telehealth`; evento de teleconsulta encerrada | #17 |

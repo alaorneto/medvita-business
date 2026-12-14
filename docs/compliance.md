@@ -10,11 +10,12 @@ Além das do Medvita Core (CFM 2.299/2021 e 2.314/2022, Lei 13.787/2018, LGPD, R
 
 | Norma | Assunto | Apps |
 |---|---|---|
-| Código Tributário Nacional, arts. 173 e 174 | Prazo de 5 anos para constituir e cobrar crédito tributário: guarda dos documentos fiscais | Receita Saúde, NFS-e, Pagamento online, Repasse, Pacotes |
+| Código Tributário Nacional, arts. 173 e 174 | Prazo de 5 anos para constituir e cobrar crédito tributário: guarda dos documentos fiscais | Receita Saúde, NFS-e, Pagamento online, Repasse e rateio, Equipamentos, Pacotes |
 | LC 214/2025 | IBS e CBS na transição da reforma tributária | NFS-e |
 | MP 2.200-2/2001 (ICP-Brasil) | Validade jurídica da assinatura digital | Assinatura digital, Prescrição |
 | Lei 12.965/2014 (Marco Civil), art. 15 | Guarda dos registros de acesso a aplicação por 6 meses | Portal do paciente, Recepção |
 | Lei 10.048/2000 | Atendimento prioritário | Recepção |
+| RDC Anvisa 509/2021 | Gerenciamento de tecnologias em saúde: inventário, manutenção, calibração e registros dos equipamentos | Equipamentos |
 | Padrão TISS (ANS) | Guias, lotes e demonstrativos com as operadoras | Convênios |
 
 ## Base legal e retenção por app
@@ -30,7 +31,8 @@ As bases citam a LGPD: art. 7º para dado pessoal, art. 11 para dado de saúde. 
 | Pagamento online | Pagador, valor, identificador do PSP; nunca número de cartão | Execução de contrato (art. 7º, V) | 5 anos (prazo fiscal) | #113 |
 | Portal do paciente | Conta do paciente ou responsável, registros de acesso, pré-consulta, aceite de termos | Execução de contrato; pré-consulta: tutela da saúde (art. 11, II, f); termos: consentimento | Registros de acesso: 6 meses (Marco Civil); pré-consulta e aceites: prontuário | #45 |
 | NFS-e | Tomador, prestador, valor e tributos da nota | Obrigação legal (art. 7º, II) | 5 anos da nota (prazo fiscal); trava de retenção no paciente | #10 |
-| Repasse | Produção e valores por profissional | Execução de contrato com o profissional (art. 7º, V) | 5 anos (prazo fiscal) | #55 |
+| Equipamentos | Ficha, ciclo de vida, ordens de serviço e certificados; responsável (profissional); uso por atendimento (referência opaca, sem paciente) | Obrigação regulatória (art. 7º, II) e legítimo interesse (art. 7º, IX) | Registros de manutenção e calibração: o prazo que o ADR (#151) confirmar, nunca menor que a vida do equipamento; custos: 5 anos (prazo fiscal); nada é excluído | #151 |
+| Repasse e rateio | Produção, receitas partilhadas e despesas rateadas por profissional | Execução de contrato com o profissional (art. 7º, V) | 5 anos (prazo fiscal) | #55 |
 | Convênios | Carteirinha (do Core), guias com CID e procedimentos, glosas | Execução de contrato e tutela da saúde (art. 11, II, f) | Guias com dado clínico: prontuário; faturamento e demonstrativos: 5 anos | #106 |
 | Pacotes | Contrato, sessões e saldo do paciente | Execução de contrato (art. 7º, V) | 5 anos do fim do pacote ou plano | #61 |
 | Telemedicina | Sala, presença e consentimento da teleconsulta | Tutela da saúde (art. 11, II, f); consentimento livre e esclarecido da CFM 2.314/2022 | Consentimento e registro do atendimento: prontuário; gravação só se o ADR (#23) a admitir, com prazo próprio | #18, #23 |
