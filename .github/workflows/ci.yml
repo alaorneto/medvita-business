@@ -153,9 +153,13 @@ jobs:
             python tools/check_package.py "${file}" "${package}"
             python -m skeleton.system.packages validate --trust-store "${RUNNER_TEMP}/trust.json" "${file}"
             python -m skeleton.system.packages inspect --trust-store "${RUNNER_TEMP}/trust.json" "${file}" > /dev/null
+            # Um pacote com wheels os extrai num destino separado do da app.
             python -m skeleton.system.packages extract --trust-store "${RUNNER_TEMP}/trust.json" \
-              --destination "${RUNNER_TEMP}/extracted/${package}" "${file}" > /dev/null
+              --destination "${RUNNER_TEMP}/extracted/${package}" \
+              --wheels-destination "${RUNNER_TEMP}/extracted-wheels/${package}" "${file}" > /dev/null
             find "${RUNNER_TEMP}/extracted/${package}" -name manifest.json | grep -q .
+            test "$(find "${RUNNER_TEMP}/extracted-wheels/${package}" -name '*.whl' 2> /dev/null | wc -l)" \
+              -eq "$(( ${#wheels[@]} / 2 ))"
             built=$((built + 1))
           done
           test "${built}" -gt 0
