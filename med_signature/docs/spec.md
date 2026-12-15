@@ -8,6 +8,13 @@ O cofre de certificados ICP-Brasil da organização: o profissional assina pelo 
 
 **Bibliotecas.** O `cryptography` (Apache-2.0 ou BSD-3-Clause), que lê o PKCS#12, confere a cadeia e assina com o A1, é o que o núcleo instala: o `django-skeleton` exige `cryptography>=51.0.0`. A app não o declara em `python_dependencies` nem traz cópia própria, para não disputar a versão com a do núcleo (#167). Um teste confere que o núcleo ainda o exige e que nenhuma outra app o usa fora dos testes.
 
+O **pyHanko** 0.38.2 (MIT), que monta o PAdES (#96), vai no pacote da app, em `python_dependencies` (#168). Junto vão as 13 dependências dele que o núcleo não instala, todas em wheel puro (`py3-none-any`) e fixadas pelo SHA-256 (`tools/app_wheels.py`, veja `docs/development.md`):
+
+- pyhanko-certvalidator 0.33.1, asn1crypto, tzlocal, oscrypto e uritools (MIT);
+- o aiohttp (Apache-2.0 e MIT) e as dependências dele: aiohappyeyeballs (PSF-2.0), aiosignal, frozenlist, multidict, propcache e yarl (Apache-2.0) e attrs (MIT).
+
+O pacote instala em qualquer alvo. O `lxml`, o `certifi` e o `idna` que o pyHanko pede vêm do núcleo, como o `cryptography`: o `lxml` pelo login SAML (`django-allauth[saml]`, `python3-saml`, `xmlsec`) e os outros dois pelo `requests`. Os três estão no lock do pacote de release do núcleo; sem eles, o agente recusa o conjunto de wheels antes de instalar. Um teste reprova se o núcleo deixar de trazê-los, se a app declarar um deles, se algum requisito das bibliotecas ficar sem dono (no alvo do núcleo e no Python 3.12) ou se outra app declarar ou importar o pyHanko.
+
 **Tabelas.**
 
 - `SignatureVault`: contêiner, um por organização. Quem o lê liga e usa o próprio certificado em nuvem; quem o altera (o administrador) cadastra o A1 da clínica.

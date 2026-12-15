@@ -96,8 +96,15 @@ jobs:
             sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
           fi
           pg_dump --version
-      - name: Instalar o núcleo (wheel da release) e as ferramentas de teste
-        run: bash tools/install_core.sh pytest==9.2.0 pytest-django==4.14.0 pytest-xdist==3.8.0
+      - name: Instalar o núcleo (wheel da release), os wheels das apps e as ferramentas de teste
+        # Os wheels que cada app leva no pacote (python_dependencies), baixados do PyPI e conferidos
+        # pelo SHA-256 do manifesto: os testes rodam com os mesmos bytes que o pacote instala.
+        run: |
+          for root in med_*/; do
+            python tools/app_wheels.py fetch "${root}" --dest "${RUNNER_TEMP}/app-wheels"
+          done > "${RUNNER_TEMP}/app-wheels.txt"
+          mapfile -t wheels < "${RUNNER_TEMP}/app-wheels.txt"
+          bash tools/install_core.sh pytest==9.2.0 pytest-django==4.14.0 pytest-xdist==3.8.0 "${wheels[@]}"
       - name: Apps de desenvolvimento (Medvita Core, apps daqui e a app de referência)
         run: python tools/devenv.py --dotenv >> "${GITHUB_ENV}"
       - name: Provisionar os bancos de teste (um por worker)
@@ -137,8 +144,12 @@ jobs:
             file="${RUNNER_TEMP}/dist/${package}.skapp"
             mkdir -p "${RUNNER_TEMP}/dist"
             python -m skeleton.system.packages doctor "${root}" --git-ref HEAD --bundled-app calendar --bundled-app ledger
+            # Os wheels de python_dependencies, conferidos pelo SHA-256 do manifesto (tools/app_wheels.py).
+            wheels=()
+            while IFS= read -r wheel; do wheels+=(--wheel "${wheel}"); done \
+              < <(python tools/app_wheels.py fetch "${root}" --dest "${RUNNER_TEMP}/wheels/${package}")
             python -m skeleton.system.packages build --app-root "${root}" --git-ref HEAD --output "${file}" \
-              --private-key "${RUNNER_TEMP}/ci.pem"
+              --private-key "${RUNNER_TEMP}/ci.pem" "${wheels[@]}"
             python tools/check_package.py "${file}" "${package}"
             python -m skeleton.system.packages validate --trust-store "${RUNNER_TEMP}/trust.json" "${file}"
             python -m skeleton.system.packages inspect --trust-store "${RUNNER_TEMP}/trust.json" "${file}" > /dev/null
