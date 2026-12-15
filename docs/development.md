@@ -46,7 +46,7 @@ No PowerShell: `python tools/devenv.py --powershell | Invoke-Expression`. O CI u
 | `SKELETON_TEST_ALLOW_SCHEMA_RESET` | `1`: autoriza recriar o schema do banco de teste |
 | `TEST_DATABASE_URL` | banco de teste com a role `skeleton_runtime` (asserções) |
 | `TEST_MIGRATION_DATABASE_URL` | o mesmo banco com a role `skeleton_owner` (migrations) |
-| `SKELETON_TEST_PG_DUMP` | opcional: caminho do `pg_dump` da mesma versão do servidor |
+| `SKELETON_TEST_PG_DUMP` | opcional: caminho do `pg_dump` da mesma versão do servidor; num `.env` lido pelo bash, com `/` (`C:/...`), porque o `.` do bash apaga as `\` |
 
 As duas URLs têm senha: ficam no ambiente ou num `.env` na raiz, que o Git ignora (`set -a; . ./.env; set +a` no bash). O script nunca as imprime.
 
@@ -63,6 +63,26 @@ python -m skeleton.testing.database provision --database med_skeleton_test --wor
 Sem PostgreSQL instalado, `python tools/dev_postgres.py start --workers 4`, na pasta de um clone do Skeleton, sobe um servidor descartável (sem Docker) com `local_skeleton_test` e um banco por worker; `python tools/dev_postgres.py env` mostra as URLs a copiar para o `.env`.
 
 A fixture `skeleton_db` escolhe o banco do worker (`<base>_gwN_skeleton_test`), migra o schema uma vez por execução (o primeiro worker migra e os outros leem o `pg_dump` dele) e, antes de cada teste, o recria a partir desse `pg_dump`. Sem `pg_dump`, ou com `MED_TEST_SCHEMA_TEMPLATE=0`, cada teste migra do zero. A fixture `clinic` monta duas organizações (A e B) com os perfis da suíte e as quatro apps do Medvita Core ativas; `clinic.activate("<label>")` ativa uma app daqui nas duas.
+
+**Retratos do banco** (`tests/snapshots.py`, #163). Montar `clinic` e a fixture da app (`ready`, `scenario`) custa segundos por teste, e o corpo do teste, centésimos. Por isso:
+
+- o primeiro teste de um worker que monta `clinic`, e cada fixture feita só sobre o elo anterior (`ready(clinic)`), guarda um `pg_dump` do schema logo depois dela e uma cópia do valor;
+- os testes seguintes do worker que pedem a mesma cadeia recriam o schema a partir desse retrato e recebem uma cópia nova do valor, sem rodar a fixture. Cada teste continua partindo de um schema recriado do zero, só que já com as linhas que a fixture gravaria.
+
+Uma fixture só entra na cadeia quando:
+
+- é de escopo de função;
+- não tem `yield` nem `params`;
+- o único argumento dela é o elo anterior;
+- nada que possa mexer no banco ou no relógio é montado antes dela no teste. Valem só as fixtures do pytest e do pytest-django.
+
+Fora disso, a fixture roda como sempre. Por isso:
+
+- a fixture da app não recebe `settings` nem outra fixture;
+- num teste, as fixtures da cadeia vêm antes das outras (`def test_x(ready, whatsapp)`);
+- o endereço público da instância (`SKELETON_PUBLIC_URL`) já vem definido em todo teste pelo `conftest.py`.
+
+`--dist loadfile` mantém os testes de um arquivo no mesmo worker, e o mesmo retrato. `MED_TEST_SNAPSHOTS=0` desliga os retratos, para investigar um teste que só falha acompanhado de outros.
 
 ## Comandos
 

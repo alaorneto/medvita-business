@@ -102,12 +102,12 @@ class Clinic:
             return run_pending_jobs()
 
 
+# The instance's public address that the root conftest.py sets in every test: the reminder's link (#89).
 PUBLIC_URL = "https://medvita.example.test"
 
 
 @pytest.fixture
-def ready(clinic, settings):
-    settings.SKELETON_PUBLIC_URL = PUBLIC_URL  # The address of the reminder's link (#89).
+def ready(clinic):
     side = clinic.a
     groups = side.groups
     clinic.activate("med_messages")

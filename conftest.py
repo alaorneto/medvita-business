@@ -7,7 +7,11 @@ with two additions the distributed fixture does not have, the same as in Medvita
   runs in parallel (``-n``);
 - schema ``skeleton`` is migrated once per run, by the first worker, and then restored from a
   ``pg_dump`` of it before each test, instead of migrating for every test. Without ``pg_dump`` (or
-  with ``MED_TEST_SCHEMA_TEMPLATE=0``) every test migrates, exactly as the core fixture does.
+  with ``MED_TEST_SCHEMA_TEMPLATE=0``) every test migrates, exactly as the core fixture does;
+- a test that asks for ``clinic``, and for the plain fixtures built only on it (``ready``,
+  ``scenario``), starts from a snapshot of the database taken right after them, once the worker has
+  one, instead of building them again (``tests/snapshots.py``; ``MED_TEST_SNAPSHOTS=0`` turns it off);
+- every test runs with the instance's public address set (``PUBLIC_URL``), as a deployment has it.
 
 The barriers are the core's: ``disposable_database_pair()`` refuses a database that is not a
 disposable ``*_skeleton_test`` one, migrations run as ``skeleton_owner`` and every assertion runs as
@@ -35,6 +39,9 @@ SELECTED_ENV = "SKELETON_TEST_WORKER_DATABASE_SELECTED"
 SUFFIX = "_skeleton_test"
 PG_DUMP_ENV = "SKELETON_TEST_PG_DUMP"
 TEMPLATE_ENV = "MED_TEST_SCHEMA_TEMPLATE"
+# The instance's public address in every test, as a deployment always has one; a test that needs
+# none sets ``settings.SKELETON_PUBLIC_URL = ""``.
+PUBLIC_URL = "https://medvita.example.test"
 # How long a worker waits for the template of the worker that migrates before migrating itself.
 TEMPLATE_WAIT_SECONDS = 900
 _WORKER = re.compile(r"gw(0|[1-9][0-9]{0,2})")
@@ -123,6 +130,12 @@ def _dump(pair: Any) -> str | None:
 
     executable = shutil.which(os.environ.get(PG_DUMP_ENV, "pg_dump"))
     if executable is None:
+        # Not silent: without the template every test migrates, which costs far more than the restore.
+        warnings.warn(
+            f"pg_dump not found (check {PG_DUMP_ENV}; in a .env read by bash, write the path with /): "
+            "every test migrates from scratch.",
+            stacklevel=1,
+        )
         return None
     params = conninfo_to_dict(pair.owner)
     password = params.pop("password", None)
@@ -221,20 +234,28 @@ def _schema_template(django_db_blocker: Any, tmp_path_factory: pytest.TempPathFa
 
 
 @pytest.fixture
-def skeleton_db(_schema_template: str | None, tmp_path: Path, django_db_blocker: Any) -> Iterator[None]:
-    """Per-test database: schema skeleton as freshly migrated, assertions as skeleton_runtime."""
+def skeleton_db(
+    request: pytest.FixtureRequest, _schema_template: str | None, tmp_path: Path, django_db_blocker: Any
+) -> Iterator[None]:
+    """Per-test database: schema skeleton recreated from the template, or from a snapshot of the
+    fixtures the test asks for (``tests/snapshots.py``); assertions as skeleton_runtime."""
     from django.contrib.contenttypes.models import ContentType
     from django.db import connections
     from django.test import override_settings
 
+    from tests import snapshots
+
     original = connections["default"].settings_dict.copy()
     with django_db_blocker.unblock():
         pair = _pair()
+        plan = None
         if _schema_template is None:
             _migrate(pair)
         else:
+            snapshots.register(request.config.pluginmanager)
+            plan = snapshots.plan(request.node, lambda: _dump(pair))
             connections.close_all()
-            _restore(pair, _schema_template)
+            _restore(pair, (plan and plan.restore_sql) or _schema_template)
             ContentType.objects.clear_cache()
         _configure(_postgres_config(pair.runtime))
         try:
@@ -242,10 +263,13 @@ def skeleton_db(_schema_template: str | None, tmp_path: Path, django_db_blocker:
             with override_settings(
                 CACHES={
                     "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": str(tmp_path)}
-                }
+                },
+                SKELETON_PUBLIC_URL=PUBLIC_URL,
             ):
                 yield
         finally:
+            if plan is not None:
+                snapshots.forget(request.node)
             connections.close_all()
             _configure(original)
 
