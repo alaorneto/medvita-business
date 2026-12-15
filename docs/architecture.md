@@ -37,7 +37,7 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
 |---|---|---|---|
 | `med_health_receipt` | `io.medvita.health_receipt` | Receita Saúde | Financeiro, Agenda médica, Pacientes |
 | `med_messages` | `io.medvita.messages` | Mensagens | Pacientes, Agenda médica |
-| `med_signature` | `io.medvita.signature` | Assinatura digital | Prontuário |
+| `med_signature` | `io.medvita.signature` | Assinatura digital | Pacientes, Prontuário |
 | `med_prescription` | `io.medvita.prescription` | Prescrição | Prontuário, Assinatura digital |
 | `med_online_payments` | `io.medvita.online_payments` | Pagamento online | Financeiro, Mensagens (opcional) |
 | `med_portal` | `io.medvita.portal` | Portal do paciente | Pacientes, Agenda médica, Prontuário, Financeiro, Pagamento online (opcional), Prescrição (opcional) |
@@ -58,6 +58,8 @@ Pacientes, Agenda médica, Prontuário e Financeiro são apps do Medvita Core; a
 Cada dependência é declarada em `dependencies` do manifesto da app, com a faixa da versão instalada.
 
 O Repasse e rateio usa a app Equipamentos só pelos eventos `med_equipment.equipment_used` e `med_equipment.cost_recorded`; sem ela ativa, o rateio por equipamento some e o resto funciona.
+
+O A1 do CNPJ guardado pela Assinatura digital só é usado pelo sistema, em job das apps da lista `A1_APPS` do `service_api` dela (hoje só a NFS-e): a app que chama é lida da pilha de chamadas, nunca de um argumento.
 
 Laudo de exame não é app daqui: a emissão é do prontuário do Medvita Core (alaorneto/medvita-core#356). A Assinatura digital assina o laudo emitido pelo encaixe e pelo evento que o Core publica (#160).
 

@@ -1,0 +1,115 @@
+{
+  "app_config": "applications.med_signature.apps.MedSignatureConfig",
+  "app_id": "io.medvita.signature",
+  "app_label": "med_signature",
+  "compatibility": {
+    "django": ">=6.1,<6.2",
+    "python": ">=3.12,<3.15",
+    "skeleton": ">=0.29.0,<0.30.0"
+  },
+  "conflicts": {},
+  "dependencies": {
+    "io.medvita.patients": ">=0.15.0,<0.16.0",
+    "io.medvita.records": ">=0.15.0,<0.16.0"
+  },
+  "description": "Cofre de certificados ICP-Brasil: a autorização do profissional no certificado em nuvem e o A1 da clínica para a NFS-e, usados só pelo titular ou pelo sistema.",
+  "files": [],
+  "kind": "app",
+  "lifecycle": {
+    "backup": true,
+    "data_retention": "retain",
+    "maintenance": true
+  },
+  "manifest_version": 2,
+  "migrations": {
+    "from_versions": ">=0.0.0",
+    "labels": [
+      "med_signature"
+    ],
+    "leaves": [
+      "0002_record_infrastructure"
+    ]
+  },
+  "name": "Assinatura digital",
+  "package_name": "med_signature",
+  "publisher": "katua-tech",
+  "python_dependencies": [],
+  "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_patients.physician",
+        "table_permissions": [
+          {
+            "table_key": "med_signature.signaturevault",
+            "actions": [
+              "read"
+            ]
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.health_professional",
+        "table_permissions": [
+          {
+            "table_key": "med_signature.signaturevault",
+            "actions": [
+              "read"
+            ]
+          }
+        ]
+      }
+    ],
+    "administration": {
+      "configuration_sections": [],
+      "screens": [
+        {
+          "id": "settings",
+          "kind": "custom",
+          "label": "Assinatura digital",
+          "order": 30,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_signature:settings"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
+    },
+    "configuration_fields": [],
+    "default_enabled": false,
+    "documentation_root": "docs",
+    "model_ui": [],
+    "navigation": [],
+    "outbound_hosts": [
+      "pscsafeweb.safewebpss.com.br"
+    ],
+    "secret_fields": [
+      {
+        "name": "safeid_client_id",
+        "label": "Identificação da aplicação no SafeID",
+        "help_text": "O client_id da plataforma no SafeID Integração. Vale para todas as clínicas.",
+        "scope": "instance"
+      },
+      {
+        "name": "safeid_client_secret",
+        "label": "Segredo da aplicação no SafeID",
+        "help_text": "O client_secret da plataforma no SafeID Integração. Fica cifrado e nunca aparece de novo. Vale para todas as clínicas.",
+        "scope": "instance"
+      }
+    ],
+    "service_api": {
+      "classes": [
+        "SignatureService"
+      ],
+      "module": "applications.med_signature.service_api"
+    },
+    "urls": "applications.med_signature.urls"
+  },
+  "version": "0.1.0"
+}

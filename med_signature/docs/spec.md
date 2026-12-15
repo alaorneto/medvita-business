@@ -1,0 +1,97 @@
+# Assinatura digital
+
+O cofre de certificados ICP-Brasil da organização: o profissional assina pelo próprio certificado em nuvem, no PSC, e a clínica assina a NFS-e com o A1 do CNPJ, cifrado no cofre. As decisões de certificado, custódia, formato e verificação estão em [adr.md](adr.md); o contrato do serviço em [service-api.md](service-api.md).
+
+## Contract
+
+**Dependências.** Pacientes (o assistente de configuração e a página da clínica) e Prontuário (que vai assinar o PDF do atendimento, #96). Todas pelo `service_api`.
+
+**Tabelas.**
+
+- `SignatureVault`: contêiner, um por organização. Quem o lê liga e usa o próprio certificado em nuvem; quem o altera (o administrador) cadastra o A1 da clínica.
+- `Certificate`: um certificado do cofre, derivado dele. Pode ser:
+  - `cloud`: a conta de um profissional num PSC, com o titular (`holder_user_id`). Começa `pending`, sem certificado; a primeira autorização traz do PSC o certificado público, o titular, o emissor, a série, a impressão digital e a validade. Uma conta viva por pessoa e PSC;
+  - `company`: o A1 de pessoa jurídica da clínica, com a chave privada (PKCS#8) num `AppSecretField` e a cadeia. Um ativo por vez: o novo retira o anterior.
+
+  Nunca guarda o CPF, nem no nome do titular, de onde sai o `:CPF` que a ICP-Brasil escreve no e-CPF; o CNPJ do A1 fica só no nome, como a autoridade o escreve. Guarda o `.pfx` e a senha muito menos.
+- `Authorization`: uma autorização do profissional no PSC (`signature_session`). O `state` é guardado só como hash. O verificador PKCE, o endereço do PSC, o código e o token ficam em `AppSecretField`, e cada um é apagado quando deixa de servir. Duração de 5 minutos a 12 horas.
+- `SignatureUse`: cada resumo assinado, imutável. Guarda o certificado, a autorização, quem pediu, a app que chamou, a finalidade, a chave de idempotência, a posição, o resumo e a assinatura.
+
+**Autorização no PSC.** Pela API padrão do DOC-ICP-17.01 § 6.4, num cliente único (`backends/standard.py`); cada PSC é um backend (`backends/safeid.py`).
+
+1. O profissional pede, na página dele, a autorização por 1 a 12 horas. `authorize_url` grava a autorização `preparing` e um job.
+2. O job (`med_signature.prepare_authorization`, sistema) lê o `client_id` da plataforma, um segredo da instância. Ele gera o `state` e o PKCE `S256` e grava o endereço do PSC cifrado; a autorização passa a `pending`.
+3. A página de espera leva o profissional ao PSC, onde ele se autentica com o segundo fator. A app nunca vê a senha nem os fatores.
+4. O PSC volta a `psc/return/` da organização com `code` e `state`. `complete_authorization` confere o titular e grava o código cifrado. A autorização passa a `exchanging`, e outro job entra na fila.
+5. O job (`med_signature.exchange_authorization`) troca o código pelo token e lê o certificado em `certificate-discovery`, com estas conferências:
+   - o PSC diz que autorizou um CPF;
+   - o certificado é de pessoa física, do mesmo CPF, e está válido.
+
+   Ele guarda o certificado público e o token cifrado e apaga o código e o verificador. O token dura o menor entre o `expires_in` do PSC e o que o profissional escolheu, e a autorização passa a `active`.
+
+Recusa no PSC, CPF diferente, certificado vencido ou de pessoa jurídica deixam a autorização `failed`, com o motivo em código, e nada é guardado. O `login_hint` não é enviado: ele levaria o CPF numa URL.
+
+**Assinatura.** `sign_digests` assina de 1 a 50 resumos SHA-256 (hexadecimal) e devolve a assinatura `RAW` (PKCS#1 v1.5, Base64) de cada um.
+
+- **Certificado em nuvem:** só o titular, com autorização viva, pelo `POST /signature` do PSC. Um 401 ou 403 do PSC pede nova autorização (`authorization_required`); a nova, ao valer, encerra a anterior e apaga o token dela.
+- **A1 da clínica:** só o sistema (`actor=None`), num job de uma app de `A1_APPS` (hoje só a NFS-e). A app que chama é lida da pilha de chamadas, nunca de um argumento. A chave é decifrada só na memória do job.
+- Toda assinatura é conferida contra o certificado antes de ser devolvida.
+- Cada resumo vira uma `SignatureUse`, e cada chamada conta no medidor `med_signature.signature`. A mesma chave com os mesmos resumos devolve as mesmas assinaturas, sem nova chamada ao PSC.
+
+**A1 da clínica.** O administrador envia o `.pfx` e a senha em **Configurações › Assinatura digital**. A app abre o PKCS#12 e confere:
+
+- a chave RSA, que deve ser a do certificado;
+- o CNPJ, sem CPF;
+- a validade;
+- a cadeia, até a autoridade.
+
+A chave é gravada em PKCS#8 no campo cifrado do núcleo. O arquivo e a senha nunca são gravados, e nenhuma tela, API ou exportação devolve a chave.
+
+**Varredura.** O job `med_signature.sweep` roda a cada hora:
+
+- apaga o token das autorizações vencidas;
+- encerra as que ficaram esperando mais de uma hora (`timed_out`);
+- avisa uma vez, 30 dias antes de vencer, cada certificado em uso: o do profissional ao titular, o da clínica a quem criou o cofre.
+
+**Situações.**
+
+| Situação | Quando |
+|---|---|
+| Certificado `pending` | Conta ligada, sem a primeira autorização |
+| Certificado `active` | Com o certificado lido do PSC, ou o A1 conferido |
+| Certificado `retired` | Retirado pelo titular ou trocado por outro A1: a chave é apagada e as autorizações vivas terminam |
+| Autorização `preparing` / `pending` / `exchanging` | Enquanto o job prepara, o profissional autoriza e o job troca o código |
+| Autorização `active` | Token vivo até `expires_at` |
+| Autorização `failed` / `ended` | Recusada ou vencida, com o motivo em código. O token é apagado |
+
+Nada é apagado fisicamente.
+
+**Pontos de extensão.**
+
+- `register_setup_step("med_signature.vault", ordem 70)`.
+- O encaixe `skeleton.user_menu`, com a "Assinatura digital" no menu da conta para quem lê o cofre.
+- Os jobs `med_signature.prepare_authorization`, `med_signature.exchange_authorization` e `med_signature.sweep` (periódico, a cada hora).
+- O medidor `med_signature.signature` e o tipo de notificação `med_signature.certificate_expiring`.
+- No manifesto: o host `pscsafeweb.safewebpss.com.br`, os segredos da instância `safeid_client_id` e `safeid_client_secret` e a tela de administração "Assinatura digital".
+
+**Registro no PSC.** O endereço de volta (`redirect_uri`) é `SKELETON_PUBLIC_URL` + `/o/<organização>/apps/med_signature/psc/return/`, um por organização. O operador o cadastra na aplicação da plataforma no PSC. Sem `SKELETON_PUBLIC_URL` em `https://`, a autorização é recusada (`Unavailable`).
+
+## Acceptance
+
+- A app ativa sobre os pacientes e o prontuário, e o assistente de configuração cria o cofre, lido pelos grupos escolhidos.
+- **Conta e autorização.**
+  - O profissional liga a conta no SafeID e autoriza de 5 minutos a 12 horas. Fora disso, a autorização é recusada.
+  - A volta do PSC só é aceita do titular, uma vez, com o `state` da autorização. Outra pessoa, `state` desconhecido ou repetido dão 404.
+  - Recusa no PSC, certificado de outro CPF, de pessoa jurídica ou vencido deixam a autorização "falhou", e nada é guardado.
+  - O token, o código e o verificador nunca aparecem em página, log, evento, erro ou URL, e são apagados ao vencer ou encerrar.
+- **Assinatura.**
+  - O titular com sessão viva assina até 50 resumos. Sem sessão viva, ou com o token recusado pelo PSC, a chamada pede nova autorização.
+  - Outra pessoa não usa o certificado de alguém (404). Uma pessoa não usa o A1 da clínica, nem o sistema chamado de fora de `A1_APPS` (Forbidden).
+  - A assinatura confere contra o certificado. A mesma chave devolve as mesmas assinaturas; outra lista de resumos com a mesma chave é recusada.
+  - Cada resumo gera uma `SignatureUse` e o consumo do medidor.
+- **A1 da clínica.**
+  - Um e-CNPJ válido com a senha certa é aceito, com a cadeia. O novo retira o anterior e apaga a chave dele.
+  - São recusados com o motivo: senha errada, arquivo inválido, certificado de pessoa física, vencido ou com cadeia quebrada.
+  - Nenhuma tela ou API devolve a chave, o arquivo nem a senha. Quem só lê o cofre não vê o A1.
+- **Varredura.** O token vencido é apagado, a autorização esquecida é encerrada e o aviso de vencimento sai uma vez por certificado.
+- O CI nunca chama um PSC: os testes usam um dublê de backend com uma AC de teste e o `outbound_double` do núcleo.

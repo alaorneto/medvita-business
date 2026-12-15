@@ -1,0 +1,825 @@
+"""Service API of the Digital signature app: the certificate vault (``docs/adr.md``, ``docs/service-api.md``).
+
+Authorization (``docs/spec.md``): the vault is the container. Reading it lets a member link and use
+*their own* certificate in the cloud; changing it (the administrator) registers the clinic's A1.
+Using a certificate is decided here, never by the table permission:
+
+- a professional's certificate (``cloud``) only by its holder, with a live authorization at the PSC;
+- the clinic's A1 (``company``) only by the system (``actor=None`` in ``system_context``), from a job
+  of an app of ``A1_APPS``.
+
+Nothing returned here carries a private key, a token, a code or the ``.pfx``; the CPF of a
+certificate is read from it when needed and never kept, not even in the holder's name. Every hash signed is one ``SignatureUse``
+row (the audit of each use) and one unit of the meter ``med_signature.signature``.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import re
+import sys
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+from django.utils.translation import gettext, gettext_lazy
+
+from skeleton.service_api import (
+    Conflict,
+    Forbidden,
+    InvalidInput,
+    NotFound,
+    ServiceAPI,
+    Unavailable,
+    as_uuid,
+    service_method,
+)
+
+from . import backends, certificates
+from .models import Authorization, Certificate, SignatureUse, SignatureVault
+
+APP_LABEL = "med_signature"
+VAULT_TABLE = "med_signature.signaturevault"
+METER = "med_signature.signature"
+PREPARE_JOB = "med_signature.prepare_authorization"
+EXCHANGE_JOB = "med_signature.exchange_authorization"
+# The apps whose jobs may sign with the clinic's A1 (``docs/adr.md``): the NFS-e (#9).
+A1_APPS = frozenset({"med_nfse"})
+MAX_DIGESTS = 50
+MIN_LIFETIME = 5 * 60
+MAX_LIFETIME = 12 * 60 * 60
+EXPIRY_NOTICE = timedelta(days=30)
+_KEY = re.compile(r"^[A-Za-z0-9:._-]{1,200}$")
+_PURPOSE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_.:-]{1,90}$")
+_DIGEST = re.compile(r"^[0-9a-f]{64}$")
+
+__all__ = [
+    "A1_APPS",
+    "AuthorizationInfo",
+    "CertificateChain",
+    "CertificateInfo",
+    "SignatureService",
+    "SignedDigest",
+    "VaultInfo",
+]
+
+
+# --------------------------------------------------------------------------------------- DTOs
+
+
+@dataclass(frozen=True, slots=True)
+class VaultInfo:
+    sysid: UUID
+    name: str
+    writable: bool
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class CertificateInfo:
+    """A certificate of the vault as the screens show it: never the key, the token or the holder's CPF/CNPJ."""
+
+    sysid: UUID
+    kind: str
+    provider: str
+    status: str
+    holder_user_id: UUID | None
+    alias: str
+    subject_name: str
+    issuer_name: str
+    serial_number: str
+    fingerprint: str
+    not_before: datetime | None
+    not_after: datetime | None
+    expired: bool
+    expiring: bool
+    authorized_until: datetime | None
+    authorization_id: UUID | None
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorizationInfo:
+    """An authorization at the PSC. ``authorize_url`` is given only to the holder, while it is ``pending``."""
+
+    sysid: UUID
+    certificate_id: UUID
+    status: str
+    expires_at: datetime | None
+    error: str
+    return_path: str
+    authorize_url: str
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class SignedDigest:
+    """One hash (SHA-256, hexadecimal) and its RAW signature (Base64)."""
+
+    digest: str
+    signature: str
+
+
+@dataclass(frozen=True, slots=True)
+class CertificateChain:
+    """The certificate (PEM) and its chain, up to the authority, for the PAdES (#96)."""
+
+    certificate: str
+    chain: tuple[str, ...]
+
+
+# ------------------------------------------------------------------------------------ helpers
+
+
+def _now() -> datetime:
+    return timezone.now()
+
+
+def _key(value: object) -> str:
+    if not isinstance(value, str) or not _KEY.match(value):
+        raise InvalidInput({"idempotency_key": [gettext("Use uma chave de 1 a 200 letras, números ou :._-.")]})
+    return value
+
+
+def _revision(row: Any, expected: object) -> None:
+    if type(expected) is not int or expected != row.revision:
+        raise Conflict("stale_revision")
+
+
+def calling_app() -> str | None:
+    """The Django app whose code called this service, from the call stack; never from an argument."""
+    from django.apps import apps
+
+    frame = sys._getframe(1)
+    while frame is not None:
+        module = frame.f_globals.get("__name__", "")
+        if not module.startswith(("skeleton.service_api", "functools", "contextlib")) and module != __name__:
+            config = apps.get_containing_app_config(module)
+            return config.label if config is not None else None
+        frame = frame.f_back
+    return None
+
+
+def _vault(actor: Any, *, write: bool = False) -> SignatureVault:
+    """The organization's vault: ``NotFound`` when unreadable (or not set up), ``Forbidden`` when only read."""
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.access.policies import authorized_queryset
+
+    if actor is None:
+        found = SignatureVault.objects.order_by("created_at").first()
+        if found is None:
+            raise NotFound()
+        return found
+    try:
+        found = authorized_queryset(SignatureVault, user=actor, action="read").first()
+    except PermissionDenied:
+        raise NotFound() from None
+    if found is None:
+        raise NotFound()
+    if not write:
+        return found
+    try:
+        writable = authorized_queryset(SignatureVault, user=actor, action="update").filter(pk=found.pk).first()
+    except PermissionDenied:
+        writable = None
+    if writable is None:
+        raise Forbidden()
+    return writable
+
+
+def _writes(actor: Any, vault: SignatureVault) -> bool:
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.access.policies import authorized_queryset
+
+    if actor is None:
+        return False
+    try:
+        return authorized_queryset(SignatureVault, user=actor, action="update").filter(pk=vault.pk).exists()
+    except PermissionDenied:
+        return False
+
+
+def _live_authorization(certificate: Certificate, now: datetime) -> Authorization | None:
+    return (
+        Authorization.objects.filter(certificate=certificate, status=Authorization.Status.ACTIVE, expires_at__gt=now)
+        .order_by("-requested_at", "-sysid")
+        .first()
+    )
+
+
+def certificate_info(row: Certificate, *, now: datetime | None = None) -> CertificateInfo:
+    now = now or _now()
+    live = _live_authorization(row, now) if row.kind == Certificate.Kind.CLOUD else None
+    return CertificateInfo(
+        sysid=row.sysid,
+        kind=row.kind,
+        provider=row.provider,
+        status=row.status,
+        holder_user_id=row.holder_user_id,
+        alias=row.alias,
+        subject_name=row.subject_name,
+        issuer_name=row.issuer_name,
+        serial_number=row.serial_number,
+        fingerprint=row.fingerprint,
+        not_before=row.not_before,
+        not_after=row.not_after,
+        expired=row.not_after is not None and row.not_after <= now,
+        expiring=row.not_after is not None and now < row.not_after <= now + EXPIRY_NOTICE,
+        authorized_until=live.expires_at if live is not None else None,
+        authorization_id=live.sysid if live is not None else None,
+        revision=row.revision,
+    )
+
+
+def authorization_info(row: Authorization, *, holder: bool) -> AuthorizationInfo:
+    url = ""
+    if holder and row.status == Authorization.Status.PENDING:
+        url = _revealed(row.psc_url)
+    return AuthorizationInfo(
+        sysid=row.sysid,
+        certificate_id=row.certificate_id,
+        status=row.status,
+        expires_at=row.expires_at,
+        error=row.error,
+        return_path=row.return_path,
+        authorize_url=url,
+        revision=row.revision,
+    )
+
+
+def _revealed(value: Any) -> str:
+    """The plaintext of an ``AppSecretField`` value, or "" when empty."""
+    return value.reveal() if value and not isinstance(value, str) else ""
+
+
+def _holder(actor: Any, row: Certificate | Authorization) -> bool:
+    return actor is not None and row.holder_user_id is not None and str(row.holder_user_id) == str(actor.pk)
+
+
+def _certificate(actor: Any, certificate_id: object) -> Certificate:
+    """A certificate of the vault the actor reads: its own in the cloud, or the clinic's when they change the vault."""
+    identifier = as_uuid(certificate_id, field="certificate_id")
+    vault = _vault(actor)
+    row = Certificate.objects.filter(pk=identifier, vault=vault).first()
+    if row is None:
+        raise NotFound()
+    if row.kind == Certificate.Kind.CLOUD and not _holder(actor, row):
+        raise NotFound()
+    if row.kind == Certificate.Kind.COMPANY and actor is not None and not _writes(actor, vault):
+        raise NotFound()
+    return row
+
+
+def redirect_uri(organization_id: UUID) -> str:
+    """The address the PSC returns to: the vault's page of the organization, absolute (``SKELETON_PUBLIC_URL``)."""
+    from django.conf import settings
+    from django.urls import reverse
+
+    base = (getattr(settings, "SKELETON_PUBLIC_URL", "") or "").strip().rstrip("/")
+    if not base.startswith("https://"):
+        raise Unavailable()
+    return base + reverse("med_signature:psc_return", args=(organization_id,))
+
+
+def _return_path(value: object) -> str:
+    if value in (None, ""):
+        return ""
+    if (
+        not isinstance(value, str)
+        or len(value) > 500
+        or not value.startswith("/")
+        or value.startswith("//")
+        or "\\" in value
+        or any(ch in value for ch in "\r\n\x00")
+    ):
+        raise InvalidInput({"return_url": [gettext("Use um caminho desta instância, começando por /.")]})
+    return value
+
+
+def _digests(values: object) -> tuple[str, ...]:
+    if not isinstance(values, tuple) or not 1 <= len(values) <= MAX_DIGESTS:
+        raise InvalidInput({"digests": [gettext("Informe de 1 a 50 resumos SHA-256.")]})
+    result = []
+    for value in values:
+        if not isinstance(value, str) or not _DIGEST.match(value):
+            raise InvalidInput({"digests": [gettext("Cada resumo é um SHA-256 em hexadecimal minúsculo.")]})
+        result.append(value)
+    return tuple(result)
+
+
+def _usable(row: Certificate, now: datetime) -> None:
+    if row.status != Certificate.Status.ACTIVE or not row.certificate_pem:
+        raise Conflict("certificate_inactive")
+    if row.not_after is None or row.not_after <= now:
+        raise Conflict("certificate_expired")
+    if row.not_before is not None and row.not_before > now:
+        raise Conflict("certificate_not_yet_valid")
+
+
+def _apply_facts(row: Certificate, found: certificates.CertificateFacts) -> None:
+    row.subject_name = found.subject_name
+    row.issuer_name = found.issuer_name
+    row.serial_number = found.serial_number
+    row.fingerprint = found.fingerprint
+    row.not_before = found.not_before
+    row.not_after = found.not_after
+    row.certificate_pem = found.certificate_pem
+    row.expiry_notified_at = None
+
+
+def _record_usage(actor: Any, key: str, quantity: int) -> None:
+    from skeleton.service_api.billing import BillingService
+
+    try:
+        BillingService().record_usage(actor=actor, meter=METER, idempotency_key=key, quantity=quantity)
+    except Conflict as error:
+        raise Conflict(error.code) from None
+
+
+# ------------------------------------------------------------------------------------ service
+
+
+class SignatureService(ServiceAPI):
+    """The certificate vault: the professional's authorization at the PSC and the clinic's A1."""
+
+    app_label = APP_LABEL
+
+    # ---------------------------------------------------------------- vault
+
+    @service_method(read_only=False, since="0.1.0")
+    def setup(self, *, actor: Any, reader_group_ids: tuple[UUID, ...] = (), idempotency_key: str) -> VaultInfo:
+        """Create the organization's vault and let groups read it (to link and use their own certificate).
+
+        Autorização: a capacidade ``access.manage`` e ``create`` na tabela do cofre.
+        Erros: Forbidden; InvalidInput para chave ou grupos inválidos; Conflict("already_set_up") se
+        já existe um cofre criado com outra chave.
+        Efeitos: cria o cofre e concede leitura aos grupos. A mesma chave devolve o já criado.
+        """
+        from skeleton.access.policies import has_table_permission
+        from skeleton.service_api.access import AccessService
+        from skeleton.tenancy.context import current_context
+
+        _key(idempotency_key)
+        if not isinstance(reader_group_ids, tuple) or len(reader_group_ids) > 20:
+            raise InvalidInput({"reader_group_ids": [gettext("Informe até 20 grupos.")]})
+        groups = list(dict.fromkeys(as_uuid(item, field="reader_group_ids") for item in reader_group_ids))
+        access = AccessService()
+        if "access.manage" not in access.capabilities(actor=actor):
+            raise Forbidden()
+        if not has_table_permission(SignatureVault, user=actor, action="create"):
+            raise Forbidden()
+        organization = current_context().organization_id
+        sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-signature:vault:{organization}:{idempotency_key}")
+        existing = SignatureVault.objects.order_by("created_at").first()
+        if existing is not None:
+            if existing.pk != sysid:
+                raise Conflict("already_set_up")
+            return VaultInfo(existing.sysid, existing.name, True, existing.revision)
+        vault = SignatureVault(
+            sysid=sysid,
+            organization_id=organization,
+            owner_id=actor.pk,
+            visibility="private",
+            name=gettext("Assinatura digital"),
+        )
+        vault.save()
+        for group in groups:
+            access.grant_record_access(
+                actor=actor, table_key=VAULT_TABLE, record_id=vault.pk, action="read", group_id=group
+            )
+        return VaultInfo(vault.sysid, vault.name, True, vault.revision)
+
+    @service_method(read_only=True, since="0.1.0")
+    def vault(self, *, actor: Any) -> VaultInfo:
+        """The organization's vault, and whether the actor changes it.
+
+        Autorização: leitura do cofre.
+        Erros: NotFound sem cofre legível (inclusive antes do ``setup``).
+        Efeitos: nenhum.
+        """
+        found = _vault(actor)
+        return VaultInfo(found.sysid, found.name, _writes(actor, found), found.revision)
+
+    @service_method(read_only=True, since="0.1.0")
+    def is_set_up(self, *, actor: Any) -> bool:
+        """Whether the organization has the vault, for the clinic setup assistant.
+
+        Autorização: nenhuma além do contexto (só diz se existe).
+        Erros: nenhum além do contrato.
+        Efeitos: nenhum.
+        """
+        return SignatureVault.objects.exists()
+
+    # ---------------------------------------------------------------- certificates
+
+    @service_method(read_only=True, since="0.1.0", allow_system=True)
+    def certificates(self, *, actor: Any) -> tuple[CertificateInfo, ...]:
+        """The certificates the actor may use: their own in the cloud, and the clinic's A1 when they change the vault.
+
+        Autorização: leitura do cofre. Em ``system_context`` (``actor=None``), só os A1 da clínica.
+        Erros: NotFound sem cofre legível.
+        Efeitos: nenhum. Os retirados não aparecem.
+        """
+        vault = _vault(actor)
+        rows = Certificate.objects.filter(vault=vault).exclude(status=Certificate.Status.RETIRED)
+        if actor is None:
+            rows = rows.filter(kind=Certificate.Kind.COMPANY)
+        elif _writes(actor, vault):
+            rows = rows.filter(kind=Certificate.Kind.COMPANY) | rows.filter(
+                kind=Certificate.Kind.CLOUD, holder_user_id=actor.pk
+            )
+        else:
+            rows = rows.filter(kind=Certificate.Kind.CLOUD, holder_user_id=actor.pk)
+        now = _now()
+        return tuple(certificate_info(row, now=now) for row in rows.order_by("kind", "created_at", "sysid"))
+
+    @service_method(read_only=False, since="0.1.0")
+    def link_account(self, *, actor: Any, provider: str, idempotency_key: str) -> CertificateInfo:
+        """Link the actor's account at a PSC: the certificate comes from the PSC at the first authorization.
+
+        Autorização: leitura do cofre; a conta é sempre do próprio ator.
+        Erros: NotFound sem cofre; InvalidInput para PSC desconhecido ou chave inválida;
+        Conflict("account_exists") se o ator já tem conta ativa nesse PSC.
+        Efeitos: cria o certificado em nuvem ``pending``. A mesma chave devolve o já criado.
+        """
+        _key(idempotency_key)
+        if provider not in backends.PROVIDERS:
+            raise InvalidInput({"provider": [gettext("Escolha um dos provedores de certificado em nuvem.")]})
+        vault = _vault(actor)
+        from skeleton.tenancy.context import current_context
+
+        organization = current_context().organization_id
+        sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-signature:account:{organization}:{actor.pk}:{idempotency_key}")
+        existing = Certificate.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return certificate_info(existing)
+        live = Certificate.objects.filter(
+            vault=vault, kind=Certificate.Kind.CLOUD, holder_user_id=actor.pk, provider=provider
+        ).exclude(status=Certificate.Status.RETIRED)
+        if live.exists():
+            raise Conflict("account_exists")
+        row = Certificate(
+            sysid=sysid,
+            organization_id=organization,
+            vault=vault,
+            kind=Certificate.Kind.CLOUD,
+            provider=provider,
+            holder_user_id=actor.pk,
+        )
+        try:
+            with transaction.atomic():
+                row.save()
+        except IntegrityError:
+            raise Conflict("account_exists") from None
+        return certificate_info(row)
+
+    @service_method(read_only=False, since="0.1.0")
+    def register_company_certificate(
+        self, *, actor: Any, pfx_base64: str, password: str, idempotency_key: str
+    ) -> CertificateInfo:
+        """Register the clinic's A1 (e-CNPJ) from its ``.pfx``: only the key and the chain are kept, ciphered.
+
+        Autorização: alteração do cofre (o administrador).
+        Erros: NotFound sem cofre; Forbidden só com leitura; InvalidInput com o motivo
+        (``certificates.ERRORS``: arquivo inválido, senha errada, certificado de pessoa física,
+        vencido, cadeia quebrada); Conflict("stale_revision") não se aplica.
+        Efeitos: grava o certificado ativo com a chave privada no campo cifrado e retira o A1
+        anterior. O arquivo e a senha nunca são gravados nem devolvidos. O mesmo certificado de
+        novo devolve o já gravado.
+        """
+        _key(idempotency_key)
+        vault = _vault(actor, write=True)
+        if not isinstance(pfx_base64, str) or not isinstance(password, str) or len(password) > 200:
+            raise InvalidInput({"pfx": [gettext("Envie o arquivo .pfx e a senha.")]})
+        try:
+            data = base64.b64decode(pfx_base64, validate=True)
+        except (binascii.Error, ValueError):
+            raise InvalidInput({"pfx": [gettext("O arquivo não é um certificado .pfx.")]}) from None
+        now = _now()
+        try:
+            opened = certificates.open_a1(data, password, now=now)
+        except certificates.CertificateError as error:
+            field = "password" if error.code == "wrong_password" else "pfx"
+            raise InvalidInput({field: [str(A1_ERRORS[error.code])]}) from None
+        current = Certificate.objects.filter(
+            vault=vault, kind=Certificate.Kind.COMPANY, fingerprint=opened.facts.fingerprint
+        ).exclude(status=Certificate.Status.RETIRED)
+        if current.exists():
+            return certificate_info(current.first(), now=now)
+        row = Certificate(
+            organization_id=vault.organization_id,
+            vault=vault,
+            kind=Certificate.Kind.COMPANY,
+            provider="a1",
+            status=Certificate.Status.ACTIVE,
+            chain_pem=opened.chain_pem,
+            private_key=opened.private_key_pem,
+        )
+        _apply_facts(row, opened.facts)
+        for previous in Certificate.objects.filter(
+            vault=vault, kind=Certificate.Kind.COMPANY, status=Certificate.Status.ACTIVE
+        ):
+            previous.status = Certificate.Status.RETIRED
+            previous.private_key = ""
+            previous.save()
+        row.save()
+        return certificate_info(row, now=now)
+
+    @service_method(read_only=False, since="0.1.0")
+    def retire_certificate(self, *, actor: Any, certificate_id: UUID, expected_revision: int) -> CertificateInfo:
+        """Stop using a certificate: the holder's account at the PSC, or the clinic's A1 (by who changes the vault).
+
+        Autorização: o titular, no certificado em nuvem; alteração do cofre, no A1.
+        Erros: NotFound para certificado que o ator não usa; Conflict("stale_revision").
+        Efeitos: o certificado fica retirado, a chave do A1 é apagada do campo cifrado e as
+        autorizações vivas terminam, com o token apagado. Nada é excluído.
+        """
+        row = _certificate(actor, certificate_id)
+        _revision(row, expected_revision)
+        if row.status == Certificate.Status.RETIRED:
+            return certificate_info(row)
+        row.status = Certificate.Status.RETIRED
+        row.private_key = ""
+        row.save()
+        for live in Authorization.objects.filter(certificate=row).exclude(
+            status__in=(Authorization.Status.FAILED, Authorization.Status.ENDED)
+        ):
+            _end(live, "retired")
+        return certificate_info(row)
+
+    @service_method(read_only=True, since="0.1.0", allow_system=True)
+    def certificate_chain(self, *, actor: Any, certificate_id: UUID) -> CertificateChain:
+        """The certificate and its chain, to build the PAdES (#96); never the key.
+
+        Autorização: o titular, no certificado em nuvem; o sistema ou quem altera o cofre, no A1.
+        Erros: NotFound para certificado que o ator não usa; Conflict("certificate_inactive") antes
+        da primeira autorização ou depois de retirado.
+        Efeitos: nenhum.
+        """
+        row = _certificate(actor, certificate_id)
+        if row.kind == Certificate.Kind.CLOUD and actor is None:
+            raise NotFound()
+        if row.status != Certificate.Status.ACTIVE or not row.certificate_pem:
+            raise Conflict("certificate_inactive")
+        return CertificateChain(certificate=row.certificate_pem, chain=certificates.split_pem(row.chain_pem))
+
+    # ---------------------------------------------------------------- authorization at the PSC
+
+    @service_method(read_only=False, since="0.1.0")
+    def authorize_url(
+        self, *, actor: Any, certificate_id: UUID, return_url: str = "", lifetime: int = MAX_LIFETIME
+    ) -> AuthorizationInfo:
+        """Start the holder's authorization at the PSC (``signature_session``, PKCE), for ``lifetime`` seconds.
+
+        The address of the PSC needs the platform's client id, an instance secret read only by a job:
+        the authorization starts ``preparing`` and a job makes it ``pending`` with ``authorize_url``,
+        which ``authorization`` gives to the holder. The screen follows it and sends the professional
+        there. The life is between 5 minutes and 12 hours (``docs/adr.md``).
+        Autorização: só o titular do certificado em nuvem, com leitura do cofre.
+        Erros: NotFound para certificado que não é do ator; InvalidInput para duração ou caminho de
+        volta inválidos; Conflict("certificate_retired"); Unavailable sem endereço público.
+        Efeitos: grava a autorização e um job que prepara o endereço; encerra a que estava pendente.
+        """
+        row = _certificate(actor, certificate_id)
+        if row.kind != Certificate.Kind.CLOUD:
+            raise NotFound()
+        if row.status == Certificate.Status.RETIRED:
+            raise Conflict("certificate_retired")
+        if type(lifetime) is not int or not MIN_LIFETIME <= lifetime <= MAX_LIFETIME:
+            raise InvalidInput({"lifetime": [gettext("Escolha de 5 minutos a 12 horas.")]})
+        path = _return_path(return_url)
+        redirect_uri(row.organization_id)
+        for waiting in Authorization.objects.filter(
+            certificate=row, status__in=(Authorization.Status.PREPARING, Authorization.Status.PENDING)
+        ):
+            _end(waiting, "replaced")
+        authorization = Authorization(
+            organization_id=row.organization_id,
+            vault_id=row.vault_id,
+            certificate=row,
+            holder_user_id=row.holder_user_id,
+            status=Authorization.Status.PREPARING,
+            state_digest=f"preparing:{uuid.uuid4().hex}",
+            lifetime_seconds=lifetime,
+            return_path=path,
+            requested_at=_now(),
+        )
+        authorization.save()
+        from skeleton.service_api.jobs import JobService
+
+        JobService().enqueue(
+            actor=actor,
+            job_type=PREPARE_JOB,
+            payload=(("authorization_id", str(authorization.sysid)),),
+            idempotency_key=f"prepare:{authorization.sysid}",
+        )
+        return authorization_info(authorization, holder=True)
+
+    @service_method(read_only=True, since="0.1.0")
+    def authorization(self, *, actor: Any, authorization_id: UUID) -> AuthorizationInfo:
+        """One authorization of the actor, with the PSC's address while it waits for the professional.
+
+        Autorização: só o titular.
+        Erros: NotFound para autorização de outra pessoa ou desconhecida.
+        Efeitos: nenhum.
+        """
+        identifier = as_uuid(authorization_id, field="authorization_id")
+        _vault(actor)
+        row = Authorization.objects.filter(pk=identifier).first()
+        if row is None or not _holder(actor, row):
+            raise NotFound()
+        return authorization_info(row, holder=True)
+
+    @service_method(read_only=False, since="0.1.0")
+    def complete_authorization(self, *, actor: Any, state: str, code: str = "", error: str = "") -> AuthorizationInfo:
+        """Close the authorization on the PSC's return: keep the code for the job that exchanges it.
+
+        ``state`` finds the authorization; only its holder's return is accepted, and only once. An
+        ``error`` from the PSC (the professional did not authorize) closes it as ``denied``.
+        Autorização: só o titular, com leitura do cofre.
+        Erros: NotFound para ``state`` desconhecido, de outra pessoa ou já usado; InvalidInput sem código.
+        Efeitos: grava o código cifrado e um job que troca o código pelo token, ou encerra a autorização.
+        """
+        _vault(actor)
+        if not isinstance(state, str) or not 20 <= len(state) <= 200:
+            raise NotFound()
+        digest = hashlib.sha256(state.encode("utf-8")).hexdigest()
+        row = Authorization.objects.select_for_update().filter(state_digest=digest).first()
+        if row is None or not _holder(actor, row) or row.status != Authorization.Status.PENDING:
+            raise NotFound()
+        if error:
+            row.status = Authorization.Status.FAILED
+            row.error = "denied"
+            row.code = ""
+            row.code_verifier = ""
+            row.psc_url = ""
+            row.save()
+            return authorization_info(row, holder=True)
+        if not isinstance(code, str) or not 1 <= len(code) <= 2000:
+            raise InvalidInput({"code": [gettext("O provedor não devolveu o código da autorização.")]})
+        row.code = code
+        row.psc_url = ""
+        row.status = Authorization.Status.EXCHANGING
+        row.save()
+        from skeleton.service_api.jobs import JobService
+
+        JobService().enqueue(
+            actor=actor,
+            job_type=EXCHANGE_JOB,
+            payload=(("authorization_id", str(row.sysid)),),
+            idempotency_key=f"exchange:{row.sysid}",
+        )
+        return authorization_info(row, holder=True)
+
+    @service_method(read_only=False, since="0.1.0")
+    def end_authorization(self, *, actor: Any, authorization_id: UUID) -> AuthorizationInfo:
+        """End the holder's session before its time: the token is erased and nothing more is signed with it.
+
+        Autorização: só o titular.
+        Erros: NotFound para autorização de outra pessoa.
+        Efeitos: a autorização fica encerrada e o token apagado.
+        """
+        identifier = as_uuid(authorization_id, field="authorization_id")
+        _vault(actor)
+        row = Authorization.objects.filter(pk=identifier).first()
+        if row is None or not _holder(actor, row):
+            raise NotFound()
+        if row.status not in (Authorization.Status.FAILED, Authorization.Status.ENDED):
+            _end(row, "ended_by_holder")
+        return authorization_info(row, holder=True)
+
+    # ---------------------------------------------------------------- signing
+
+    @service_method(read_only=False, since="0.1.0", allow_system=True)
+    def sign_digests(
+        self,
+        *,
+        actor: Any,
+        certificate_id: UUID,
+        digests: tuple[str, ...],
+        purpose: str,
+        idempotency_key: str,
+    ) -> tuple[SignedDigest, ...]:
+        """Sign SHA-256 digests (1 to 50) with a certificate of the vault: the RAW signature of each one.
+
+        ``purpose`` names what is signed, as ``<app>.<kind>`` (``med_records.encounter``); it goes to
+        the audit and to the PSC's screen, never a patient's data. Call it from a job: the PSC is
+        reached by ``OutboundService``, which refuses a request.
+        Autorização: no certificado em nuvem, só o titular, com autorização viva; no A1, só o
+        sistema (``actor=None``) numa app de ``A1_APPS``.
+        Erros: NotFound para certificado que o ator não usa; Forbidden para o A1 fora do sistema ou
+        de outra app, e dentro de uma requisição; InvalidInput para resumos, finalidade ou chave;
+        Conflict ``certificate_expired``, ``certificate_inactive``, ``authorization_required``
+        (sem sessão viva no PSC), ``idempotency_mismatch`` ou ``quota_exceeded``; Unavailable
+        quando o PSC não responde (o job tenta de novo).
+        Efeitos: uma ``SignatureUse`` por resumo e o consumo do medidor ``med_signature.signature``.
+        A mesma chave com os mesmos resumos devolve as mesmas assinaturas, sem nova chamada.
+        """
+        values = _digests(digests)
+        key = _key(idempotency_key)
+        if not isinstance(purpose, str) or not _PURPOSE.match(purpose):
+            raise InvalidInput({"purpose": [gettext("Use a finalidade como <app>.<tipo>.")]})
+        caller = calling_app() or ""
+        identifier = as_uuid(certificate_id, field="certificate_id")
+        if actor is None:
+            vault = _vault(None)
+            row = Certificate.objects.filter(pk=identifier, vault=vault).first()
+            if row is None or row.kind != Certificate.Kind.COMPANY:
+                raise NotFound()
+            if caller not in A1_APPS:
+                raise Forbidden()
+        else:
+            row = _certificate(actor, identifier)
+            if row.kind != Certificate.Kind.CLOUD:
+                raise Forbidden()
+        done = list(SignatureUse.objects.filter(certificate=row, idempotency_key=key).order_by("position"))
+        if done:
+            if tuple(item.digest for item in done) != values:
+                raise Conflict("idempotency_mismatch")
+            return tuple(SignedDigest(item.digest, item.signature) for item in done)
+        now = _now()
+        _usable(row, now)
+        authorization = None
+        if row.kind == Certificate.Kind.COMPANY:
+            secret = row.private_key
+            if not secret or isinstance(secret, str):
+                raise Conflict("certificate_inactive")
+            pem = secret.reveal()
+            signatures = [certificates.sign_raw(pem, bytes.fromhex(value)) for value in values]
+        else:
+            authorization = _live_authorization(row, now)
+            if authorization is None or not authorization.access_token:
+                raise Conflict("authorization_required")
+            signatures = _sign_at_psc(row, authorization, values, purpose)
+        for value, signature in zip(values, signatures, strict=True):
+            if not certificates.verify_raw(row.certificate_pem, bytes.fromhex(value), signature):
+                raise Unavailable()
+        _record_usage(actor, f"{row.sysid}:{key}", len(values))
+        for position, (value, signature) in enumerate(zip(values, signatures, strict=True)):
+            SignatureUse(
+                organization_id=row.organization_id,
+                vault_id=row.vault_id,
+                certificate=row,
+                authorization=authorization,
+                requested_by=actor.pk if actor is not None else None,
+                caller_app=caller[:100],
+                purpose=purpose,
+                idempotency_key=key,
+                position=position,
+                digest=value,
+                signature=signature,
+            ).save()
+        return tuple(SignedDigest(value, signature) for value, signature in zip(values, signatures, strict=True))
+
+
+def _sign_at_psc(row: Certificate, authorization: Authorization, values: tuple[str, ...], purpose: str) -> list[str]:
+    backend = backends.backend_for(row.provider)
+    if backend is None:
+        raise Conflict("certificate_inactive")
+    hashes = tuple(
+        backends.HashToSign(id=str(position), alias=f"{purpose} {position + 1}"[:100], digest=bytes.fromhex(value))
+        for position, value in enumerate(values)
+    )
+    try:
+        signed = backend.sign(access_token=authorization.access_token.reveal(), alias=row.alias, hashes=hashes)
+    except backends.PscError as error:
+        if error.code == "unauthorized":
+            # The PSC no longer takes the token. The call is rolled back with the Conflict, so the
+            # authorization ends when the holder authorizes again (``exchange_job``) or at its time.
+            raise Conflict("authorization_required") from None
+        raise Unavailable() from None
+    return [signed[item.id] for item in hashes]
+
+
+def _end(row: Authorization, reason: str) -> None:
+    row.status = (
+        Authorization.Status.ENDED if row.status == Authorization.Status.ACTIVE else Authorization.Status.FAILED
+    )
+    row.error = reason[:40]
+    row.access_token = ""
+    row.code = ""
+    row.code_verifier = ""
+    row.psc_url = ""
+    row.save()
+
+
+A1_ERRORS = {
+    "invalid_file": gettext_lazy("O arquivo não é um certificado .pfx."),
+    "wrong_password": gettext_lazy("A senha não abre este certificado."),
+    "no_private_key": gettext_lazy("O arquivo não tem a chave privada do certificado."),
+    "not_rsa": gettext_lazy("O certificado não usa chave RSA."),
+    "key_mismatch": gettext_lazy("A chave privada não é a deste certificado."),
+    "not_company": gettext_lazy("Envie o A1 da clínica (e-CNPJ). Certificado de pessoa física não é aceito."),
+    "expired": gettext_lazy("O certificado está vencido."),
+    "not_yet_valid": gettext_lazy("O certificado ainda não começou a valer."),
+    "broken_chain": gettext_lazy("A cadeia do certificado não confere."),
+    "invalid_certificate": gettext_lazy("O certificado é inválido."),
+}
