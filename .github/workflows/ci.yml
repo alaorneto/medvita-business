@@ -59,7 +59,11 @@ jobs:
             -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=4GB
             -c max_locks_per_transaction=2048
         ports: ["5432:5432"]
+        # O /dev/shm padrão do Docker (64 MB) não comporta recriar o schema a partir do modelo
+        # com o catálogo de exames do Medvita Core v0.15 (DiskFull ao redimensionar a memória
+        # compartilhada), e cada falha imprime o SQL inteiro no log.
         options: >-
+          --shm-size 1g
           --tmpfs /var/lib/postgresql/data:rw,size=6g
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 20
