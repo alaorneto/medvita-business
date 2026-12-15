@@ -6,6 +6,8 @@ O cofre de certificados ICP-Brasil da organização: o profissional assina pelo 
 
 **Dependências.** Pacientes (o assistente de configuração e a página da clínica) e Prontuário (que vai assinar o PDF do atendimento, #96). Todas pelo `service_api`.
 
+**Bibliotecas.** O `cryptography` (Apache-2.0 ou BSD-3-Clause), que lê o PKCS#12, confere a cadeia e assina com o A1, é o que o núcleo instala: o `django-skeleton` exige `cryptography>=51.0.0`. A app não o declara em `python_dependencies` nem traz cópia própria, para não disputar a versão com a do núcleo (#167). Um teste confere que o núcleo ainda o exige e que nenhuma outra app o usa fora dos testes.
+
 **Tabelas.**
 
 - `SignatureVault`: contêiner, um por organização. Quem o lê liga e usa o próprio certificado em nuvem; quem o altera (o administrador) cadastra o A1 da clínica.
@@ -74,7 +76,7 @@ Nada é apagado fisicamente.
 - O medidor `med_signature.signature` e o tipo de notificação `med_signature.certificate_expiring`.
 - No manifesto: o host `pscsafeweb.safewebpss.com.br`, os segredos da instância `safeid_client_id` e `safeid_client_secret` e a tela de administração "Assinatura digital".
 
-**Registro no PSC.** O endereço de volta (`redirect_uri`) é `SKELETON_PUBLIC_URL` + `/o/<organização>/apps/med_signature/psc/return/`, um por organização. O operador o cadastra na aplicação da plataforma no PSC. Sem `SKELETON_PUBLIC_URL` em `https://`, a autorização é recusada (`Unavailable`).
+**Registro no PSC.** O endereço de volta (`redirect_uri`) é `SKELETON_PUBLIC_URL` + `/o/<organização>/apps/med_signature/psc/return/`, um por organização. O operador o cadastra na aplicação da plataforma no PSC (decisão do responsável em 15/12/2026, em #95). Sem `SKELETON_PUBLIC_URL` em `https://`, a autorização é recusada (`Unavailable`).
 
 ## Acceptance
 
