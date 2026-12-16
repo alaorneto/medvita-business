@@ -211,6 +211,20 @@ def test_only_the_holder_signs_and_only_a_document_they_read(signing):
         assert DocumentSignature.objects.count() == 1
 
 
+def test_a_document_whose_pdf_is_not_rendered_yet_is_not_signed(signing):
+    """A document the professional reads but still pending: Conflict, unlike the 404 of one they do not read."""
+    with signing.clinic.as_user(signing.side.doctor) as doctor:
+        pending = RecordsService().issue_report_pdf(
+            actor=doctor, report_id=signing.document.record_id, idempotency_key="laudo-pendente"
+        )
+        assert DocumentService().get(actor=doctor, document_id=pending.sysid).state == "pending"
+    with pytest.raises(Conflict) as caught:
+        ask(signing, document_id=pending.sysid)
+    assert caught.value.code == "document_unavailable"
+    with signing.clinic.as_system():
+        assert not DocumentSignature.objects.exists()
+
+
 def test_the_clinic_a1_does_not_sign_documents(signing):
     with signing.clinic.as_user(signing.side.admin) as admin:
         a1 = SignatureService().register_company_certificate(
