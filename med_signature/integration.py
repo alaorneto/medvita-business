@@ -211,6 +211,11 @@ def register_all() -> None:
 
     register_jobs()
     register_notifications()
+    from skeleton.service_api.public_links import register_public_link
+
+    from . import verification
+
+    register_public_link(verification.QUALIFIED_SCOPE, verification.page)
     from skeleton.web.vocabulary import register_status
 
     register_status(

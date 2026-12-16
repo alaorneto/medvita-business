@@ -27,7 +27,7 @@ O pacote instala em qualquer alvo. O `lxml`, o `certifi` e o `idna` que o pyHank
   Nunca guarda o CPF, nem no nome do titular, de onde sai o `:CPF` que a ICP-Brasil escreve no e-CPF; o CNPJ do A1 fica só no nome, como a autoridade o escreve. Guarda o `.pfx` e a senha muito menos.
 - `Authorization`: uma autorização do profissional no PSC (`signature_session`). O `state` é guardado só como hash. O verificador PKCE, o endereço do PSC, o código e o token ficam em `AppSecretField`, e cada um é apagado quando deixa de servir. Duração de 5 minutos a 12 horas.
 - `SignatureUse`: cada resumo assinado, imutável. Guarda o certificado, a autorização, quem pediu, a app que chamou, a finalidade, a chave de idempotência, a posição, o resumo e a assinatura.
-- `DocumentSignature`: a assinatura de um documento do núcleo (#96). Guarda o documento original, o SHA-256 que o selo dele gravou, o certificado, quem pediu, a situação, o motivo de falha em código, o `SignatureUse` e o documento assinado (um documento do núcleo) com o SHA-256 dele. Nunca guarda título, paciente nem conteúdo.
+- `DocumentSignature`: a assinatura de um documento do núcleo (#96). Guarda o documento original, o SHA-256 que o selo dele gravou, o certificado, quem pediu, a situação, o motivo de falha em código, o `SignatureUse` e o documento assinado (um documento do núcleo) com o SHA-256 dele. Na primeira assinatura de um documento, guarda também o link público de verificação e o SHA-256 do código (#98), nunca o código. Nunca guarda título, paciente nem conteúdo.
 
 **Autorização no PSC.** Pela API padrão do DOC-ICP-17.01 § 6.4, num cliente único (`backends/standard.py`); cada PSC é um backend (`backends/safeid.py`).
 
@@ -76,6 +76,19 @@ Uma falha definitiva deixa a assinatura `failed` com o código e desfaz o uso do
 
 O atendimento e o documento emitido ainda não têm PDF no Medvita Core (alaorneto/medvita-core#402); os painéis deles são a #97.
 
+**A verificação do documento assinado (#98).** A primeira assinatura de um documento acrescenta uma página ao fim do PDF, antes de assinar. Ela traz o QR code de um link público permanente do núcleo (escopo `verify`), quem assinou, quando, o endereço do link, um código de dez caracteres e o Validar do ITI. A assinatura cobre a página. Uma segunda assinatura sobre o PDF assinado é invisível e não cria outro link. As decisões estão em [adr.md](adr.md#3-a-página-de-verificação-do-documento-assinado-98).
+
+O link atende ao contrato do QR code do Validar:
+
+| Pedido | Resposta |
+|---|---|
+| `GET <link>` | A página pede o código |
+| `GET <link>?_secretCode=<código>` | Quem assinou (o nome do certificado, sem CPF), quando, o emissor e a validade do certificado, o PDF e o link para o Validar. Código errado: 401 |
+| `GET <link>?_format=application/validador-iti+json&_secretCode=<código>` | `{"version":"1.0.0","prescription":{"signatureFiles":[{"url":"<link>?_format=application/pdf&_secretCode=<código>"}]}}`. Código errado: 401. Link sem assinatura feita: 404 |
+| `GET <link>?_format=application/pdf&_secretCode=<código>` | O PDF assinado, que o núcleo entrega do documento anexado ao link |
+
+O código é comparado sem espaços, traços ou caixa. A página não mostra paciente, título nem conteúdo. Link desconhecido, alterado ou revogado e POST recebem a recusa neutra do núcleo (404), e o núcleo limita as visitas a 30 por minuto por endereço e por link. Sem `SKELETON_PUBLIC_URL`, a assinatura sai sem a página.
+
 **A1 da clínica.** O administrador envia o `.pfx` e a senha em **Configurações › Assinatura digital**. A app abre o PKCS#12 e confere:
 
 - a chave RSA, que deve ser a do certificado;
@@ -111,7 +124,7 @@ Nada é apagado fisicamente.
 - O encaixe `med_records.report_panels`, com o painel "Assinatura digital" do laudo emitido (`med_signature.report`, #160), e o domínio de situações `med_signature.document_signature` do `status_badge`.
 - Os jobs `med_signature.prepare_authorization`, `med_signature.exchange_authorization`, `med_signature.sign_document` (como o profissional) e `med_signature.sweep` (periódico, a cada hora).
 - O medidor `med_signature.signature` e o tipo de notificação `med_signature.certificate_expiring`.
-- No manifesto: o host `pscsafeweb.safewebpss.com.br`, os segredos da instância `safeid_client_id` e `safeid_client_secret` e a tela de administração "Assinatura digital".
+- No manifesto: o host `pscsafeweb.safewebpss.com.br`, os segredos da instância `safeid_client_id` e `safeid_client_secret`, a tela de administração "Assinatura digital" e o link público `verify` (permanente, com a query `_format` e `_secretCode`), atendido por `med_signature.verify` (#98).
 
 **Registro no PSC.** O endereço de volta (`redirect_uri`) é `SKELETON_PUBLIC_URL` + `/o/<organização>/apps/med_signature/psc/return/`, um por organização. O operador o cadastra na aplicação da plataforma no PSC (decisão do responsável em 15/12/2026, em #95). Sem `SKELETON_PUBLIC_URL` em `https://`, a autorização é recusada (`Unavailable`).
 
@@ -138,6 +151,11 @@ Nada é apagado fisicamente.
   - Outra pessoa, quem não lê o documento, outra organização e o A1 da clínica não pedem a assinatura. Sem sessão viva, ela é recusada e nada é gravado.
   - O PSC que recusa o token, o PDF que não confere com o selo e a assinatura esquecida deixam `failed` com o código, sem documento derivado nem uso do certificado. O PSC fora do ar é tentado de novo.
   - Uma segunda assinatura sobre o PDF assinado guarda as duas.
+- **Verificação (#98).**
+  - A primeira assinatura acrescenta a página com o QR code, o endereço, o código e o Validar, e o PDF continua íntegro, válido e cobrindo o arquivo. A segunda é invisível e não cria link.
+  - A página pede o código; com o código certo, mostra quem assinou e quando e entrega o PDF assinado, idêntico ao do núcleo. O código errado dá 401, sem o código na resposta.
+  - O Validar recebe o JSON com a URL do PDF, 401 para código errado e 404 para link alterado. POST e link desconhecido dão 404, e a 31ª visita no minuto dá 429.
+  - Uma assinatura que falha não deixa link. Só o resumo do código é guardado.
 - **Laudo pelo painel (#160).**
   - O executante assina pelo painel e baixa o PDF assinado, válido no pyHanko com a AC de teste; pedir de novo enquanto assina devolve a mesma assinatura, e depois de assinado é recusado.
   - Outro profissional vê a assinatura feita, sem o botão, e não assina (404 na ação, `Forbidden` no serviço); a Recepção não vê nem assina.

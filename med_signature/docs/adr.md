@@ -123,7 +123,7 @@ Pesquisa de 14/12/2026, nas fontes oficiais citadas. "Não confirmado" marca o q
 
 - A página pública de verificação (#98) mostra o documento assinado, quem assinou, quando e o resultado. Ela atende ao contrato do QR code do Validar: a URL no QR code, o código secreto de até 64 caracteres com o paciente, o JSON para o Validar, 401 e 404.
 - O resultado oficial é o do Validar, e a página leva até ele. O selo SHA-256 do núcleo continua existindo, e a assinatura ICP o completa.
-- O QR code precisa valer enquanto o documento valer, e o `PublicLinkService` vence em até 90 dias e 100 usos. Como servir uma página pública permanente e sem conta é decidido em #98, com uma issue no núcleo se ele não oferecer o caminho.
+- O QR code precisa valer enquanto o documento valer, e o `PublicLinkService` vence em até 90 dias e 100 usos. Como servir uma página pública permanente e sem conta é decidido em #98, com uma issue no núcleo se ele não oferecer o caminho. A decisão está na [seção 3](#3-a-página-de-verificação-do-documento-assinado-98).
 
 ### Interface do cofre
 
@@ -196,3 +196,38 @@ Decisões do responsável em 15/12/2026 (#96) e do levantamento da política, re
 
 - O PDF assinado passa no pyHanko com a AC de teste: íntegro, válido, confiável, cobrindo o arquivo inteiro, com a política e os dois nomes de filtro. O resultado no `validar.staging.iti.br` e a leitura do `/Filter /PBAD_PAdES` por leitores comuns (Adobe Reader) só a homologação confere.
 - A próxima versão da LPA (depois de 01/01/2027) pode trocar a política: o OID e o hash ficam em `pades.py`, conferidos por teste.
+
+## 3. A página de verificação do documento assinado (#98)
+
+Decisão do responsável em 16/12/2026 (#98): fazer primeiro o caminho no núcleo, usar o `qrcode` que o núcleo já instala e seguir o contrato do Validar da seção 1.
+
+### Context
+
+- O Validar lê o QR code de um documento e chama a URL dele com `_format=application/validador-iti+json&_secretCode=<código>`. Ele espera o JSON com a URL do PDF assinado, 401 para código errado e 404 para documento desconhecido. O guia descreve o JSON da receita (`prescription.signatureFiles`) e não diz como a URL do PDF é protegida.
+- No Skeleton v0.32.0 o `PublicLinkService` vence em até 90 dias. O handler não lê a query do GET e não tem ator para ler um documento.
+- O documento assinado precisa ser conferido enquanto valer, por quem o recebe impresso ou em PDF, sem conta no Medvita.
+
+### Decision
+
+- **O link permanente do núcleo** (alaorneto/skeleton#1404, Skeleton v0.33.0): o escopo `verify` do manifesto é `permanent`, sem validade nem limite de usos, e declara a query `_format` e `_secretCode`. O link só termina revogado. O PDF assinado é anexado ao link (`attach_document`), e o núcleo o entrega quando o handler responde `PublicLinkDocument`. A app não lê o conteúdo do documento fora da leitura de quem o assinou.
+- **A página impressa.** A primeira assinatura de um documento acrescenta uma página ao fim do PDF, do tamanho da última, com o QR code da URL e o texto: quem assinou, quando, o endereço e o código, e o Validar. A página entra na revisão que a assinatura cobre, antes do DocMDP `P=2`. Uma segunda assinatura sobre o PDF assinado é invisível e não cria outro link: o QR code da primeira continua valendo e entrega o PDF que ela assinou.
+- **O código.** Dez caracteres sorteados (`secrets`) de um alfabeto sem `0`, `O`, `1` e `I`, 50 bits. Fica impresso na página. A app guarda só o SHA-256 do código com o `sysid` da assinatura, comparado em tempo constante, sem espaços, traços ou caixa. O código nunca vai para log, evento, erro ou nome de arquivo.
+- **As respostas.**
+  - `_format=application/validador-iti+json`: o JSON com a URL do PDF no mesmo link (`_format=application/pdf` e o código), 401 para código errado e 404 para link sem assinatura feita.
+  - `_format=application/pdf` com o código: o PDF assinado, `inline` e sem cache.
+  - Para pessoas, sem `_format`: a página pede o código. Com o código certo, mostra quem assinou (o nome do certificado, sem o CPF), quando, o emissor e a validade do certificado, o PDF e o link para o Validar; com o errado, 401.
+  - A página não mostra paciente, título nem conteúdo do documento.
+- **No mesmo savepoint.** O link é emitido, o PDF é derivado e anexado, e o resumo do código é gravado no job da assinatura. Uma falha desfaz tudo; sem `SKELETON_PUBLIC_URL`, a assinatura sai sem a página.
+- **Contra varredura,** o limite do núcleo: 30 visitas por minuto por endereço e por link.
+
+### Fora desta decisão
+
+- O código digitado num campo do Validar: o QR code já leva o Validar até o link, e o código está na página impressa.
+- A revogação do link quando o documento é anulado, que depende de um evento do núcleo ou do Medvita Core.
+- A página para o atendimento e o documento emitido, que ainda não têm PDF (#97).
+
+### Consequences
+
+- Quem tem o PDF ou a folha impressa tem o código: a página não protege o documento de quem o recebeu, só de quem adivinha o link. É o modelo do Validar.
+- O JSON segue o formato da receita do guia. Se o Validar recusar outro tipo de documento, a homologação dirá o formato.
+- A Assinatura digital passa a exigir o Skeleton v0.33.0.

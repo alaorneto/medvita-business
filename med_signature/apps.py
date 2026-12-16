@@ -88,6 +88,7 @@ class MedSignatureConfig(AppConfig):
                     "Assinaturas de documentos do núcleo: quem pediu, o resumo do original e o documento assinado."
                 ),
                 read_fields=("vault", "certificate", "requested_by", "status", "requested_at", "signed_at", "error"),
+                sensitive_fields=("verification_code_digest",),
                 access_parent="vault",
             )
         )

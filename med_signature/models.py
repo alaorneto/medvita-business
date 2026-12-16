@@ -174,6 +174,10 @@ class DocumentSignature(OrganizationRecord):
     its seal recorded when the signature was asked; the job signs only those bytes. The signed PDF is
     a document of the core too, derived from the original (``signed_document_id``), kept and read
     with the original's record, never here. Nothing here holds a title, a patient or the content.
+
+    The first signature of a document prints a verification page (#98): the QR code of a permanent
+    public link of the core (``verification_link_id``) and a code, of which only a digest is kept
+    (``verification_code_digest``). The link hands the signed PDF to whoever types the code.
     """
 
     class Status(models.TextChoices):
@@ -194,6 +198,8 @@ class DocumentSignature(OrganizationRecord):
     signed_document_id = models.UUIDField(null=True, blank=True)
     signed_sha256 = models.CharField(max_length=64, blank=True)
     signed_at = models.DateTimeField(null=True, blank=True)
+    verification_link_id = models.UUIDField(null=True, blank=True)
+    verification_code_digest = models.CharField(max_length=64, blank=True)
     immutable_fields = (
         "vault_id",
         "certificate_id",

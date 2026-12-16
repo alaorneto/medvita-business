@@ -165,6 +165,34 @@ class _Failed(Exception):
         self.code = code
 
 
+def _verification(actor: Any, row: Any, certificate: Any, content: bytes) -> tuple[Any, str, Any]:
+    """The link, the code and what the page prints, for the first signature of a document (#98).
+
+    ``(None, "", None)`` for a document already signed, or when the core has no public address for
+    the organization (no ``SKELETON_PUBLIC_URL``): the signature is then made without the page.
+    """
+    from skeleton.service_api.public_links import PublicLinkService
+
+    from . import pades, verification
+
+    if pades.signed_before(content):
+        return None, "", None
+    link = PublicLinkService().issue(
+        actor=actor, scope=verification.SCOPE, table_key=verification.TABLE_KEY, record_id=row.sysid, expires_at=None
+    )
+    if not link.url:
+        PublicLinkService().revoke(actor=actor, link_id=link.sysid)
+        return None, "", None
+    code = verification.new_code()
+    printed = pades.Verification(
+        url=link.url,
+        code=code,
+        signer=certificate.subject_name,
+        signed_on=timezone.localtime(row.requested_at).strftime("%d/%m/%Y %H:%M"),
+    )
+    return link, code, printed
+
+
 def sign_document_job(*, actor: Any, signature_id: Any) -> None:
     """Sign the document of a ``DocumentSignature`` and keep the signed PDF in the core (#96).
 
@@ -174,13 +202,18 @@ def sign_document_job(*, actor: Any, signature_id: Any) -> None:
     the keeping run in a savepoint: a final failure undoes the use of the certificate and leaves
     the signature ``failed`` with the code; a transient one (the PSC unreachable) raises, the whole
     job is rolled back and the core tries again.
+
+    The first signature of a document prints the verification page (#98): a permanent public link
+    of the core, issued in the same savepoint, its QR code and a code, of which only the digest is
+    kept. The signed PDF is attached to the link. A failure undoes the link with the rest.
     """
     from django.db import transaction
 
     from skeleton.service_api import Conflict, NotFound
     from skeleton.service_api.documents import DocumentService
+    from skeleton.service_api.public_links import PublicLinkService
 
-    from . import pades
+    from . import pades, verification
     from .service_api import DOCUMENT_PURPOSE, SignatureService
 
     row = DocumentSignature.objects.select_for_update().filter(pk=signature_id).first()
@@ -202,8 +235,13 @@ def sign_document_job(*, actor: Any, signature_id: Any) -> None:
             certificate = Certificate.objects.get(pk=row.certificate_id)
             chain = SignatureService().certificate_chain(actor=actor, certificate_id=certificate.sysid)
             try:
+                link, code, printed = _verification(actor, row, certificate, content)
                 prepared = pades.prepare(
-                    content, certificate_pem=chain.certificate, chain_pems=chain.chain, when=row.requested_at
+                    content,
+                    certificate_pem=chain.certificate,
+                    chain_pems=chain.chain,
+                    when=row.requested_at,
+                    verification=printed,
                 )
             except pades.PadesError as error:
                 raise _Failed(error.code) from None
@@ -230,6 +268,12 @@ def sign_document_job(*, actor: Any, signature_id: Any) -> None:
             row.signature_use = SignatureUse.objects.get(
                 certificate=certificate, idempotency_key=f"document:{row.sysid}", position=0
             )
+            if link is not None and prepared.verified:
+                PublicLinkService().attach_document(actor=actor, link_id=link.sysid, document_id=derived.sysid)
+                row.verification_link_id = link.sysid
+                row.verification_code_digest = verification.code_digest(row.sysid, code)
+            elif link is not None:
+                PublicLinkService().revoke(actor=actor, link_id=link.sysid)
             row.signed_document_id = derived.sysid
             row.signed_sha256 = derived.sha256
             row.signed_at = timezone.now()

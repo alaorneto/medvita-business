@@ -112,7 +112,7 @@
       "med_signature"
     ],
     "leaves": [
-      "0004_record_infrastructure"
+      "0006_record_infrastructure"
     ]
   },
   "name": "Assinatura digital",
@@ -258,6 +258,17 @@
     "navigation": [],
     "outbound_hosts": [
       "pscsafeweb.safewebpss.com.br"
+    ],
+    "public_links": [
+      {
+        "label": "Verificação do documento assinado",
+        "permanent": true,
+        "query": [
+          "_format",
+          "_secretCode"
+        ],
+        "scope": "verify"
+      }
     ],
     "secret_fields": [
       {

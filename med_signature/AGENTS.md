@@ -34,6 +34,7 @@ O cofre de certificados ICP-Brasil: a conta do profissional no PSC (certificado 
 7. A autorização dura de 5 minutos a 12 horas, e a sua volta só é aceita do titular, uma vez. O token é apagado ao vencer, encerrar, falhar ou retirar a conta.
 8. O PDF assinado é um documento do núcleo derivado do original (`DocumentService.derive`), lido com a leitura do registro dele. Nenhuma tabela desta app guarda PDF, título ou dado do paciente.
 9. O `pades.py` não toca o banco: as corrotinas do pyHanko rodam fora de qualquer chamada ao ORM. A política (OID e hash do arquivo), os atributos e os filtros são os de `docs/adr.md`, conferidos por teste.
+10. A página de verificação (#98) só existe na primeira assinatura de um documento e mostra só o que o certificado e a assinatura dizem: nunca o paciente, o título ou o conteúdo. O código fica impresso no PDF; a app guarda só o SHA-256 dele, e o PDF só sai pelo documento anexado ao link do núcleo.
 
 ## Testes e especificação
 

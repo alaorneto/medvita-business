@@ -17,6 +17,11 @@ does in PAdES mode or here:
   preparation and the digest, through pyHanko's public steps, before any byte is written;
 - the first signature certifies the document with DocMDP ``P=2`` (the ITI validator's guide):
   forms and further signatures may be added, nothing else.
+
+The first signature can also print the verification (#98): a page appended after the last one, in
+the same update, on which the signature itself is drawn with the QR code of the verification link,
+the address, the code, the signer and the date. A later signature is invisible: under ``P=2`` no
+page may be added.
 """
 
 from __future__ import annotations
@@ -40,6 +45,42 @@ FILTER = "/PBAD_PAdES"
 # Room for the CMS in the PDF, as hexadecimal: the certificate, its chain and the RSA signature fit.
 BYTES_RESERVED = 32 * 1024
 FIELD_PREFIX = "Assinatura"
+# The verification page (#98): the signature's box at the top, inside the margins, in points.
+MARGIN = 56
+BOX_HEIGHT = 200
+STAMP_TEXT = (
+    "Assinado digitalmente com certificado ICP-Brasil\n"
+    "Assinatura PAdES, política AD-RB\n"
+    "Por: %(signer)s\n"
+    "Em: %(signed_on)s\n"
+    "\n"
+    "Confira pelo QR code ou no endereço\n"
+    "%(address_host)s\n"
+    "%(address_path)s\n"
+    "%(address_token)s\n"
+    "com o código %(code)s\n"
+    "\n"
+    "Validação oficial: validar.iti.gov.br"
+)
+# A longer name of the signer is cut, so the stamp keeps a readable size.
+SIGNER_LENGTH = 48
+
+
+@dataclass(frozen=True)
+class Verification:
+    """What the verification page of a first signature prints (#98).
+
+    ``url`` carries the link's token and ``code`` the secret the patient types: neither goes into
+    ``repr``, a log or an error.
+    """
+
+    url: str
+    code: str
+    signer: str
+    signed_on: str
+
+    def __repr__(self) -> str:
+        return "Verification(...)"
 
 
 class PadesError(Exception):
@@ -58,9 +99,11 @@ class Prepared:
     original_size: int
     field_name: str
     _state: tuple[Any, ...]
+    # The verification page was appended (#98): only the first signature of a document has one.
+    verified: bool = False
 
     def __repr__(self) -> str:
-        return f"Prepared(field_name={self.field_name!r}, original_size={self.original_size})"
+        return f"Prepared(field_name={self.field_name!r}, original_size={self.original_size}, verified={self.verified})"
 
 
 def _certificate(pem: str) -> asn1_x509.Certificate:
@@ -116,7 +159,60 @@ def _reader(content: bytes) -> Any:
     return reader
 
 
-async def _prepare(content: bytes, signing_cert: Any, others: list[Any], when: datetime) -> Prepared:
+def _media_box(writer: Any) -> tuple[float, float, float, float]:
+    """The last page's /MediaBox, inherited from the page tree when the page has none."""
+    page = writer.find_page_for_modification(-1)[0].get_object()
+    while page is not None:
+        page = page.get_object()
+        if "/MediaBox" in page:
+            return tuple(float(value) for value in page["/MediaBox"])
+        page = page.get("/Parent")
+    return (0.0, 0.0, 595.0, 842.0)  # A4, as the core prints
+
+
+def _address_lines(url: str) -> dict[str, str]:
+    """The link's address in three lines (origin, path, token): it fits no line of the box."""
+    origin, _, rest = url.partition("/l/")
+    path, _, token = rest.rstrip("/").rpartition("/")
+    return {"address_host": origin, "address_path": f"/l/{path}/", "address_token": f"{token}/"}
+
+
+def _verification_page(writer: Any, field_name: str, verification: Verification) -> tuple[Any, Any, dict]:
+    """Append the page and say where and how the signature is drawn on it."""
+    from pyhanko.pdf_utils import generic
+    from pyhanko.pdf_utils.text import TextBoxStyle
+    from pyhanko.sign import fields
+    from pyhanko.stamp import QRStampStyle
+
+    left, bottom, right, top = _media_box(writer)
+    page = generic.DictionaryObject(
+        {
+            generic.pdf_name("/Type"): generic.pdf_name("/Page"),
+            generic.pdf_name("/MediaBox"): generic.ArrayObject(
+                [generic.FloatObject(value) for value in (left, bottom, right, top)]
+            ),
+            generic.pdf_name("/Resources"): generic.DictionaryObject(),
+            generic.pdf_name("/Contents"): writer.add_object(generic.StreamObject(stream_data=b"")),
+        }
+    )
+    writer.insert_page(page)
+    count = writer.root["/Pages"]["/Count"]
+    box = (int(left + MARGIN), int(top - MARGIN - BOX_HEIGHT), int(right - MARGIN), int(top - MARGIN))
+    spec = fields.SigFieldSpec(field_name, on_page=count - 1, box=box)
+    style = QRStampStyle(stamp_text=STAMP_TEXT, border_width=1, text_box_style=TextBoxStyle(font_size=9))
+    params = {
+        "url": verification.url,
+        "signer": verification.signer[:SIGNER_LENGTH],
+        "signed_on": verification.signed_on,
+        "code": verification.code,
+        **_address_lines(verification.url),
+    }
+    return spec, style, params
+
+
+async def _prepare(
+    content: bytes, signing_cert: Any, others: list[Any], when: datetime, verification: Verification | None
+) -> Prepared:
     from pyhanko.pdf_utils import generic
     from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
     from pyhanko.sign import fields, signers
@@ -136,13 +232,18 @@ async def _prepare(content: bytes, signing_cert: Any, others: list[Any], when: d
         docmdp_permissions=fields.MDPPerm.FILL_FORMS,
         cades_signed_attr_spec=_policy(),
     )
-    pdf_signer = signers.PdfSigner(meta, signer=placeholder)
     writer = IncrementalPdfFileWriter(io.BytesIO(content), strict=False)
+    spec = style = params = None
+    if verification is not None and not existing:
+        spec, style, params = _verification_page(writer, field_name, verification)
+    pdf_signer = signers.PdfSigner(meta, signer=placeholder, stamp_style=style, new_field_spec=spec)
     session = pdf_signer.init_signing_session(writer)
     # /M is the moment the professional asked for the signature, not the job's.
     session.system_time = when
     validation = await session.perform_presign_validation(writer)
-    tbs = session.prepare_tbs_document(validation_info=validation, bytes_reserved=BYTES_RESERVED)
+    tbs = session.prepare_tbs_document(
+        validation_info=validation, bytes_reserved=BYTES_RESERVED, appearance_text_params=params
+    )
     signature = None
     for reference in writer.root["/AcroForm"]["/Fields"]:
         found = reference.get_object()
@@ -163,20 +264,35 @@ async def _prepare(content: bytes, signing_cert: Any, others: list[Any], when: d
         original_size=len(content),
         field_name=field_name,
         _state=(prepared, tbs, output, attributes, registry, signing_cert),
+        verified=params is not None,
     )
 
 
-def prepare(content: bytes, *, certificate_pem: str, chain_pems: tuple[str, ...], when: datetime) -> Prepared:
+def signed_before(content: bytes) -> bool:
+    """Whether ``content`` already has a signature field: only the first signature prints a page."""
+    return bool(_signature_fields(_reader(content)))
+
+
+def prepare(
+    content: bytes,
+    *,
+    certificate_pem: str,
+    chain_pems: tuple[str, ...],
+    when: datetime,
+    verification: Verification | None = None,
+) -> Prepared:
     """Write the signature dictionary of ``content`` as an incremental update: the digest to sign.
 
     ``certificate_pem`` is the signer's certificate and ``chain_pems`` the authorities above it,
-    embedded in the CMS for the validator. ``PadesError``: ``not_pdf`` or ``encrypted``.
+    embedded in the CMS for the validator. With ``verification`` and no signature yet, the update
+    appends the verification page and draws the signature on it (``Prepared.verified``).
+    ``PadesError``: ``not_pdf`` or ``encrypted``.
     """
     if not isinstance(content, bytes) or not content.startswith(b"%PDF-"):
         raise PadesError("not_pdf")
     signing_cert = _certificate(certificate_pem)
     others = [_certificate(item) for item in chain_pems]
-    return asyncio.run(_prepare(content, signing_cert, others, when))
+    return asyncio.run(_prepare(content, signing_cert, others, when, verification))
 
 
 async def _finish(prepared: Prepared, signature: bytes) -> bytes:
