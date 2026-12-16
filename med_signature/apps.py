@@ -20,7 +20,7 @@ class MedSignatureConfig(AppConfig):
         from skeleton.system.registry import TableSpec, register
 
         from .integration import register_all
-        from .models import Authorization, Certificate, SignatureUse, SignatureVault
+        from .models import Authorization, Certificate, DocumentSignature, SignatureUse, SignatureVault
 
         register_app(AppManifest.from_json(Path(self.path) / "manifest.json", app_config=self))
         register(
@@ -78,6 +78,16 @@ class MedSignatureConfig(AppConfig):
                 model=SignatureUse,
                 description=gettext_lazy("Cada resumo assinado: quem pediu, com qual certificado e para quê."),
                 read_fields=("vault", "certificate", "requested_by", "caller_app", "purpose", "digest"),
+                access_parent="vault",
+            )
+        )
+        register(
+            TableSpec(
+                model=DocumentSignature,
+                description=gettext_lazy(
+                    "Assinaturas de documentos do núcleo: quem pediu, o resumo do original e o documento assinado."
+                ),
+                read_fields=("vault", "certificate", "requested_by", "status", "requested_at", "signed_at", "error"),
                 access_parent="vault",
             )
         )

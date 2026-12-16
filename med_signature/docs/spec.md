@@ -4,7 +4,7 @@ O cofre de certificados ICP-Brasil da organização: o profissional assina pelo 
 
 ## Contract
 
-**Dependências.** Pacientes (o assistente de configuração e a página da clínica) e Prontuário (que vai assinar o PDF do atendimento, #96). Todas pelo `service_api`.
+**Dependências.** Pacientes (o assistente de configuração e a página da clínica) e Prontuário (o laudo, o primeiro documento com PDF no núcleo). Todas pelo `service_api`. Do núcleo, o `DocumentService` (`get`, `content` e `derive`, desde a v0.31.0) para assinar os documentos dele (#96).
 
 **Bibliotecas.** O `cryptography` (Apache-2.0 ou BSD-3-Clause), que lê o PKCS#12, confere a cadeia e assina com o A1, é o que o núcleo instala: o `django-skeleton` exige `cryptography>=51.0.0`. A app não o declara em `python_dependencies` nem traz cópia própria, para não disputar a versão com a do núcleo (#167). Um teste confere que o núcleo ainda o exige e que nenhuma outra app o usa fora dos testes.
 
@@ -25,6 +25,7 @@ O pacote instala em qualquer alvo. O `lxml`, o `certifi` e o `idna` que o pyHank
   Nunca guarda o CPF, nem no nome do titular, de onde sai o `:CPF` que a ICP-Brasil escreve no e-CPF; o CNPJ do A1 fica só no nome, como a autoridade o escreve. Guarda o `.pfx` e a senha muito menos.
 - `Authorization`: uma autorização do profissional no PSC (`signature_session`). O `state` é guardado só como hash. O verificador PKCE, o endereço do PSC, o código e o token ficam em `AppSecretField`, e cada um é apagado quando deixa de servir. Duração de 5 minutos a 12 horas.
 - `SignatureUse`: cada resumo assinado, imutável. Guarda o certificado, a autorização, quem pediu, a app que chamou, a finalidade, a chave de idempotência, a posição, o resumo e a assinatura.
+- `DocumentSignature`: a assinatura de um documento do núcleo (#96). Guarda o documento original, o SHA-256 que o selo dele gravou, o certificado, quem pediu, a situação, o motivo de falha em código, o `SignatureUse` e o documento assinado (um documento do núcleo) com o SHA-256 dele. Nunca guarda título, paciente nem conteúdo.
 
 **Autorização no PSC.** Pela API padrão do DOC-ICP-17.01 § 6.4, num cliente único (`backends/standard.py`); cada PSC é um backend (`backends/safeid.py`).
 
@@ -46,6 +47,23 @@ Recusa no PSC, CPF diferente, certificado vencido ou de pessoa jurídica deixam 
 - **A1 da clínica:** só o sistema (`actor=None`), num job de uma app de `A1_APPS` (hoje só a NFS-e). A app que chama é lida da pilha de chamadas, nunca de um argumento. A chave é decifrada só na memória do job.
 - Toda assinatura é conferida contra o certificado antes de ser devolvida.
 - Cada resumo vira uma `SignatureUse`, e cada chamada conta no medidor `med_signature.signature`. A mesma chave com os mesmos resumos devolve as mesmas assinaturas, sem nova chamada ao PSC.
+
+**Assinatura de documento (#96).** O profissional assina com o próprio certificado em nuvem qualquer documento disponível do núcleo que ele lê (`sign_document`):
+
+1. A chamada confere o titular, a leitura do documento (`DocumentService.get`), o documento `available`, o certificado válido e a sessão viva no PSC, grava a `DocumentSignature` pendente com o SHA-256 do selo e põe o job `med_signature.sign_document` na fila.
+2. O job roda como o profissional, e o núcleo confere de novo a leitura dele. Ele lê o PDF selado (`DocumentService.content`) e confere o SHA-256 com o do pedido.
+3. O pyHanko (`pades.py`) monta a atualização incremental e os atributos assinados, fora do banco. O `sign_digests` assina o resumo no PSC (finalidade `med_signature.document`), e o pyHanko fecha o CMS.
+4. O `DocumentService.derive` grava o PDF assinado como documento do núcleo derivado do original: o mesmo registro, a mesma leitura e a etiqueta "Assinado digitalmente". A assinatura passa a `signed`.
+
+O PDF segue a política PAdES AD-RB v1.3 da ICP-Brasil (`2.16.76.1.7.1.11.1.3`, com o hash do arquivo da política):
+
+- os atributos assinados são só os quatro que ela exige, sem `signingTime`;
+- o dicionário leva `/Filter /PBAD_PAdES` e `/SubFilter /PBAD.PAdES`;
+- a primeira assinatura certifica com DocMDP `P=2`; outra assinatura sobre o PDF assinado só assina.
+
+As decisões estão em [adr.md](adr.md#2-o-pdf-assinado-de-um-documento-do-núcleo-96).
+
+Uma falha definitiva deixa a assinatura `failed` com o código e desfaz o uso do certificado: sessão recusada pelo PSC (`authorization_required`), certificado vencido ou inativo, PDF que não confere mais com o selo (`document_changed`), documento indisponível ou cota esgotada. O PSC fora do ar faz o núcleo tentar o job de novo. A varredura encerra (`timed_out`) a assinatura que passou de uma hora pendente.
 
 **A1 da clínica.** O administrador envia o `.pfx` e a senha em **Configurações › Assinatura digital**. A app abre o PKCS#12 e confere:
 
@@ -79,7 +97,7 @@ Nada é apagado fisicamente.
 
 - `register_setup_step("med_signature.vault", ordem 70)`.
 - O encaixe `skeleton.user_menu`, com a "Assinatura digital" no menu da conta para quem lê o cofre.
-- Os jobs `med_signature.prepare_authorization`, `med_signature.exchange_authorization` e `med_signature.sweep` (periódico, a cada hora).
+- Os jobs `med_signature.prepare_authorization`, `med_signature.exchange_authorization`, `med_signature.sign_document` (como o profissional) e `med_signature.sweep` (periódico, a cada hora).
 - O medidor `med_signature.signature` e o tipo de notificação `med_signature.certificate_expiring`.
 - No manifesto: o host `pscsafeweb.safewebpss.com.br`, os segredos da instância `safeid_client_id` e `safeid_client_secret` e a tela de administração "Assinatura digital".
 
@@ -102,5 +120,11 @@ Nada é apagado fisicamente.
   - Um e-CNPJ válido com a senha certa é aceito, com a cadeia. O novo retira o anterior e apaga a chave dele.
   - São recusados com o motivo: senha errada, arquivo inválido, certificado de pessoa física, vencido ou com cadeia quebrada.
   - Nenhuma tela ou API devolve a chave, o arquivo nem a senha. Quem só lê o cofre não vê o A1.
+- **Assinatura de documento.**
+  - O titular com sessão viva assina o PDF do laudo, e o PDF assinado fica no registro do laudo, com a etiqueta e o link para o original, lido por quem lê o laudo.
+  - O PDF assinado começa com os bytes do original, passa no pyHanko com a AC de teste (íntegro, válido, confiável, cobrindo o arquivo) e traz a política, os dois filtros e só os quatro atributos. Um byte alterado depois da assinatura a quebra.
+  - Outra pessoa, quem não lê o documento, outra organização e o A1 da clínica não pedem a assinatura. Sem sessão viva, ela é recusada e nada é gravado.
+  - O PSC que recusa o token, o PDF que não confere com o selo e a assinatura esquecida deixam `failed` com o código, sem documento derivado nem uso do certificado. O PSC fora do ar é tentado de novo.
+  - Uma segunda assinatura sobre o PDF assinado guarda as duas.
 - **Varredura.** O token vencido é apagado, a autorização esquecida é encerrada e o aviso de vencimento sai uma vez por certificado.
 - O CI nunca chama um PSC: os testes usam um dublê de backend com uma AC de teste e o `outbound_double` do núcleo.

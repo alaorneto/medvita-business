@@ -105,6 +105,22 @@ def issue(
     )
     if names:
         builder = builder.add_extension(x509.SubjectAlternativeName(names), critical=False)
+    # The key usage of an ICP-Brasil end-entity certificate (DOC-ICP-04): the PAdES validator requires
+    # non-repudiation of a signer's certificate.
+    builder = builder.add_extension(
+        x509.KeyUsage(
+            digital_signature=True,
+            content_commitment=True,
+            key_encipherment=True,
+            data_encipherment=False,
+            key_agreement=False,
+            key_cert_sign=False,
+            crl_sign=False,
+            encipher_only=False,
+            decipher_only=False,
+        ),
+        critical=True,
+    )
     return key, builder.sign(issuer_key, hashes.SHA256())
 
 

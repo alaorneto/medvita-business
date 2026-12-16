@@ -4,7 +4,7 @@ Regras do repositório: [`../AGENTS.md`](../AGENTS.md), e por ele as do núcleo 
 
 ## Propósito e limites
 
-O cofre de certificados ICP-Brasil: a conta do profissional no PSC (certificado em nuvem) e o A1 do CNPJ da clínica, para a NFS-e. Assina resumos SHA-256 para as outras apps, pelo `service_api`.
+O cofre de certificados ICP-Brasil: a conta do profissional no PSC (certificado em nuvem) e o A1 do CNPJ da clínica, para a NFS-e. Assina resumos SHA-256 para as outras apps, pelo `service_api`, e assina em PAdES AD-RB os documentos do núcleo, guardando o PDF assinado no próprio núcleo (#96).
 
 **Não faz:**
 
@@ -20,7 +20,8 @@ O cofre de certificados ICP-Brasil: a conta do profissional no PSC (certificado 
 - **Derivadas:**
   - `Certificate`, sem CPF nem CNPJ, com a chave do A1 num `AppSecretField`;
   - `Authorization`, com o `state` só em hash e os segredos cifrados;
-  - `SignatureUse`, imutável.
+  - `SignatureUse`, imutável;
+  - `DocumentSignature`, com só identificadores, hashes e códigos.
 
 ## Invariantes
 
@@ -31,6 +32,8 @@ O cofre de certificados ICP-Brasil: a conta do profissional no PSC (certificado 
 5. O PSC só é chamado por um backend de `backends/`, num job, pelo `OutboundService`. Os testes usam `backends.override` ou `outbound_double`, e o CI nunca chama um PSC.
 6. O `client_id` e o `client_secret` de cada PSC são segredos da instância, lidos só num job. O `login_hint` não é enviado, para o CPF não ir numa URL.
 7. A autorização dura de 5 minutos a 12 horas, e a sua volta só é aceita do titular, uma vez. O token é apagado ao vencer, encerrar, falhar ou retirar a conta.
+8. O PDF assinado é um documento do núcleo derivado do original (`DocumentService.derive`), lido com a leitura do registro dele. Nenhuma tabela desta app guarda PDF, título ou dado do paciente.
+9. O `pades.py` não toca o banco: as corrotinas do pyHanko rodam fora de qualquer chamada ao ORM. A política (OID e hash do arquivo), os atributos e os filtros são os de `docs/adr.md`, conferidos por teste.
 
 ## Testes e especificação
 

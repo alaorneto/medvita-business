@@ -137,7 +137,7 @@ O `service_api` da Assinatura digital oferece às outras apps:
 | `sign_digests(*, actor, certificate_id, digests, purpose, idempotency_key)` | Assina hashes SHA-256 (até 50 por chamada). Pela PF, só o titular com sessão viva; pelo A1, só o sistema em job de app autorizada. Grava cada uso na auditoria |
 | `certificate_chain(*, actor, certificate_id)` | O certificado e a cadeia, para montar o PAdES |
 
-- O PAdES em si (montar os atributos, embutir a assinatura) fica numa função do `service_api` que usa `sign_digests`. A Prescrição e o laudo chamam essa função, e nenhuma app lê o certificado.
+- O PAdES em si (montar os atributos, embutir a assinatura) fica numa função do `service_api` que usa `sign_digests`. A Prescrição e o laudo chamam essa função, e nenhuma app lê o certificado. Ela é o `sign_document` da decisão 2.
 - O backend de cada PSC é um módulo da app (`backends/`), e o teste usa um dublê que assina com uma AC de teste. O CI nunca chama um PSC.
 
 ### Fora desta decisão
@@ -164,3 +164,35 @@ O `service_api` da Assinatura digital oferece às outras apps:
   - a aderência do VIDaaS e do RemoteID à API padrão.
 
   Cada um é conferido na issue que o usa.
+
+## 2. O PDF assinado de um documento do núcleo (#96)
+
+Decisões do responsável em 15/12/2026 (#96) e do levantamento da política, registradas na issue.
+
+### Context
+
+- O núcleo gera o PDF de um documento do registro (`DocumentService`), lido com a leitura do registro. No Medvita Core v0.16, só o laudo tem PDF (`issue_report_pdf`); o atendimento, a receita e o atestado ainda não.
+- O PDF assinado é dado de saúde. Guardado num anexo de uma tabela desta app, ele seria lido por quem lê o cofre, e não por quem lê o prontuário.
+- A política vigente da LPA PAdES do ITI é a AD-RB v1.3 (`2.16.76.1.7.1.11.1.3`). A v1.2 foi revogada em 23/07/2025, e a lista vale até 01/01/2027.
+
+### Decision
+
+- **O PDF assinado fica no núcleo**, como documento derivado do original: o mesmo registro, a mesma leitura, a etiqueta "Assinado digitalmente" e o link para o original (`DocumentService.derive`, alaorneto/skeleton#1394). O núcleo só aceita uma atualização incremental: o PDF assinado começa com os bytes selados do original.
+- **Qualquer documento do núcleo que o profissional lê** pode ser assinado com o certificado dele em nuvem (`sign_document`). O encaixe em cada tela fica para quando houver PDF dela (o laudo é a #160).
+- **O registro da assinatura** (`DocumentSignature`) guarda só identificadores, o SHA-256 do selo do original e o do PDF assinado, a situação e o motivo em código. Ele não guarda título, paciente nem conteúdo.
+- **A política AD-RB v1.3**, com o SHA-256 do arquivo dela (`23da544a…ace54dd`, igual ao da LPA e ao do arquivo baixado):
+  - atributos assinados: só content-type, message-digest, signing-certificate-v2 e signature-policy-identifier. O `signingTime` fica fora, e nenhum atributo não assinado é exigido;
+  - dicionário da assinatura: `/Filter /PBAD_PAdES` e `/SubFilter /PBAD.PAdES`, como exige a extensão `br-ext-mandatedPdfSigDicEntries` (`2.16.76.1.8.1`) da política e a tabela A.18 do DOC-ICP-15.03 v8.0. O pyHanko escreve o `/SubFilter`; o `/Filter` é trocado entre a preparação e o resumo, pelas etapas públicas do pyHanko;
+  - DocMDP `P=2` na primeira assinatura, pela `/Reference` com `/TransformMethod /DocMDP`, como recomenda o guia do Validar. Uma segunda assinatura sobre o PDF assinado só assina.
+- **A assinatura é interrompida, num job que roda como o profissional.** O pyHanko prepara a atualização e os atributos fora do banco, o `sign_digests` assina o resumo no PSC e o pyHanko fecha o CMS. Uma falha definitiva (sessão recusada, certificado vencido, PDF diferente do selo, cota) deixa a assinatura `failed` com o código e desfaz o uso do certificado. Uma falha passageira do PSC desfaz o job inteiro, e o núcleo tenta de novo.
+
+### Fora desta decisão
+
+- Os OIDs de saúde (CRM e tipo de documento, do guia do Validar): nenhuma fonte oficial diz onde ficam no PDF. Ficam para a homologação no Validar.
+- Carimbo do tempo e as políticas AD-RT, AD-RC e AD-RA.
+- O A1 da clínica, que só assina para a NFS-e.
+
+### Consequences
+
+- O PDF assinado passa no pyHanko com a AC de teste: íntegro, válido, confiável, cobrindo o arquivo inteiro, com a política e os dois nomes de filtro. O resultado no `validar.staging.iti.br` e a leitura do `/Filter /PBAD_PAdES` por leitores comuns (Adobe Reader) só a homologação confere.
+- A próxima versão da LPA (depois de 01/01/2027) pode trocar a política: o OID e o hash ficam em `pades.py`, conferidos por teste.

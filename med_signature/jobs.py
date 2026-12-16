@@ -1,6 +1,7 @@
-"""The vault's jobs: preparing the PSC's address, exchanging the code, and the hourly sweep.
+"""The vault's jobs: preparing the PSC's address, exchanging the code, signing a document, and the hourly sweep.
 
-They run in ``system_context`` of the organization: the platform's client id and secret are
+The signature of a document runs as the professional who asked it (``run_as="actor"``), so every
+read and write in the core checks their reading again. The others run in ``system_context`` of the organization: the platform's client id and secret are
 instance secrets, read only there, and ``OutboundService`` refuses a request. A transient failure
 of the PSC raises ``PscError`` (only its code is the message) and the core tries again; any other
 leaves the authorization ``failed`` with the code. Nothing here logs a token, a code or a CPF.
@@ -17,10 +18,14 @@ from typing import Any
 from django.utils import timezone
 
 from . import backends, certificates
-from .models import Authorization, Certificate
+from .models import Authorization, Certificate, DocumentSignature, SignatureUse
 
 # An authorization still waiting after this is closed by the sweep (the PSC's code is short-lived).
 WAIT_LIMIT = timedelta(hours=1)
+# A signature of a document still pending after this is closed by the sweep (the job gave up).
+SIGN_LIMIT = timedelta(hours=1)
+# The label of the signed PDF in the core, on the record's documents.
+SIGNED_LABEL = "Assinado digitalmente"
 SWEEP_JOB = "med_signature.sweep"
 EXPIRY_TYPE = "med_signature.certificate_expiring"
 
@@ -141,6 +146,101 @@ def exchange_job(*, authorization_id: Any) -> None:
     row.save()
 
 
+# What makes a signature fail for good, as the code kept on it; anything else is tried again.
+FINAL_CONFLICTS = frozenset(
+    {
+        "authorization_required",
+        "certificate_expired",
+        "certificate_inactive",
+        "certificate_not_yet_valid",
+        "document_changed",
+        "quota_exceeded",
+    }
+)
+
+
+class _Failed(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def sign_document_job(*, actor: Any, signature_id: Any) -> None:
+    """Sign the document of a ``DocumentSignature`` and keep the signed PDF in the core (#96).
+
+    The PDF is the one the core sealed: its SHA-256 must still be the one the request saw. pyHanko
+    prepares the incremental update outside the database, ``sign_digests`` signs its digest at the
+    PSC, and ``DocumentService.derive`` keeps the result on the original's record. The signing and
+    the keeping run in a savepoint: a final failure undoes the use of the certificate and leaves
+    the signature ``failed`` with the code; a transient one (the PSC unreachable) raises, the whole
+    job is rolled back and the core tries again.
+    """
+    from django.db import transaction
+
+    from skeleton.service_api import Conflict, NotFound
+    from skeleton.service_api.documents import DocumentService
+
+    from . import pades
+    from .service_api import DOCUMENT_PURPOSE, SignatureService
+
+    row = DocumentSignature.objects.select_for_update().filter(pk=signature_id).first()
+    if row is None or row.status != DocumentSignature.Status.PENDING or row.requested_by != actor.pk:
+        return
+    documents = DocumentService()
+    try:
+        with transaction.atomic():
+            try:
+                content = documents.content(actor=actor, document_id=row.document_id)
+            except NotFound:
+                raise _Failed("document_unavailable") from None
+            except Conflict as error:
+                raise _Failed(
+                    "document_changed" if error.code == "document_changed" else "document_unavailable"
+                ) from None
+            if certificates.sha256_hex(content) != row.original_sha256:
+                raise _Failed("document_changed")
+            certificate = Certificate.objects.get(pk=row.certificate_id)
+            chain = SignatureService().certificate_chain(actor=actor, certificate_id=certificate.sysid)
+            try:
+                prepared = pades.prepare(
+                    content, certificate_pem=chain.certificate, chain_pems=chain.chain, when=row.requested_at
+                )
+            except pades.PadesError as error:
+                raise _Failed(error.code) from None
+            try:
+                (signed_digest,) = SignatureService().sign_digests(
+                    actor=actor,
+                    certificate_id=certificate.sysid,
+                    digests=(prepared.digest.hex(),),
+                    purpose=DOCUMENT_PURPOSE,
+                    idempotency_key=f"document:{row.sysid}",
+                )
+                signed = pades.finish(prepared, signed_digest.signature)
+                derived = documents.derive(
+                    actor=actor,
+                    document_id=row.document_id,
+                    content=signed,
+                    label=SIGNED_LABEL,
+                    idempotency_key=f"med_signature:{row.sysid}",
+                )
+            except Conflict as error:
+                if error.code in FINAL_CONFLICTS:
+                    raise _Failed(error.code) from None
+                raise
+            row.signature_use = SignatureUse.objects.get(
+                certificate=certificate, idempotency_key=f"document:{row.sysid}", position=0
+            )
+            row.signed_document_id = derived.sysid
+            row.signed_sha256 = derived.sha256
+            row.signed_at = timezone.now()
+            row.status = DocumentSignature.Status.SIGNED
+            row.save()
+    except _Failed as failure:
+        row.status = DocumentSignature.Status.FAILED
+        row.error = failure.code[:40]
+        row.save()
+
+
 def sweep_job() -> None:
     """Every hour: erase the tokens of authorizations past their time, close the ones left waiting, warn of expiry.
 
@@ -155,6 +255,13 @@ def sweep_job() -> None:
     waiting = (Authorization.Status.PREPARING, Authorization.Status.PENDING, Authorization.Status.EXCHANGING)
     for row in Authorization.objects.filter(status__in=waiting, requested_at__lte=now - WAIT_LIMIT):
         _fail(row, "timed_out")
+    pending = DocumentSignature.objects.filter(
+        status=DocumentSignature.Status.PENDING, requested_at__lte=now - SIGN_LIMIT
+    )
+    for signature in pending:
+        signature.status = DocumentSignature.Status.FAILED
+        signature.error = "timed_out"
+        signature.save()
     expiring = Certificate.objects.filter(
         status=Certificate.Status.ACTIVE,
         expiry_notified_at__isnull=True,

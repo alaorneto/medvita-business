@@ -61,7 +61,7 @@ def register_jobs() -> None:
     from skeleton.service_api.billing import register_usage_meter
 
     from . import jobs
-    from .service_api import EXCHANGE_JOB, METER, PREPARE_JOB
+    from .service_api import EXCHANGE_JOB, METER, PREPARE_JOB, SIGN_DOCUMENT_JOB
 
     register_job_type(
         JobType(
@@ -83,6 +83,17 @@ def register_jobs() -> None:
             owner_app=APP_LABEL,
             max_attempts=4,
             backoff=5.0,
+        )
+    )
+    register_job_type(
+        JobType(
+            code=SIGN_DOCUMENT_JOB,
+            handler=jobs.sign_document_job,
+            payload_schema={"signature_id": "uuid"},
+            run_as="actor",
+            owner_app=APP_LABEL,
+            max_attempts=4,
+            backoff=10.0,
         )
     )
     register_job_type(JobType(code=jobs.SWEEP_JOB, handler=jobs.sweep_job, run_as="system", owner_app=APP_LABEL))

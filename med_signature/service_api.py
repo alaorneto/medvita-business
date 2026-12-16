@@ -42,13 +42,16 @@ from skeleton.service_api import (
 )
 
 from . import backends, certificates
-from .models import Authorization, Certificate, SignatureUse, SignatureVault
+from .models import Authorization, Certificate, DocumentSignature, SignatureUse, SignatureVault
 
 APP_LABEL = "med_signature"
 VAULT_TABLE = "med_signature.signaturevault"
 METER = "med_signature.signature"
 PREPARE_JOB = "med_signature.prepare_authorization"
 EXCHANGE_JOB = "med_signature.exchange_authorization"
+SIGN_DOCUMENT_JOB = "med_signature.sign_document"
+# The purpose of the digest of a document signature, in the audit and on the PSC's screen.
+DOCUMENT_PURPOSE = "med_signature.document"
 # The apps whose jobs may sign with the clinic's A1 (``docs/adr.md``): the NFS-e (#9).
 A1_APPS = frozenset({"med_nfse"})
 MAX_DIGESTS = 50
@@ -124,6 +127,27 @@ class SignedDigest:
 
     digest: str
     signature: str
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentSignatureInfo:
+    """A signature of a document of the core (#96): ``signed_document_id`` is the core's derived PDF.
+
+    ``status`` is ``pending`` while the job signs, then ``signed`` or ``failed`` (``error`` is a code:
+    ``authorization_required``, ``certificate_expired``, ``certificate_inactive``, ``document_changed``,
+    ``document_unavailable``, ``quota_exceeded``, ``not_pdf`` or ``timed_out``).
+    """
+
+    sysid: UUID
+    document_id: UUID
+    certificate_id: UUID
+    requested_by: UUID
+    status: str
+    error: str
+    signed_document_id: UUID | None
+    requested_at: datetime
+    signed_at: datetime | None
+    revision: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,6 +357,28 @@ def _apply_facts(row: Certificate, found: certificates.CertificateFacts) -> None
     row.not_after = found.not_after
     row.certificate_pem = found.certificate_pem
     row.expiry_notified_at = None
+
+
+def document_signature_info(row: DocumentSignature) -> DocumentSignatureInfo:
+    return DocumentSignatureInfo(
+        sysid=row.sysid,
+        document_id=row.document_id,
+        certificate_id=row.certificate_id,
+        requested_by=row.requested_by,
+        status=row.status,
+        error=row.error,
+        signed_document_id=row.signed_document_id,
+        requested_at=row.requested_at,
+        signed_at=row.signed_at,
+        revision=row.revision,
+    )
+
+
+def readable_document(actor: Any, document_id: object) -> Any:
+    """The core's document the actor reads (``DocumentService.get``), or NotFound."""
+    from skeleton.service_api.documents import DocumentService
+
+    return DocumentService().get(actor=actor, document_id=as_uuid(document_id, field="document_id"))
 
 
 def _record_usage(actor: Any, key: str, quantity: int) -> None:
@@ -778,6 +824,87 @@ class SignatureService(ServiceAPI):
                 signature=signature,
             ).save()
         return tuple(SignedDigest(value, signature) for value, signature in zip(values, signatures, strict=True))
+
+    @service_method(read_only=False, since="0.1.0")
+    def sign_document(
+        self, *, actor: Any, certificate_id: UUID, document_id: UUID, idempotency_key: str
+    ) -> DocumentSignatureInfo:
+        """Ask the PAdES signature of a document of the core with the actor's certificate in the cloud.
+
+        A job, as the actor, reads the sealed PDF, signs it at the PSC (``sign_digests``) and keeps the
+        signed PDF as a document of the core derived from the original, on the same record.
+        Autorização: o titular do certificado em nuvem, que lê o documento (``DocumentService.get``).
+        Erros: NotFound para certificado ou documento que o ator não usa ou não lê; Forbidden para o A1
+        da clínica; InvalidInput para a chave; Conflict ``document_unavailable`` (documento ainda não
+        disponível), ``certificate_inactive``, ``certificate_expired``, ``authorization_required``
+        (sem sessão viva no PSC) ou ``idempotency_mismatch``.
+        Efeitos: uma ``DocumentSignature`` pendente e o job ``med_signature.sign_document``. A mesma
+        chave devolve a mesma assinatura.
+        """
+        key = _key(idempotency_key)
+        row = _certificate(actor, certificate_id)
+        if row.kind != Certificate.Kind.CLOUD:
+            raise Forbidden()
+        document = readable_document(actor, document_id)
+        done = DocumentSignature.objects.filter(requested_by=actor.pk, idempotency_key=key).first()
+        if done is not None:
+            if done.document_id != document.sysid or done.certificate_id != row.sysid:
+                raise Conflict("idempotency_mismatch")
+            return document_signature_info(done)
+        if document.state != "available" or not document.sha256:
+            raise Conflict("document_unavailable")
+        now = _now()
+        _usable(row, now)
+        if _live_authorization(row, now) is None:
+            raise Conflict("authorization_required")
+        signature = DocumentSignature(
+            organization_id=row.organization_id,
+            vault_id=row.vault_id,
+            certificate=row,
+            requested_by=actor.pk,
+            idempotency_key=key,
+            document_id=document.sysid,
+            original_sha256=document.sha256,
+            requested_at=now,
+        )
+        signature.save()
+        from skeleton.service_api.jobs import JobService
+
+        JobService().enqueue(
+            actor=actor,
+            job_type=SIGN_DOCUMENT_JOB,
+            payload=(("signature_id", str(signature.sysid)),),
+            idempotency_key=f"sign:{signature.sysid}",
+        )
+        return document_signature_info(signature)
+
+    @service_method(read_only=True, since="0.1.0")
+    def document_signature(self, *, actor: Any, signature_id: UUID) -> DocumentSignatureInfo:
+        """One signature the actor asked, to follow the job.
+
+        Autorização: só quem pediu.
+        Erros: NotFound.
+        """
+        identifier = as_uuid(signature_id, field="signature_id")
+        row = DocumentSignature.objects.filter(pk=identifier, requested_by=actor.pk).first()
+        if row is None:
+            raise NotFound()
+        return document_signature_info(row)
+
+    @service_method(read_only=True, since="0.1.0")
+    def document_signatures(self, *, actor: Any, document_id: UUID) -> tuple[DocumentSignatureInfo, ...]:
+        """The signatures of a document of the core, original or signed, most recent first.
+
+        Autorização: quem lê o documento (``DocumentService.get``).
+        Erros: NotFound para documento que o ator não lê.
+        """
+        from django.db.models import Q
+
+        document = readable_document(actor, document_id)
+        rows = DocumentSignature.objects.filter(
+            Q(document_id=document.sysid) | Q(signed_document_id=document.sysid)
+        ).order_by("-requested_at", "sysid")
+        return tuple(document_signature_info(row) for row in rows)
 
 
 def _sign_at_psc(row: Certificate, authorization: Authorization, values: tuple[str, ...], purpose: str) -> list[str]:

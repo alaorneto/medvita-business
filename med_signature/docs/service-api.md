@@ -19,6 +19,9 @@
 | `complete_authorization(*, actor, state, code, error) -> AuthorizationInfo` | A volta do PSC: grava o código e põe a troca na fila, ou encerra com `denied` |
 | `end_authorization(*, actor, authorization_id) -> AuthorizationInfo` | Encerra a sessão antes da hora e apaga o token |
 | `sign_digests(*, actor, certificate_id, digests, purpose, idempotency_key) -> tuple[SignedDigest, ...]` | Assina de 1 a 50 resumos SHA-256 em `RAW`. Pelo certificado em nuvem, só o titular com sessão viva; pelo A1, só o sistema, numa app de `A1_APPS`. Chame de um job |
+| `sign_document(*, actor, certificate_id, document_id, idempotency_key) -> DocumentSignatureInfo` | Pede a assinatura PAdES AD-RB de um documento do núcleo que o ator lê, com o certificado dele em nuvem e sessão viva (#96). Volta `pending`; um job, como o ator, assina no PSC e grava o PDF assinado como documento derivado do original, no mesmo registro |
+| `document_signature(*, actor, signature_id) -> DocumentSignatureInfo` | Uma assinatura que o ator pediu, para acompanhar o job |
+| `document_signatures(*, actor, document_id) -> tuple[DocumentSignatureInfo, ...]` | As assinaturas de um documento, original ou assinado, para quem o lê |
 
 ## DTOs
 
@@ -28,7 +31,8 @@ Todos são congelados, com datas em UTC:
 - `CertificateInfo`: tipo, PSC, situação, titular (usuário), nome do titular, emissor, série, impressão digital, validade, `expired` e `expiring` (30 dias), e `authorized_until` e `authorization_id` da sessão viva;
 - `AuthorizationInfo`;
 - `SignedDigest`: o resumo e a assinatura em Base64;
-- `CertificateChain`.
+- `CertificateChain`;
+- `DocumentSignatureInfo`: o documento original, o certificado, quem pediu, a situação (`pending`, `signed`, `failed`), o motivo em código, o documento assinado (`signed_document_id`, um documento do núcleo) e as datas.
 
 Nenhum traz a chave privada, o token, o código, o verificador, o `.pfx`, a senha nem o CPF. O CNPJ do A1 aparece só no nome do titular, como a autoridade o escreve.
 
@@ -36,7 +40,9 @@ Nenhum traz a chave privada, o token, o código, o verificador, o `.pfx`, a senh
 
 - `Conflict("authorization_required")`: o titular precisa autorizar no PSC de novo. A tela leva a `authorize_url`.
 - `Conflict("certificate_expired")`, `Conflict("certificate_inactive")`: o certificado não serve, por estar vencido, sem a primeira autorização ou retirado.
-- `Conflict("idempotency_mismatch")`: a mesma chave veio com outros resumos.
+- `Conflict("idempotency_mismatch")`: a mesma chave veio com outros resumos, ou com outro documento ou certificado.
+- `Conflict("document_unavailable")`: o documento do núcleo ainda não está disponível (o PDF não foi gerado).
+- Uma assinatura de documento que falha no job fica `failed`, com o código em `error`: `authorization_required`, `certificate_expired`, `certificate_inactive`, `document_changed` (o PDF não confere mais com o selo), `document_unavailable`, `quota_exceeded`, `not_pdf` ou `timed_out` (o job desistiu em uma hora).
 - `Unavailable`: o PSC não respondeu ou devolveu uma assinatura que não confere. O job tenta de novo.
 
 ## Pontos de extensão usados
@@ -44,13 +50,14 @@ Nenhum traz a chave privada, o token, o código, o verificador, o `.pfx`, a senh
 - **Núcleo:**
   - `OutboundService`, só para `pscsafeweb.safewebpss.com.br`, num job;
   - `AppSecretService` (`safeid_client_id` e `safeid_client_secret`, da instância) e `AppSecretField` (chave do A1, verificador, endereço do PSC, código e token);
-  - `JobService` e `register_periodic` (`med_signature.sweep`);
+  - `JobService` e `register_periodic` (`med_signature.sweep`), e o job `med_signature.sign_document`, que roda como o ator;
+  - `DocumentService.get`, `content` e `derive` (#96): a leitura do PDF selado e o PDF assinado guardado no registro do original;
   - `BillingService.record_usage` (medidor `med_signature.signature`);
   - `NotificationService` (`med_signature.certificate_expiring`);
   - o encaixe `skeleton.user_menu`.
 - **Medvita Core:** `register_setup_step("med_signature.vault", order 70)`, `PatientService.setup_flow` e `clinic_page`.
 
-A app ainda não publica eventos. O PAdES (#96) e a página de verificação (#98) chegam nos próximos itens do epic #93.
+A app ainda não publica eventos. A página de verificação (#98) chega num próximo item do epic #93.
 
 ## Histórico de versões
 

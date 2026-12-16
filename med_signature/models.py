@@ -165,3 +165,51 @@ class SignatureUse(OrganizationRecord):
             ),
         ]
         ordering = ("-created_at", "position", "sysid")
+
+
+class DocumentSignature(OrganizationRecord):
+    """A professional's PAdES signature of a document of the core (#96): asked, then made by a job.
+
+    ``document_id`` is the core's document (``DocumentService``) and ``original_sha256`` the SHA-256
+    its seal recorded when the signature was asked; the job signs only those bytes. The signed PDF is
+    a document of the core too, derived from the original (``signed_document_id``), kept and read
+    with the original's record, never here. Nothing here holds a title, a patient or the content.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", gettext_lazy("Assinando")
+        SIGNED = "signed", gettext_lazy("Assinado")
+        FAILED = "failed", gettext_lazy("Não assinado")
+
+    vault = models.ForeignKey(SignatureVault, on_delete=models.PROTECT, related_name="+")
+    certificate = models.ForeignKey(Certificate, on_delete=models.PROTECT, related_name="+")
+    requested_by = models.UUIDField()
+    idempotency_key = models.CharField(max_length=200)
+    document_id = models.UUIDField()
+    original_sha256 = models.CharField(max_length=64)
+    requested_at = models.DateTimeField()
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    error = models.CharField(max_length=40, blank=True)
+    signature_use = models.ForeignKey(SignatureUse, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    signed_document_id = models.UUIDField(null=True, blank=True)
+    signed_sha256 = models.CharField(max_length=64, blank=True)
+    signed_at = models.DateTimeField(null=True, blank=True)
+    immutable_fields = (
+        "vault_id",
+        "certificate_id",
+        "requested_by",
+        "idempotency_key",
+        "document_id",
+        "original_sha256",
+        "requested_at",
+    )
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "requested_by", "idempotency_key"),
+                name="med_signature_one_document_signature_per_key",
+            ),
+        ]
+        indexes = [models.Index(fields=("organization", "document_id"), name="med_signature_docsig_document")]
+        ordering = ("-requested_at", "sysid")
