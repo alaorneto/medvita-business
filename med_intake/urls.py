@@ -22,4 +22,6 @@ urlpatterns = [
     path("settings/forms/<uuid:form_id>/versions/<uuid:version_id>/", views.version, name="version"),
     path("settings/types/", views.type_link_add, name="type_link_add"),
     path("settings/types/<uuid:link_id>/", views.type_link, name="type_link"),
+    # "Enviar pré-consulta" of the appointment page (#173): the requests and the link of each.
+    path("appointments/<uuid:appointment_id>/send/", views.send, name="send"),
 ]

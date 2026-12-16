@@ -202,3 +202,17 @@ class TypeLinkEditForm(forms.Form):
     def __init__(self, *args: Any, forms_: Any = (), **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.fields["form"].choices = [(str(form.sysid), form.name) for form in forms_]
+
+
+class SendForm(forms.Form):
+    """The form to send for an appointment: buttons up to five forms, a list beyond."""
+
+    form = forms.ChoiceField(label=gettext_lazy("Formulário"))
+
+    def __init__(self, *args: Any, choices: list[tuple[str, str]] = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["form"].choices = list(choices)
+        if len(choices) <= 5:
+            self.fields["form"].widget = forms.RadioSelect(choices=list(choices))
+        if len(choices) == 1:
+            self.initial.setdefault("form", choices[0][0])

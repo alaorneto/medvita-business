@@ -7,15 +7,22 @@ version it was sent with, so an answer is always read with the questions it was 
 version never changes and is never deleted; deactivating a form only stops new requests.
 
 The link of an appointment type says which form the type's appointments get, and how many days
-before the start (#177 sends it). Nothing here is about a patient: the answers are #173's.
+before the start (#177 sends it).
+
+A request (#173) asks one patient to answer one version of a form before one appointment. The patient
+answers by a public link of the core, after typing the birth date: the request keeps only a keyed
+digest of it (``birth_check``) and the wrong attempts. What the patient typed before sending is the
+request's ``draft``, which the clinic never reads; sending creates the answer, sealed at once and
+never changed. A request is never deleted: cancelled, its draft is emptied and its link revoked.
 """
 
 from __future__ import annotations
 
 from django.db import models
 from django.db.models import Q
+from django.utils.translation import gettext_lazy
 
-from skeleton.common.models import OrganizationRecord, SecuredRecord
+from skeleton.common.models import OrganizationRecord, SealableMixin, SecuredRecord
 
 
 class IntakeCenter(SecuredRecord):
@@ -90,3 +97,60 @@ class AppointmentTypeForm(OrganizationRecord):
             ),
         ]
         ordering = ("appointment_type", "sysid")
+
+
+class IntakeRequest(OrganizationRecord):
+    """One patient asked to answer one version of a form before one appointment.
+
+    ``deadline`` is the appointment's start, moved when it is rescheduled: the page refuses after it.
+    ``link_id`` is the current public link (``None`` once answered, blocked or cancelled).
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", gettext_lazy("Pendente")
+        BLOCKED = "blocked", gettext_lazy("Bloqueado")
+        ANSWERED = "answered", gettext_lazy("Respondido")
+        REGISTRY_REVIEWED = "registry_reviewed", gettext_lazy("Cadastro revisado")
+        RECORD_REVIEWED = "record_reviewed", gettext_lazy("Prontuário revisado")
+        CANCELLED = "cancelled", gettext_lazy("Cancelado")
+
+    center = models.ForeignKey(IntakeCenter, on_delete=models.PROTECT, related_name="+")
+    appointment = models.ForeignKey("med_scheduling.Appointment", on_delete=models.PROTECT, related_name="+")
+    patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
+    form = models.ForeignKey(IntakeForm, on_delete=models.PROTECT, related_name="+")
+    version = models.ForeignKey(IntakeFormVersion, on_delete=models.PROTECT, related_name="+")
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    deadline = models.DateTimeField()
+    link_id = models.UUIDField(null=True, blank=True)
+    links_issued = models.PositiveSmallIntegerField(default=0)
+    # HMAC-SHA256 of the birth date, keyed by the server's secret and the request: never the date.
+    birth_check = models.CharField(max_length=64)
+    failed_attempts = models.PositiveSmallIntegerField(default=0)
+    # The patient's answers before sending, by question key; read only by the public page.
+    draft = models.JSONField(default=dict, blank=True)
+    answered_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    immutable_fields = ("center_id", "appointment_id", "patient_id", "form_id", "version_id")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("appointment", "form"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_intake_one_request_per_form",
+            ),
+            models.CheckConstraint(condition=Q(failed_attempts__lte=5), name="med_intake_attempts_limit"),
+        ]
+        ordering = ("-created_at", "sysid")
+
+
+class IntakeAnswer(SealableMixin, OrganizationRecord):
+    """What the patient sent, by question key, in the request's version: sealed when created."""
+
+    request = models.OneToOneField(IntakeRequest, on_delete=models.PROTECT, related_name="+")
+    answers = models.JSONField(default=dict)
+    immutable_fields = ("request_id",)
+    seal_fields = ("request", "answers")
+
+    class Meta(OrganizationRecord.Meta):
+        ordering = ("created_at", "sysid")

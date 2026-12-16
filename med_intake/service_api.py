@@ -8,13 +8,17 @@ private to who ran it and only lets groups read it). Without the read, nothing e
 A form's draft is a definition (``definition.py``); every change to it takes the form's
 ``expected_revision`` and refuses a definition the patient could not answer. Publishing freezes the
 draft in a new version, and versions never change: a request (#173) is answered with its version.
+
+A request (#173) asks the patient of an appointment to answer the published version of a form. Who
+reads the center, the appointment and the patient's registration makes one and sends it again; the
+patient answers by the public link (``public.py``), never through this class.
 """
 
 from __future__ import annotations
 
 import re
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -25,8 +29,8 @@ from django.utils.translation import gettext
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound, ServiceAPI, as_uuid, service_method
 
 from . import definition as spec
-from . import services
-from .models import AppointmentTypeForm, IntakeCenter, IntakeForm, IntakeFormVersion
+from . import requesting, services
+from .models import AppointmentTypeForm, IntakeCenter, IntakeForm, IntakeFormVersion, IntakeRequest
 
 APP_LABEL = "med_intake"
 CENTER_TABLE = "med_intake.intakecenter"
@@ -38,8 +42,10 @@ __all__ = [
     "FormDetail",
     "FormInfo",
     "IntakeService",
+    "IssuedRequest",
     "QuestionInfo",
     "QuestionInput",
+    "RequestInfo",
     "SectionInfo",
     "TypeFormInfo",
     "VersionDetail",
@@ -140,6 +146,39 @@ class TypeFormInfo:
     days_before: int
     is_active: bool
     revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class RequestInfo:
+    """A request: ``status`` is ``pending``, ``blocked``, ``answered``, ``registry_reviewed``,
+    ``record_reviewed``, ``cancelled`` or ``expired`` (open past the appointment's start).
+
+    Never the answers, the draft nor the birth date: those are not the request's to show.
+    """
+
+    sysid: UUID
+    appointment_id: UUID
+    patient_id: UUID
+    form_id: UUID
+    form_name: str
+    version_number: int
+    status: str
+    deadline: datetime
+    failed_attempts: int
+    links_issued: int
+    answered_at: datetime | None
+    cancelled_at: datetime | None
+    created_at: datetime
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class IssuedRequest:
+    """A request with its new link: ``url`` exists only in this answer and is never stored."""
+
+    request: RequestInfo
+    url: str = field(repr=False)
+    link_expires_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -785,6 +824,168 @@ class IntakeService(ServiceAPI):
         row.form, row.days_before, row.is_active = form, _days(days_before), is_active
         row.save()
         return type_form_info(row)
+
+    # ------------------------------------------------------------------------- requests (#173)
+
+    @service_method(read_only=True, since="0.1.0")
+    def sendable_forms(self, *, actor: Any) -> tuple[FormInfo, ...]:
+        """The forms a request may use: active and published, by name.
+
+        Autorização: leitura da central.
+        Erros: NotFound sem a leitura.
+        Efeitos: nenhum.
+        """
+        _center(actor)
+        rows = _rows(IntakeForm, actor).filter(is_active=True, published_version__gte=1).order_by("name", "sysid")
+        return tuple(form_info(row) for row in rows)
+
+    @service_method(read_only=True, since="0.1.0")
+    def appointment_requests(self, *, actor: Any, appointment_id: UUID) -> tuple[RequestInfo, ...]:
+        """The requests of an appointment, the oldest first.
+
+        Autorização: leitura da central e da consulta.
+        Erros: NotFound sem uma delas, ou para consulta inexistente ou de outra organização.
+        Efeitos: nenhum.
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+
+        pk = as_uuid(appointment_id, field="appointment_id")
+        _center(actor)
+        SchedulingService().appointment(actor=actor, appointment_id=pk)
+        rows = _rows(IntakeRequest, actor).filter(appointment_id=pk).select_related("form", "version")
+        return tuple(request_info(row) for row in rows.order_by("created_at", "sysid"))
+
+    @service_method(read_only=True, since="0.1.0")
+    def patient_requests(self, *, actor: Any, patient_id: UUID) -> tuple[RequestInfo, ...]:
+        """The requests of a patient, the newest first.
+
+        Autorização: leitura da central e do cadastro do paciente.
+        Erros: NotFound sem uma delas.
+        Efeitos: nenhum.
+        """
+        from applications.med_patients.service_api import PatientService
+
+        pk = as_uuid(patient_id, field="patient_id")
+        _center(actor)
+        PatientService().summary(actor=actor, patient_id=pk)
+        rows = _rows(IntakeRequest, actor).filter(patient_id=pk).select_related("form", "version")
+        return tuple(request_info(row) for row in rows.order_by("-created_at", "sysid"))
+
+    @service_method(read_only=False, since="0.1.0")
+    def request_form(self, *, actor: Any, appointment_id: UUID, form_id: UUID, idempotency_key: str) -> IssuedRequest:
+        """Ask the appointment's patient to answer the form's published version; the new link comes only here.
+
+        The request lasts until the appointment starts. The link's token is never kept, so the same
+        ``idempotency_key`` again is ``Conflict("request_exists")``, as is a second request of the
+        same form for the same appointment: that one is sent again by ``resend``.
+
+        Autorização: leitura da central, da consulta e do cadastro do paciente.
+        Erros: NotFound sem uma delas; InvalidInput para formulário inativo, sem versão publicada
+        ou ilegível; Conflict("request_exists"), Conflict("appointment_closed") para consulta que
+        começou, foi cancelada ou concluída, Conflict("no_birth_date") para paciente sem data de
+        nascimento e Conflict("patient_unavailable") para paciente falecido, anonimizado ou com o
+        tratamento restrito.
+        Efeitos: grava o pedido e o link público (auditado pelo núcleo).
+        """
+        key = _key(idempotency_key)
+        center = _center(actor)
+        sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-intake:request:{center.organization_id}:{key}")
+        if IntakeRequest.objects.filter(pk=sysid).exists():
+            raise Conflict("request_exists")
+        appointment = _sendable(actor, appointment_id)
+        form = _rows(IntakeForm, actor).filter(pk=as_uuid(form_id, field="form_id")).first()
+        if form is None or not form.is_active or form.published_version < 1:
+            raise InvalidInput({"form_id": [gettext("Escolha um formulário ativo e publicado.")]})
+        if _rows(IntakeRequest, actor).filter(appointment_id=appointment.sysid, form=form).exists():
+            raise Conflict("request_exists")
+        version = IntakeFormVersion.objects.get(form=form, number=form.published_version)
+        birth_date = _birth_date(actor, appointment.patient_id)
+        row = IntakeRequest(
+            sysid=sysid,
+            organization_id=center.organization_id,
+            center=center,
+            appointment_id=appointment.sysid,
+            patient_id=appointment.patient_id,
+            form=form,
+            version=version,
+            deadline=appointment.starts_at,
+            birth_check=requesting.birth_check(sysid, birth_date),
+        )
+        _save_unique(row, "request_exists")
+        issued = requesting.issue(actor, row)
+        return IssuedRequest(request_info(row), issued.url or issued.path, issued.expires_at)
+
+    @service_method(read_only=False, since="0.1.0")
+    def resend(self, *, actor: Any, request_id: UUID, expected_revision: int) -> IssuedRequest:
+        """A new link for an open request: the old one stops working and a blocked request opens again.
+
+        The birth date is read again (the registration may have been corrected) and the wrong
+        attempts start over; the patient's draft stays.
+
+        Autorização: leitura da central, da consulta e do cadastro do paciente.
+        Erros: NotFound; Conflict("stale_revision"), Conflict("request_closed") para pedido
+        respondido ou cancelado, e os de ``request_form`` sobre a consulta e o paciente.
+        Efeitos: revoga o link anterior e grava o novo (auditados pelo núcleo).
+        """
+        _center(actor)
+        pk = as_uuid(request_id, field="request_id")
+        row = _rows(IntakeRequest, actor).select_for_update().filter(pk=pk).select_related("form", "version").first()
+        if row is None:
+            raise NotFound()
+        _revision(row, expected_revision)
+        if row.status not in requesting.OPEN:
+            raise Conflict("request_closed")
+        appointment = _sendable(actor, row.appointment_id)
+        row.birth_check = requesting.birth_check(row.pk, _birth_date(actor, row.patient_id))
+        row.status, row.failed_attempts, row.deadline = IntakeRequest.Status.PENDING, 0, appointment.starts_at
+        issued = requesting.issue(actor, row)
+        return IssuedRequest(request_info(row), issued.url or issued.path, issued.expires_at)
+
+
+def request_info(row: IntakeRequest) -> RequestInfo:
+    return RequestInfo(
+        sysid=row.pk,
+        appointment_id=row.appointment_id,
+        patient_id=row.patient_id,
+        form_id=row.form_id,
+        form_name=row.version.name,
+        version_number=row.version.number,
+        status=requesting.status(row),
+        deadline=row.deadline,
+        failed_attempts=row.failed_attempts,
+        links_issued=row.links_issued,
+        answered_at=row.answered_at,
+        cancelled_at=row.cancelled_at,
+        created_at=row.created_at,
+        revision=row.revision,
+    )
+
+
+def _sendable(actor: Any, appointment_id: object) -> Any:
+    """The appointment as the actor reads it, when a request may still be made for it."""
+    from django.utils import timezone
+
+    from applications.med_scheduling.service_api import SchedulingService
+
+    detail = SchedulingService().appointment(
+        actor=actor, appointment_id=as_uuid(appointment_id, field="appointment_id")
+    )
+    appointment = detail.appointment
+    if appointment.status not in requesting.SENDABLE or appointment.starts_at <= timezone.now():
+        raise Conflict("appointment_closed")
+    return appointment
+
+
+def _birth_date(actor: Any, patient_id: UUID) -> Any:
+    """The patient's birth date as the actor reads it, when the patient may be asked."""
+    from applications.med_patients.service_api import PatientService
+
+    summary = PatientService().summary(actor=actor, patient_id=patient_id)
+    if summary.processing_restricted or summary.status == "deceased":
+        raise Conflict("patient_unavailable")
+    if summary.birth_date is None:
+        raise Conflict("no_birth_date")
+    return summary.birth_date
 
 
 def _question_values(question: object) -> dict[str, Any]:

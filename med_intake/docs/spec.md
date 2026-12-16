@@ -14,8 +14,10 @@ Esta especificação cresce com o épico #170: o construtor de formulários é a
 - `IntakeForm`: um formulário da clínica, derivado da central. Guarda o nome, a descrição, o rascunho (a definição, em JSON), o número da última versão publicada (0 antes da primeira), se o rascunho mudou desde ela e se o formulário está ativo. O nome é único na organização.
 - `IntakeFormVersion`: uma versão publicada, derivada do formulário: o número, o nome e a definição como estavam. Nunca muda (campos imutáveis no guard do banco) e nunca é apagada.
 - `AppointmentTypeForm`: o formulário de um tipo de consulta e com quantos dias de antecedência (1 a 30) ele sai. Um por tipo.
+- `IntakeRequest` (#173): o pedido de um formulário para uma consulta, derivado da central. Guarda a consulta, o paciente, o formulário e a versão (imutáveis), a situação, o prazo (o início da consulta), o link público em uso, quantos links já saíram, as tentativas erradas, o resumo da data de nascimento e o rascunho das respostas. Um por consulta e formulário.
+- `IntakeAnswer` (#173): a resposta enviada, derivada do pedido: as respostas por chave de pergunta. Nasce selada (`SealableMixin`, com o paciente como quem selou) e nunca muda.
 
-Nenhuma delas guarda dado de paciente: as respostas são da #173.
+O rascunho e a resposta são dado de saúde (campos sensíveis do registro); o resumo da data de nascimento também.
 
 **A definição de um formulário** (`definition.py`, funções puras):
 
@@ -35,6 +37,17 @@ Nenhuma delas guarda dado de paciente: as respostas são da #173.
 
 **Tipos de consulta.** Cada tipo de consulta da Agenda médica pode ter um formulário ativo e publicado, enviado de 1 a 30 dias antes do início (o envio é da #173 e da #177). O tipo é lido pelo `SchedulingService` do ator; o vínculo pode ser desligado sem apagar.
 
+**O pedido (#173).**
+
+- **Quem pede:** quem lê a central, a consulta e o cadastro do paciente (por padrão, a recepção e os profissionais), pela ação "Enviar pré-consulta" da consulta. Só para consulta agendada, confirmada ou com o paciente presente, que ainda não começou; o paciente precisa ter a data de nascimento no cadastro e não pode estar falecido ou com o tratamento restrito. O formulário sai na versão publicada daquele momento.
+- **O link** é um link público do núcleo (escopo `answer`), sem dado pessoal no endereço. Ele aparece uma vez, na resposta do pedido, num campo para selecionar e copiar; o token nunca é guardado. "Gerar novo link" desativa o anterior. O núcleo aceita o link por até 90 dias e 100 usos; a página recusa depois do início da consulta, e a remarcação move o prazo.
+- **A data de nascimento.** O pedido guarda só um resumo com chave (`salted_hmac`) da data, lido do cadastro por quem pede, nunca a data. Antes da data, a página mostra só o nome da clínica; cada envio da página leva a data de novo. Cinco datas erradas bloqueiam o pedido e desativam o link; um novo link reabre o pedido, relê a data do cadastro e zera as tentativas, mantendo o rascunho.
+- **A resposta**, uma seção por página (o núcleo entrega ao handler no máximo 50 campos de um envio, e cada seção cabe em 40). Escolhas de até cinco opções são botões; mais, uma lista. A condição de uma pergunta da mesma seção mostra e esconde no celular; a de uma seção anterior já vem decidida, e a seção sem pergunta visível não aparece. Cada "Continuar" confere e guarda a seção no rascunho; "Voltar" guarda o que está certo sem cobrar o que falta. Antes de enviar, a revisão mostra tudo com "Editar" por seção. O envio confere as obrigatórias, sela a resposta, limpa o rascunho e desativa o link; a resposta nunca muda.
+- **A agenda.** Consulta cancelada cancela os pedidos abertos, apaga o rascunho e desativa o link; consulta remarcada move o prazo (`med_scheduling.appointment_cancelled` e `appointment_rescheduled`).
+- **Situação:** pendente, bloqueado, respondido, expirado (pendente ou bloqueado depois do início da consulta), cancelado; cadastro revisado e prontuário revisado vêm da #174 e da #175. Sempre em `status_badge` (domínio `med_intake.request`).
+- **Evento** `med_intake.form_answered`, com o pedido, a consulta e o paciente pelo `sysid`: nunca resposta, nome do formulário ou dado de saúde.
+- **Linha do tempo e relatório do titular:** "Pré-consulta respondida" na data, e, no relatório, o formulário e a situação de cada pedido; nenhum dos dois mostra resposta (as respostas clínicas chegam ao relatório pelo prontuário, #175).
+
 **Quem faz o quê.**
 
 | Ação | Quem |
@@ -42,6 +55,8 @@ Nenhuma delas guarda dado de paciente: as respostas são da #173.
 | Ver os formulários e as versões | Quem lê a central: a administração, e os grupos que o `setup` escolheu (por padrão, recepção e profissionais) |
 | Criar, editar, publicar, desativar e vincular a tipo de consulta | Só quem altera a central: a administração da clínica (a central é privada de quem a configurou) |
 | Configurar a app | Quem tem a capacidade `access.manage` |
+| Pedir um formulário, gerar novo link e ver a situação dos pedidos | Quem lê a central, a consulta e o cadastro do paciente |
+| Responder | O paciente, pelo link, depois da data de nascimento |
 
 Sem leitura da central, nada existe (`NotFound`); outra organização nunca vê os formulários. Toda mudança no rascunho recebe a revisão do formulário (`stale_revision`).
 
@@ -52,8 +67,11 @@ Sem leitura da central, nada existe (`NotFound`); outra organização nunca vê 
 - **Formulário**: o rascunho por seção, com as ações de cada pergunta e de cada seção, os blocos prontos que faltam, as versões publicadas e as ações de publicar e desativar.
 - **Pergunta**: o texto, o tipo, a ajuda, se é obrigatória, a unidade e os limites (só no número), as opções (só nas escolhas) e "Quando mostrar", com as respostas das perguntas anteriores que podem condicionar esta.
 - **Versão**: a versão publicada, só para leitura.
+- **Enviar pré-consulta** (#173), pela ação da consulta: os pedidos da consulta com a situação e "Gerar novo link", e o pedido de um formulário ainda não pedido; o link aparece só na resposta.
+- **Painel "Pré-consulta"** na consulta (#173): cada pedido com a situação, nunca a resposta.
+- **Página pública** (#173): data de nascimento, seções, revisão e "Respostas enviadas", sobre a entrada do núcleo, com o aviso de privacidade.
 
-A app ainda não tem entrada no trilho: a área **Atendimento** recebe a Pré-consulta com os pedidos (#173).
+A app ainda não tem entrada no trilho: a área **Atendimento** recebe a Pré-consulta com a revisão (#174).
 
 ## Acceptance
 
@@ -67,3 +85,13 @@ A app ainda não tem entrada no trilho: a área **Atendimento** recebe a Pré-co
 - **Desativar** tira o formulário dos novos vínculos e envios sem apagar nada.
 - **Tipos de consulta.** Um tipo recebe um formulário ativo e publicado, de 1 a 30 dias antes; um segundo vínculo ao mesmo tipo é recusado.
 - **Acesso.** A recepção lê mas não altera; quem não lê a central (o financeiro) não vê nada; outra organização não vê nada; app desligada recusa tudo; revisão desatualizada é recusada.
+- **Pedido (#173).**
+  - O pedido sai só para consulta que não começou, de paciente com data de nascimento; um segundo pedido do mesmo formulário para a consulta é recusado (`request_exists`).
+  - O link não leva dado pessoal; o pedido não guarda o token nem a data.
+  - A página pede a data antes de mostrar o formulário e não mostra nome, documento nem dado do cadastro.
+  - Uma data errada é contada; a quinta bloqueia e desativa o link; um novo link reabre e desativa o anterior.
+  - Cada seção confere as respostas; a pergunta escondida pela condição não fica na resposta; enviar sem as obrigatórias volta à seção que falta.
+  - A resposta enviada sai selada e não muda; o link não serve mais.
+  - Consulta cancelada cancela o pedido e o link; remarcada move o prazo; depois do início, a página recusa.
+  - O evento leva só os `sysid`; a linha do tempo e o relatório do titular não mostram resposta.
+  - Outra organização e quem não lê a central não veem nada; a ação e o painel seguem o contrato dos encaixes.

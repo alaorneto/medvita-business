@@ -15,6 +15,7 @@ from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.utils.translation import gettext, gettext_lazy
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from applications.med_patients.service_api import PatientService, clinic_page
@@ -32,6 +33,16 @@ CONFLICTS = {
     "nothing_to_publish": gettext_lazy("Nada mudou desde a última versão publicada."),
     "type_linked": gettext_lazy("Este tipo de consulta já tem formulário."),
     "already_set_up": gettext_lazy("A Pré-consulta já foi configurada nesta organização."),
+    "request_exists": gettext_lazy("Este formulário já foi pedido para esta consulta. Use Gerar novo link na lista."),
+    "request_closed": gettext_lazy("Este pedido já foi respondido ou cancelado."),
+    "appointment_closed": gettext_lazy("A consulta já começou, foi cancelada ou concluída."),
+    "no_birth_date": gettext_lazy(
+        "O cadastro do paciente não tem data de nascimento, que o paciente confirma antes de responder. "
+        "Complete o cadastro e tente de novo."
+    ),
+    "patient_unavailable": gettext_lazy(
+        "O cadastro deste paciente não permite o pedido (falecido ou com o tratamento restrito)."
+    ),
 }
 DESTINATIONS = {
     "patient": gettext_lazy("Cadastro"),
@@ -648,4 +659,74 @@ def type_link(request: HttpRequest, organization_id: UUID, link_id: UUID) -> Htt
         heading=item["kind"],
         submit=gettext("Salvar"),
         back_url_name="med_intake:settings",
+    )
+
+
+# ------------------------------------------------------------------- send for an appointment (#173)
+
+
+@never_cache
+@clinic_page()
+def send(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
+    """ "Enviar pré-consulta" of the appointment page: ask for a form and give the link, or a new one.
+
+    The link is shown once, in the answer to the POST (never in a redirect, an address or a log):
+    whoever closes the page asks for a new one, which revokes the old.
+    """
+    from applications.med_scheduling.service_api import SchedulingService
+
+    service = _service()
+    try:
+        appointment = SchedulingService().appointment(actor=request.user, appointment_id=appointment_id).appointment
+        requests = service.appointment_requests(actor=request.user, appointment_id=appointment_id)
+        sendable = service.sendable_forms(actor=request.user)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    asked = {row.form_id for row in requests}
+    choices = [(str(row.sysid), row.name) for row in sendable if row.sysid not in asked]
+    form = forms.SendForm(request.POST if request.POST.get("op") == "request" else None, choices=choices)
+    issued, error, status = None, "", 200
+    if request.method == "POST":
+        status = 400
+        try:
+            with transaction.atomic():
+                if request.POST.get("op") == "resend":
+                    issued = service.resend(
+                        actor=request.user,
+                        request_id=UUID(request.POST.get("request_id", "")),
+                        expected_revision=_revision(request),
+                    )
+                elif form.is_valid():
+                    issued = service.request_form(
+                        actor=request.user,
+                        appointment_id=appointment_id,
+                        form_id=UUID(form.cleaned_data["form"]),
+                        idempotency_key=f"page-request-{_token(request)}",
+                    )
+        except (NotFound, Forbidden, ValueError):
+            raise Http404 from None
+        except InvalidInput as invalid:
+            _add_errors(form, invalid, {"form_id": "form"})
+        except Conflict as conflict:
+            error = _conflict(conflict)
+        if issued is not None:
+            status = 200
+            requests = service.appointment_requests(actor=request.user, appointment_id=appointment_id)
+            asked = {row.form_id for row in requests}
+            choices = [(str(row.sysid), row.name) for row in sendable if row.sysid not in asked]
+            form = forms.SendForm(choices=choices)
+    return render(
+        request,
+        "med_intake/send.html",
+        {
+            "organization_id": organization_id,
+            "appointment": appointment,
+            "requests": requests,
+            "form": form,
+            "has_choices": bool(choices),
+            "issued": issued,
+            "error": error,
+            "token": str(uuid.uuid4()),
+        },
+        status=status,
     )

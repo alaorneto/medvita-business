@@ -55,6 +55,11 @@ MAX_SECTIONS = 30
 MAX_QUESTIONS = 150
 MAX_CHOICES = 20
 NUMBER_LIMIT = 100_000
+# The public page shows one section at a time and the core hands it at most 50 fields of a POST
+# (with its own token and the page's three): a section has at most 40 fields. A list question
+# has ``LIST_ROWS`` rows of two or three fields; a multiple choice, one field per choice.
+LIST_ROWS = 5
+MAX_SECTION_FIELDS = 40
 
 # The ready-made blocks: their title and their fixed questions (key, type, label, help, destination).
 BLOCKS: dict[str, tuple[Any, tuple[tuple[str, str, Any, Any, str], ...]]] = {
@@ -126,7 +131,9 @@ __all__ = [
     "CHOICE_TYPES",
     "CONDITION_TYPES",
     "DESTINATIONS",
+    "LIST_ROWS",
     "LIST_TYPES",
+    "MAX_SECTION_FIELDS",
     "TYPES",
     "YES_NO",
     "add_question",
@@ -136,6 +143,7 @@ __all__ = [
     "edit_question",
     "edit_section",
     "empty",
+    "field_count",
     "move_question",
     "move_section",
     "normalized",
@@ -191,6 +199,28 @@ def questions(definition: Mapping[str, Any]) -> Iterator[tuple[dict[str, Any], d
     for section in definition.get("sections") or ():
         for question in section.get("questions") or ():
             yield section, question
+
+
+def field_count(question: Mapping[str, Any]) -> int:
+    """How many fields of the public page ``question`` takes."""
+    kind = question.get("type")
+    if kind == "multiple_choice":
+        return len(question.get("choices") or ())
+    if kind == "allergy_list":
+        return LIST_ROWS * 2
+    if kind == "medication_list":
+        return LIST_ROWS * 3
+    return 1
+
+
+def _crowded(section: Mapping[str, Any]) -> bool:
+    return sum(field_count(question) for question in section.get("questions") or ()) > MAX_SECTION_FIELDS
+
+
+def _crowded_text() -> str:
+    return gettext("Esta seção passaria de %(count)s campos, o que cabe numa página do celular. Crie outra seção.") % {
+        "count": MAX_SECTION_FIELDS
+    }
 
 
 def type_label(code: str) -> str:
@@ -394,6 +424,8 @@ def add_question(
     question = _question(result, "short_text", "", "", "")
     _fill(question, values)
     section["questions"].append(question)
+    if _crowded(section):
+        raise InvalidInput({"choices" if question["type"] == "multiple_choice" else "label": [_crowded_text()]})
     check(result, field="condition")
     return result, question["key"]
 
@@ -405,6 +437,8 @@ def edit_question(definition: Mapping[str, Any], key: object, values: Mapping[st
     if section["block"]:
         raise InvalidInput({"section": [gettext("As perguntas de um bloco pronto não mudam.")]})
     _fill(question, values)
+    if _crowded(section):
+        raise InvalidInput({"choices" if question["type"] == "multiple_choice" else "label": [_crowded_text()]})
     check(result, field="condition")
     return result
 
@@ -469,6 +503,9 @@ def check(definition: Mapping[str, Any], *, field: str = "definition") -> None:
     """
     seen: dict[str, dict[str, Any]] = {}
     keys: set[str] = set()
+    for section in definition.get("sections") or ():
+        if _crowded(section):
+            raise InvalidInput({field: [_crowded_text()]})
     for section, question in questions(definition):
         kind, block = question.get("type"), section.get("block", "")
         if block:

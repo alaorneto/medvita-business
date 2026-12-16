@@ -28,7 +28,7 @@
       "med_intake"
     ],
     "leaves": [
-      "0002_record_infrastructure"
+      "0004_record_infrastructure"
     ]
   },
   "name": "Pré-consulta",
@@ -98,6 +98,12 @@
     "documentation_root": "docs",
     "model_ui": [],
     "navigation": [],
+    "public_links": [
+      {
+        "scope": "answer",
+        "label": "Responder a pré-consulta"
+      }
+    ],
     "service_api": {
       "classes": [
         "IntakeService"

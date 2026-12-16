@@ -28,20 +28,34 @@
 | `appointment_type_forms(*, actor) -> tuple[TypeFormInfo, ...]` | O formulário de cada tipo de consulta |
 | `link_appointment_type(*, actor, appointment_type_id, form_id, days_before, idempotency_key) -> TypeFormInfo` | Liga um tipo de consulta a um formulário ativo e publicado, de 1 a 30 dias antes; um por tipo (`type_linked`) |
 | `update_appointment_type_form(*, actor, link_id, form_id, days_before, is_active, expected_revision) -> TypeFormInfo` | Troca o formulário ou os dias, ou desliga o envio do tipo |
+| `sendable_forms(*, actor) -> tuple[FormInfo, ...]` | Os formulários ativos e publicados, que um pedido pode usar (#173) |
+| `appointment_requests(*, actor, appointment_id) -> tuple[RequestInfo, ...]` | Os pedidos de uma consulta, o mais antigo primeiro |
+| `patient_requests(*, actor, patient_id) -> tuple[RequestInfo, ...]` | Os pedidos de um paciente, o mais novo primeiro (o Portal, #47, usa) |
+| `request_form(*, actor, appointment_id, form_id, idempotency_key) -> IssuedRequest` | Pede o formulário ao paciente da consulta e devolve o link, só aqui |
+| `resend(*, actor, request_id, expected_revision) -> IssuedRequest` | Novo link para um pedido aberto: desativa o anterior, reabre o bloqueado e zera as tentativas |
 
-Os erros de campo vêm em `InvalidInput` com o nome do campo da tela: `name`, `description`, `title`, `block`, `section`, `question`, `type`, `label`, `help`, `unit`, `min_value`, `max_value`, `choices`, `condition`, `appointment_type_id`, `form_id`, `days_before`. Os conflitos são `stale_revision`, `form_exists`, `nothing_to_publish`, `type_linked` e `already_set_up`.
+Os erros de campo vêm em `InvalidInput` com o nome do campo da tela: `name`, `description`, `title`, `block`, `section`, `question`, `type`, `label`, `help`, `unit`, `min_value`, `max_value`, `choices`, `condition`, `appointment_type_id`, `form_id`, `days_before`. Os conflitos são `stale_revision`, `form_exists`, `nothing_to_publish`, `type_linked`, `already_set_up` e, nos pedidos, `request_exists`, `request_closed`, `appointment_closed`, `no_birth_date` e `patient_unavailable`.
 
 ## DTOs
 
 `CenterInfo`, `FormInfo` (com o número da última versão, 0 antes da primeira, se o rascunho mudou desde ela e quantas perguntas tem), `FormDetail` (o formulário, as seções do rascunho, as versões e se o ator altera), `VersionInfo`, `VersionDetail`, `SectionInfo` (com o código do bloco pronto, vazio numa seção livre), `QuestionInfo` (o tipo, o texto, a ajuda, se é obrigatória, unidade e limites, opções, a condição, o destino do bloco e se é fixa), `TypeFormInfo` e a entrada `QuestionInput`, congelados, com datas em UTC. Nenhum traz dado de paciente.
 
+`RequestInfo` (#173): a consulta, o paciente e o formulário pelo `sysid`, o nome e o número da versão, a situação (`expired` para o pedido aberto depois do prazo), o prazo, as tentativas erradas, quantos links saíram e as datas; nunca a resposta, o rascunho ou a data de nascimento. `IssuedRequest`: o pedido, o link (fora do `repr`) e até quando o núcleo o aceita.
+
 ## Pontos de extensão usados
 
-- **Medvita Core:** `SchedulingService.appointment_types` (o tipo de consulta de cada vínculo, lido pelo ator).
-- **Núcleo:** `AccessService` (`capabilities` e `grant_record_access` no `setup`).
-- **Registries de `med_patients`:** `register_setup_step("med_intake.center", order 70)`.
+- **Medvita Core:**
+  - `SchedulingService.appointment_types` (o tipo de consulta de cada vínculo), `appointment` (a consulta do pedido, lida pelo ator) e `appointment_notice` (a clínica, a data e a situação na página pública e nos consumidores, sem ator);
+  - `PatientService.summary` (a data de nascimento, lida pelo ator que pede);
+  - eventos `med_scheduling.appointment_cancelled` e `appointment_rescheduled` (consumidores `med_intake.cancel_on_cancelled` e `med_intake.deadline_on_rescheduled`);
+  - encaixes `med_scheduling.appointment_actions` ("Enviar pré-consulta", `med_intake.send`) e `med_scheduling.appointment_panels` ("Pré-consulta", `med_intake.requests`).
+- **Núcleo:**
+  - `AccessService` (`capabilities` e `grant_record_access` no `setup`);
+  - `PublicLinkService` (escopo `answer`, `register_public_link("med_intake.answer")`), `EventService` e `JobService` (o job `med_intake.revoke_link`, que desativa o link depois de uma resposta ou de um bloqueio: a página não desativa o próprio link enquanto o núcleo conta o uso dele);
+  - `register_status("med_intake.request")`.
+- **Registries de `med_patients`:** `register_setup_step("med_intake.center", order 70)`, `register_timeline_provider("med_intake.requests")` e `register_patient_data_provider("med_intake.requests")`.
 
-A app ainda não publica eventos nem oferece registries: o evento `med_intake.form_answered` chega com a #173.
+**Evento publicado:** `med_intake.form_answered` (tabela `med_intake.intakerequest`, campos `appointment` e `patient`, os `sysid`).
 
 ## Histórico de versões
 

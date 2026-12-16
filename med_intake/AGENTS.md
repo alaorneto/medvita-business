@@ -11,7 +11,7 @@ Formulários de pré-consulta da clínica, respondidos pelo paciente antes da co
 ## Tabelas
 
 - **Contêiner:** `IntakeCenter`.
-- **Derivadas:** `IntakeForm` (o rascunho, em JSON), `IntakeFormVersion` (a definição publicada, imutável) e `AppointmentTypeForm` (o formulário de cada tipo de consulta). Nenhuma guarda dado de paciente.
+- **Derivadas:** `IntakeForm` (o rascunho, em JSON), `IntakeFormVersion` (a definição publicada, imutável) e `AppointmentTypeForm` (o formulário de cada tipo de consulta), sem dado de paciente; `IntakeRequest` (o pedido de uma consulta, com o rascunho das respostas) e `IntakeAnswer` (a resposta selada), com dado de saúde nos campos sensíveis.
 
 ## Invariantes
 
@@ -21,8 +21,13 @@ Formulários de pré-consulta da clínica, respondidos pelo paciente antes da co
 4. Uma versão publicada nunca muda (`immutable_fields`) e nunca é apagada; desativar um formulário só impede pedidos novos.
 5. Só quem altera a central (a administração) cria, muda, publica e liga a tipo de consulta; quem só lê vê os formulários, e quem não lê não vê nada.
 6. As perguntas dos blocos prontos são fixas: o bloco entra e sai inteiro.
+7. O pedido guarda da data de nascimento só o resumo com chave (`requesting.birth_check`); o token do link nunca é guardado, e o link só aparece na resposta de `request_form` e `resend`.
+8. A página pública (`public.py`) é a única que lê o pedido sem ator, e só pelo registro e pelo link da visita. Ela não mostra dado do cadastro, confere a data em todo envio, e não desativa o link pelo qual é visitada: usa `requesting.revoke_later`, porque o núcleo grava o uso desse link logo depois.
+9. O núcleo desfaz toda página respondida com 4xx: o que precisa ficar gravado (a tentativa errada, o bloqueio) responde 200; a seção com erro responde 400 e não grava nada.
+10. Cada seção cabe em `MAX_SECTION_FIELDS` (40) campos, porque o núcleo entrega ao handler no máximo 50 de um envio.
+11. A resposta nasce selada e nunca muda; o evento `form_answered`, a linha do tempo e o relatório do titular nunca levam resposta.
 
 ## Testes e especificação
 
-- Testes: `python -m pytest med_intake/tests -q -n auto` a partir da raiz, com o ambiente de `docs/development.md`. `test_definition.py` roda sem banco.
+- Testes: `python -m pytest med_intake/tests -q -n auto` a partir da raiz, com o ambiente de `docs/development.md`. `test_definition.py` e `test_answering.py` rodam sem banco; `tests/scenario.py` monta as duas organizações com agenda e o formulário "Curta".
 - Especificação em `docs/spec.md`, decisões em `docs/adr.md` e contrato em `docs/service-api.md`.

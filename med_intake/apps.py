@@ -17,10 +17,17 @@ class MedIntakeConfig(AppConfig):
         from django.utils.translation import gettext_lazy
 
         from skeleton.system.app_registry import AppManifest, register_app
-        from skeleton.system.registry import TableSpec, register
+        from skeleton.system.registry import SealPolicy, TableSpec, register
 
         from .integration import register_all
-        from .models import AppointmentTypeForm, IntakeCenter, IntakeForm, IntakeFormVersion
+        from .models import (
+            AppointmentTypeForm,
+            IntakeAnswer,
+            IntakeCenter,
+            IntakeForm,
+            IntakeFormVersion,
+            IntakeRequest,
+        )
 
         register_app(AppManifest.from_json(Path(self.path) / "manifest.json", app_config=self))
         register(
@@ -55,6 +62,42 @@ class MedIntakeConfig(AppConfig):
                 description=gettext_lazy("O formulário de cada tipo de consulta e com quantos dias de antecedência."),
                 read_fields=("center", "appointment_type", "form", "days_before", "is_active"),
                 access_parent="center",
+            )
+        )
+        register(
+            TableSpec(
+                model=IntakeRequest,
+                description=gettext_lazy(
+                    "Pedidos de preenchimento: um paciente, um formulário e uma consulta; o rascunho do "
+                    "paciente é dado de saúde e só a página pública o lê."
+                ),
+                label=gettext_lazy("Pedidos de pré-consulta"),
+                read_fields=(
+                    "center",
+                    "appointment",
+                    "patient",
+                    "form",
+                    "version",
+                    "status",
+                    "deadline",
+                    "answered_at",
+                    "cancelled_at",
+                ),
+                write_fields=(),
+                sensitive_fields=("draft", "birth_check"),
+                access_parent="center",
+            )
+        )
+        register(
+            TableSpec(
+                model=IntakeAnswer,
+                description=gettext_lazy("As respostas enviadas pelo paciente, seladas: dado de saúde."),
+                label=gettext_lazy("Respostas de pré-consulta"),
+                read_fields=("request",),
+                write_fields=(),
+                sensitive_fields=("answers",),
+                access_parent="request",
+                seal=SealPolicy(attachments="frozen", comments="frozen"),
             )
         )
         register_all()
