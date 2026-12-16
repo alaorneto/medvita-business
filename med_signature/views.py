@@ -49,6 +49,7 @@ CONFLICTS = {
     "stale_revision": gettext_lazy("O registro mudou desde que a página abriu. Atualize a página e tente de novo."),
     "account_exists": gettext_lazy("Você já tem uma conta ligada neste provedor."),
     "certificate_retired": gettext_lazy("Esta conta foi retirada."),
+    "already_signed": gettext_lazy("Você já assinou este laudo."),
 }
 STATUS = {
     # The five fixed tones of the base.
@@ -355,3 +356,28 @@ def psc_return(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         messages.error(request, gettext("O provedor não devolveu o código da autorização."))
         return redirect("med_signature:mine", organization_id)
     return redirect("med_signature:authorization", organization_id, item.sysid)
+
+
+# ------------------------------------------------------------------------------- the report (#160)
+
+
+@require_POST
+@clinic_page()
+def report_sign(request: HttpRequest, organization_id: UUID, report_id: UUID) -> HttpResponse:
+    """The author signs the issued exam report from its panel; the job does the rest."""
+    from .integration import REPORT_STATES
+
+    back = reverse("med_records:report", args=(organization_id, report_id))
+    try:
+        with transaction.atomic():
+            _service().sign_report(actor=request.user, report_id=report_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except Conflict as error:
+        text = REPORT_STATES.get(error.code) or CONFLICTS.get(error.code)
+        messages.error(request, str(text) if text else _conflict(error))
+        return HttpResponseRedirect(back)
+    messages.success(
+        request, gettext("Assinatura pedida. O PDF assinado aparece no painel quando o provedor responder.")
+    )
+    return HttpResponseRedirect(back)

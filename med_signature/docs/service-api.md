@@ -22,6 +22,8 @@
 | `sign_document(*, actor, certificate_id, document_id, idempotency_key) -> DocumentSignatureInfo` | Pede a assinatura PAdES AD-RB de um documento do núcleo que o ator lê, com o certificado dele em nuvem e sessão viva (#96). Volta `pending`; um job, como o ator, assina no PSC e grava o PDF assinado como documento derivado do original, no mesmo registro |
 | `document_signature(*, actor, signature_id) -> DocumentSignatureInfo` | Uma assinatura que o ator pediu, para acompanhar o job |
 | `document_signatures(*, actor, document_id) -> tuple[DocumentSignatureInfo, ...]` | As assinaturas de um documento, original ou assinado, para quem o lê |
+| `report_signing(*, actor, report_id) -> ReportSigning` | Onde está a assinatura de um laudo emitido do Prontuário para o ator (#160): se ele assina, por que ainda não, e as assinaturas dos PDFs do laudo |
+| `sign_report(*, actor, report_id) -> DocumentSignatureInfo` | O autor do laudo assina o PDF que `report_signing` aponta (#160), por `sign_document`. Pedir de novo enquanto assina devolve a mesma assinatura |
 
 ## DTOs
 
@@ -32,7 +34,8 @@ Todos são congelados, com datas em UTC:
 - `AuthorizationInfo`;
 - `SignedDigest`: o resumo e a assinatura em Base64;
 - `CertificateChain`;
-- `DocumentSignatureInfo`: o documento original, o certificado, quem pediu, a situação (`pending`, `signed`, `failed`), o motivo em código, o documento assinado (`signed_document_id`, um documento do núcleo) e as datas.
+- `DocumentSignatureInfo`: o documento original, o certificado, quem pediu, a situação (`pending`, `signed`, `failed`), o motivo em código, o documento assinado (`signed_document_id`, um documento do núcleo) e as datas;
+- `ReportSigning`: o laudo, a situação para o ator (`signable`, `signing`, `signed`, `no_account`, `certificate_inactive`, `certificate_expired`, `certificate_not_yet_valid`, `authorization_required`, `no_pdf`, `replaced` ou `not_author`), se ele é o autor, o código da retificação, o certificado e a validade dele, o PDF a assinar e as assinaturas.
 
 Nenhum traz a chave privada, o token, o código, o verificador, o `.pfx`, a senha nem o CPF. O CNPJ do A1 aparece só no nome do titular, como a autoridade o escreve.
 
@@ -43,6 +46,7 @@ Nenhum traz a chave privada, o token, o código, o verificador, o `.pfx`, a senh
 - `Conflict("idempotency_mismatch")`: a mesma chave veio com outros resumos, ou com outro documento ou certificado.
 - `Conflict("document_unavailable")`: o documento do núcleo ainda não está disponível (o PDF não foi gerado).
 - Uma assinatura de documento que falha no job fica `failed`, com o código em `error`: `authorization_required`, `certificate_expired`, `certificate_inactive`, `document_changed` (o PDF não confere mais com o selo), `document_unavailable`, `quota_exceeded`, `not_pdf` ou `timed_out` (o job desistiu em uma hora).
+- `sign_report`: `Forbidden("not_author")` para quem não é o autor do laudo; `Conflict` com a situação de `report_signing` quando não dá para assinar, ou `already_signed`.
 - `Unavailable`: o PSC não respondeu ou devolveu uma assinatura que não confere. O job tenta de novo.
 
 ## Pontos de extensão usados
@@ -54,8 +58,9 @@ Nenhum traz a chave privada, o token, o código, o verificador, o `.pfx`, a senh
   - `DocumentService.get`, `content` e `derive` (#96): a leitura do PDF selado e o PDF assinado guardado no registro do original;
   - `BillingService.record_usage` (medidor `med_signature.signature`);
   - `NotificationService` (`med_signature.certificate_expiring`);
-  - o encaixe `skeleton.user_menu`.
-- **Medvita Core:** `register_setup_step("med_signature.vault", order 70)`, `PatientService.setup_flow` e `clinic_page`.
+  - o encaixe `skeleton.user_menu`;
+  - `register_status("med_signature.document_signature")`, as situações da assinatura no `status_badge`.
+- **Medvita Core:** `register_setup_step("med_signature.vault", order 70)`, `PatientService.setup_flow` e `clinic_page`; o encaixe `med_records.report_panels` e `RecordsService.report`, `report_pdfs` e a rota de download do PDF do laudo (#160).
 
 A app ainda não publica eventos. A página de verificação (#98) chega num próximo item do epic #93.
 

@@ -9,92 +9,23 @@ from __future__ import annotations
 
 import io
 from datetime import timedelta
-from typing import Any
 
 import pytest
 
-from applications.med_patients.service_api import PatientInput, PatientService
 from applications.med_records.service_api import RecordsService
-from applications.med_scheduling.service_api import SchedulingService
 from applications.med_signature import jobs, pades
 from applications.med_signature.models import DocumentSignature, SignatureUse
 from applications.med_signature.service_api import DOCUMENT_PURPOSE, SignatureService
 from applications.med_signature.tests import pki, scenario
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound, Unavailable
 from skeleton.service_api.documents import DocumentService
-from skeleton.testing.documents import pdf_engine_double
 from skeleton.testing.jobs import run_pending_jobs
+
+from .records import prepare_records, report_document
 
 ready = scenario.ready
 keyed = scenario.keyed
 vault = scenario.vault
-
-
-def prepare_records(clinic: Any, side: Any) -> None:
-    """The side's practice with its doctor, and the shared records written by the professionals."""
-    groups = side.groups
-    with clinic.as_user(side.admin, side.organization) as admin:
-        if side is not clinic.a:
-            PatientService().setup(
-                actor=admin,
-                name="Pacientes",
-                writer_group_ids=(groups["reception"], groups["professionals"]),
-                reader_group_ids=(groups["finance"],),
-                idempotency_key="patients",
-            )
-        SchedulingService().setup(
-            actor=admin,
-            practice_name="Consultório Central",
-            reader_group_ids=tuple(groups.values()),
-            manager_group_ids=(groups["reception"],),
-            idempotency_key="practice",
-        )
-        SchedulingService().register_professional(
-            actor=admin,
-            membership_user_id=side.doctor.pk,
-            display_name="Dra. Ana",
-            council_number="123456",
-            council_state="SP",
-            idempotency_key=f"doctor-{side.doctor.pk}",
-        )
-        RecordsService().setup(
-            actor=admin, mode="shared", member_group_ids=(groups["professionals"],), idempotency_key="records"
-        )
-
-
-def report_document(clinic: Any, side: Any = None, *, key: str = "laudo") -> Any:
-    """The PDF of an issued lab report of a new patient, rendered by the core: a document of the core.
-
-    Everything through the Medvita Core's services (``prepare_records`` first): the patient, the
-    chart and the report. The core renders it with the double of its PDF engine
-    (``skeleton.testing.documents``), so no WeasyPrint is needed; its render job, storage and seal
-    run as in production. Returns the core's ``DocumentInfo``, ``available``.
-    """
-    side = side or clinic.a
-    records = RecordsService()
-    with clinic.as_user(side.reception, side.organization) as reception:
-        patient = PatientService().create(actor=reception, data=PatientInput(full_name=f"Paciente {key}"))
-    with clinic.as_user(side.doctor, side.organization) as doctor:
-        chart = records.open_chart(actor=doctor, patient_id=patient.sysid)
-        report = records.draft_report(
-            actor=doctor, chart_id=chart.sysid, template_ref="med_records.exam_report", idempotency_key=key
-        )
-        report = records.update_report(
-            actor=doctor,
-            report_id=report.header.sysid,
-            sections={"technique": "Automação.", "findings": "Normal.", "conclusion": "Sem alterações."},
-            expected_revision=report.header.revision,
-            exam_name="Hemograma completo",
-        )
-        report = records.issue_report(
-            actor=doctor, report_id=report.header.sysid, expected_revision=report.header.revision
-        )
-        pdf = records.issue_report_pdf(actor=doctor, report_id=report.header.sysid, idempotency_key=f"{key}-pdf")
-    with pdf_engine_double(pages=2) as engine:
-        run_pending_jobs()
-    assert len(engine.rendered) == 1
-    with clinic.as_user(side.doctor, side.organization) as doctor:
-        return DocumentService().get(actor=doctor, document_id=pdf.sysid)
 
 
 @pytest.fixture

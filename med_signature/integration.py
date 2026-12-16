@@ -122,6 +122,61 @@ def register_notifications() -> None:
     )
 
 
+# Why the author cannot sign the report yet (#160), as the panel says it.
+REPORT_STATES = {
+    "no_account": gettext_lazy("Ligue a sua conta de certificado em nuvem para assinar este laudo."),
+    "certificate_inactive": gettext_lazy("A sua conta de certificado em nuvem não está ativa. Autorize de novo."),
+    "certificate_expired": gettext_lazy("O seu certificado venceu. Renove-o no provedor para assinar."),
+    "certificate_not_yet_valid": gettext_lazy("O seu certificado ainda não começou a valer."),
+    "authorization_required": gettext_lazy("Autorize uma sessão de assinatura no provedor para assinar."),
+    "no_pdf": gettext_lazy("Gere o PDF do laudo para assinar."),
+    "replaced": gettext_lazy("Este laudo foi substituído por uma retificação e não é mais assinado."),
+}
+# Why a signature failed, as the panel says it.
+SIGNATURE_ERRORS = {
+    "authorization_required": gettext_lazy("o provedor recusou a sessão; autorize de novo"),
+    "certificate_expired": gettext_lazy("o certificado venceu"),
+    "certificate_inactive": gettext_lazy("a conta não está ativa"),
+    "certificate_not_yet_valid": gettext_lazy("o certificado ainda não vale"),
+    "document_changed": gettext_lazy("o PDF não confere mais com o selo"),
+    "document_unavailable": gettext_lazy("o PDF não está disponível"),
+    "quota_exceeded": gettext_lazy("a cota de assinaturas acabou"),
+    "not_pdf": gettext_lazy("o arquivo não é um PDF"),
+    "timed_out": gettext_lazy("o provedor não respondeu a tempo"),
+}
+# The states of a document signature in the base's five tones.
+SIGNATURE_STATUS = "med_signature.document_signature"
+
+
+def report_panel(*, actor: Any, report_id: Any, request: Any = None) -> dict[str, Any] | None:
+    """Panel of the issued exam report (#160): the author signs it; whoever reads it sees the signatures.
+
+    The report page already requires reading the clinical archive; the service reads the report
+    again through ``RecordsService``. Someone who is not the author sees the panel only when there is a
+    signature to show.
+    """
+    from .service_api import SignatureService
+
+    situation = SignatureService().report_signing(actor=actor, report_id=report_id)
+    if not situation.author and not situation.signatures:
+        return None
+    rows = [
+        {
+            "item": item,
+            "mine": item.requested_by == actor.pk,
+            "reason": SIGNATURE_ERRORS.get(item.error, item.error) if item.status == "failed" else "",
+        }
+        for item in situation.signatures
+    ]
+    return {
+        "signing": situation,
+        "rows": rows,
+        "status_domain": SIGNATURE_STATUS,
+        "explanation": REPORT_STATES.get(situation.state, ""),
+        "account": situation.state in ("no_account", "certificate_inactive", "authorization_required"),
+    }
+
+
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
@@ -137,6 +192,15 @@ def contributions() -> tuple[Any, ...]:
             table_key="med_signature.signaturevault",
             visible=reads_vault,
         ),
+        SlotContribution(
+            slot="med_records.report_panels",
+            name="med_signature.report",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Assinatura digital"),
+            order=40,
+            context=report_panel,
+            template="med_signature/_report_panel.html",
+        ),
     )
 
 
@@ -147,6 +211,16 @@ def register_all() -> None:
 
     register_jobs()
     register_notifications()
+    from skeleton.web.vocabulary import register_status
+
+    register_status(
+        SIGNATURE_STATUS,
+        {
+            "pending": (gettext_lazy("Assinando"), "brand"),
+            "signed": (gettext_lazy("Assinado"), "success"),
+            "failed": (gettext_lazy("Não assinado"), "danger"),
+        },
+    )
     register_setup_step(
         SetupStep("med_signature.vault", gettext("Assinatura digital"), "med_signature:setup", setup_done, 70)
     )

@@ -17,4 +17,6 @@ urlpatterns = [
     path("authorizations/<uuid:authorization_id>/end/", views.mine_end, name="mine_end"),
     # The PSC's return (redirect_uri), registered at the PSC for each organization.
     path("psc/return/", views.psc_return, name="psc_return"),
+    # #160: the author signs an issued exam report from its panel on the Prontuário.
+    path("reports/<uuid:report_id>/sign/", views.report_sign, name="report_sign"),
 ]

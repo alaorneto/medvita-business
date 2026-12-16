@@ -65,6 +65,15 @@ As decisões estão em [adr.md](adr.md#2-o-pdf-assinado-de-um-documento-do-núcl
 
 Uma falha definitiva deixa a assinatura `failed` com o código e desfaz o uso do certificado: sessão recusada pelo PSC (`authorization_required`), certificado vencido ou inativo, PDF que não confere mais com o selo (`document_changed`), documento indisponível ou cota esgotada. O PSC fora do ar faz o núcleo tentar o job de novo. A varredura encerra (`timed_out`) a assinatura que passou de uma hora pendente.
 
+**O laudo assinado pelo painel (#160).** Na página do laudo emitido do Prontuário, o painel "Assinatura digital" (encaixe `med_records.report_panels`, sem selo de suíte) deixa o executante assinar o laudo com o próprio certificado em nuvem, pelo caminho da #96 (`sign_report` → `sign_document`):
+
+- O PDF assinado é o mais recente disponível do laudo que ainda não é assinado (`RecordsService.report_pdfs` e `DocumentService.get`). Sem ele, o painel pede "Gere o PDF do laudo para assinar", e a página do laudo tem o botão.
+- **Só o autor do laudo assina.** Para ele, o painel diz o que falta, quando falta, com o link para a Assinatura digital: ligar a conta, autorizar uma sessão, ou renovar o certificado vencido (com a data em que venceu). Para quem só lê o laudo, o painel aparece só quando há assinatura a mostrar, e sem o botão.
+- O laudo substituído por uma retificação não é mais assinado; as assinaturas que ele já tinha continuam no painel.
+- As assinaturas aparecem com a situação nos tons da base (Assinando, Assinado, Não assinado) e o motivo da falha. A assinatura feita leva ao PDF assinado pelo download do próprio Prontuário (`med_records:report_pdf_download`), que registra a impressão na trilha. Depois de uma falha, o autor assina de novo, com outra chave.
+
+O atendimento e o documento emitido ainda não têm PDF no Medvita Core (alaorneto/medvita-core#402); os painéis deles são a #97.
+
 **A1 da clínica.** O administrador envia o `.pfx` e a senha em **Configurações › Assinatura digital**. A app abre o PKCS#12 e confere:
 
 - a chave RSA, que deve ser a do certificado;
@@ -97,6 +106,7 @@ Nada é apagado fisicamente.
 
 - `register_setup_step("med_signature.vault", ordem 70)`.
 - O encaixe `skeleton.user_menu`, com a "Assinatura digital" no menu da conta para quem lê o cofre.
+- O encaixe `med_records.report_panels`, com o painel "Assinatura digital" do laudo emitido (`med_signature.report`, #160), e o domínio de situações `med_signature.document_signature` do `status_badge`.
 - Os jobs `med_signature.prepare_authorization`, `med_signature.exchange_authorization`, `med_signature.sign_document` (como o profissional) e `med_signature.sweep` (periódico, a cada hora).
 - O medidor `med_signature.signature` e o tipo de notificação `med_signature.certificate_expiring`.
 - No manifesto: o host `pscsafeweb.safewebpss.com.br`, os segredos da instância `safeid_client_id` e `safeid_client_secret` e a tela de administração "Assinatura digital".
@@ -126,5 +136,11 @@ Nada é apagado fisicamente.
   - Outra pessoa, quem não lê o documento, outra organização e o A1 da clínica não pedem a assinatura. Sem sessão viva, ela é recusada e nada é gravado.
   - O PSC que recusa o token, o PDF que não confere com o selo e a assinatura esquecida deixam `failed` com o código, sem documento derivado nem uso do certificado. O PSC fora do ar é tentado de novo.
   - Uma segunda assinatura sobre o PDF assinado guarda as duas.
+- **Laudo pelo painel (#160).**
+  - O executante assina pelo painel e baixa o PDF assinado, válido no pyHanko com a AC de teste; pedir de novo enquanto assina devolve a mesma assinatura, e depois de assinado é recusado.
+  - Outro profissional vê a assinatura feita, sem o botão, e não assina (404 na ação, `Forbidden` no serviço); a Recepção não vê nem assina.
+  - O laudo substituído não oferece assinatura; o certificado vencido é recusado com a mensagem e a data; sem conta, sem sessão ou sem PDF, o painel diz o que fazer.
+  - Depois de uma falha, o autor assina de novo.
+  - O contrato do encaixe: os passos do `assert_slot_contract` um a um, menos o 4 (alaorneto/skeleton#1402).
 - **Varredura.** O token vencido é apagado, a autorização esquecida é encerrada e o aviso de vencimento sai uma vez por certificado.
 - O CI nunca chama um PSC: os testes usam um dublê de backend com uma AC de teste e o `outbound_double` do núcleo.
