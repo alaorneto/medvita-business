@@ -31,7 +31,8 @@ Cada fase começa quando a anterior está na `main`. Ela termina quando as apps 
 | #93 | Assinatura digital | Cofre de certificados, PAdES sobre o PDF do atendimento e do documento, página de verificação | #4 |
 | #99 | Prescrição | Receita estruturada e de controle especial, alertas, envio ao paciente, favoritos e protocolos | #93 |
 | #112 | Pagamento online | Link de Pix e cartão, TEF, conciliação bancária, taxas do adquirente e régua de cobrança | #4 |
-| #44 | Portal do paciente | Agendamento online, pré-consulta, documentos e recibos, pagamento antecipado, renovação de receita, termos assinados pelo paciente | #4 |
+| #44 | Portal do paciente | Agendamento online, pré-consultas pendentes, documentos e recibos, pagamento antecipado, renovação de receita, termos assinados pelo paciente | #4 |
+| #170 | Pré-consulta | Formulários da clínica respondidos pelo paciente por link, com a data de nascimento; revisão do cadastro pela recepção e importação no rascunho do atendimento; envio automático pela Mensagens | #85 |
 
 ### Fase 2: clínica
 
@@ -75,3 +76,4 @@ A emissão de laudos de exame é um epic do Core (alaorneto/medvita-core#356); a
 - 2026-11-23: repasse, pacotes, portal do paciente e assistente de IA vieram do Medvita Pro.
 - 2026-12-08: o Medvita Pro deixa de ser pacote e o resto do plano dele vem para cá (#74). O plano foi revisto para consultório e clínica, entraram a recepção (#119) e a central de mensagens (#120), e a app Lembretes passou a ser Mensagens (#135).
 - 2026-12-14: a emissão de laudos fica no Medvita Core (alaorneto/medvita-core#356); o Repasse (#54) passa a repartir receitas e despesas entre profissionais por procedimento, categoria de despesa e equipamento; entra a app Equipamentos (#150) na fase 2, antes do Repasse (#161).
+- 2026-12-16: a pré-consulta sai do Portal e vira a app Pré-consulta (#170) na fase 1, depois da Mensagens: o paciente responde por link, sem conta, e o Portal só lista os pedidos pendentes (#47) (#171).
