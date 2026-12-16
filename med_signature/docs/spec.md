@@ -8,6 +8,8 @@ O cofre de certificados ICP-Brasil da organização: o profissional assina pelo 
 
 **Bibliotecas.** O `cryptography` (Apache-2.0 ou BSD-3-Clause), que lê o PKCS#12, confere a cadeia e assina com o A1, é o que o núcleo instala: o `django-skeleton` exige `cryptography>=51.0.0`. A app não o declara em `python_dependencies` nem traz cópia própria, para não disputar a versão com a do núcleo (#167). Um teste confere que o núcleo ainda o exige e que nenhuma outra app o usa fora dos testes.
 
+O **qrcode** (BSD-3-Clause, Python puro), com que o pyHanko desenha o QR code da verificação (#98), também vem do núcleo: o `django-skeleton` exige `django-allauth[mfa]`, e o extra `mfa` exige `qrcode>=7.0.0,<9`. A app não o declara nem traz a roda (#178). Um teste confere, nos dois Pythons de destino, que o núcleo ainda instala um `qrcode` que o extra `qr` do pyHanko aceita (`>=7.3.1`), e outro, que nenhuma outra app o usa fora dos testes. Se o núcleo deixar de trazê-lo, a app passa a levar a roda.
+
 O **pyHanko** 0.38.2 (MIT), que monta o PAdES (#96), vai no pacote da app, em `python_dependencies` (#168). Junto vão as 13 dependências dele que o núcleo não instala, todas em wheel puro (`py3-none-any`) e fixadas pelo SHA-256 (`tools/app_wheels.py`, veja `docs/development.md`):
 
 - pyhanko-certvalidator 0.33.1, asn1crypto, tzlocal, oscrypto e uritools (MIT);

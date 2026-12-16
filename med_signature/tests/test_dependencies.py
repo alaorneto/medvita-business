@@ -3,6 +3,8 @@
 - ``cryptography`` comes from the core (#167): the vault uses it, but does not bundle its own copy.
 - ``pyHanko`` and what the core does not install go in the app's package as exact pure wheels (#168);
   ``lxml``, ``certifi`` and ``idna``, which pyHanko asks for, come from the core like ``cryptography``.
+- ``qrcode``, with which pyHanko draws the QR code of the verification (#178, #98), comes from the core
+  too: ``django-skeleton`` requires ``django-allauth[mfa]``, and its ``mfa`` extra requires ``qrcode``.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ MANIFEST = json.loads((REPOSITORY / "med_signature" / "manifest.json").read_text
 DECLARED = {canonicalize_name(item["name"]): item for item in MANIFEST["python_dependencies"]}
 CRYPTOGRAPHY = re.compile(r"^\s*(from|import)\s+cryptography\b", re.MULTILINE)
 PYHANKO = re.compile(r"^\s*(from|import)\s+pyhanko(_certvalidator)?\b", re.MULTILINE)
+QRCODE = re.compile(r"^\s*(from|import)\s+qrcode\b", re.MULTILINE)
 FROM_THE_CORE = ("cryptography", "lxml", "certifi", "idna")
 PURE = re.compile(r"-(py3|py2\.py3)-none-any\.whl$")
 # The core's only release target (deploy/release/recipe.json of the core), and the oldest Python the
@@ -92,6 +95,49 @@ def test_no_other_app_uses_cryptography_outside_its_tests():
         path.relative_to(REPOSITORY).as_posix()
         for path in _runtime_modules()
         if not path.is_relative_to(REPOSITORY / "med_signature") and CRYPTOGRAPHY.search(path.read_text("utf-8"))
+    ]
+    assert found == []
+
+
+# qrcode (#178)
+
+
+def _qrcode_from_the_core(environment: dict) -> Version | None:
+    """The ``qrcode`` the core installs on ``environment``, when pyHanko's ``qr`` extra accepts it."""
+    installed = _closure("django-skeleton", environment).get("qrcode")
+    [wanted] = [item for item in _requirements("pyhanko", frozenset({"qr"}), _target({})) if item.name == "qrcode"]
+    return installed if installed is not None and installed in wanted.specifier else None
+
+
+@pytest.mark.parametrize("target", TARGETS, ids=lambda target: target["python_version"])
+def test_the_core_installs_the_qrcode_pyhanko_draws_with(target):
+    found = _qrcode_from_the_core(_target(target))
+    assert found is not None and found >= Version("7.3.1")
+
+
+def test_without_the_core_bringing_it_the_qrcode_test_fails(monkeypatch):
+    requires = importlib.metadata.requires
+
+    def without_qrcode(name):
+        # A core whose login no longer brings qrcode (allauth without it): pyHanko still asks for it.
+        items = requires(name) or []
+        if canonicalize_name(name) != "django-allauth":
+            return items
+        return [item for item in items if Requirement(item).name != "qrcode"]
+
+    monkeypatch.setattr(importlib.metadata, "requires", without_qrcode)
+    assert _qrcode_from_the_core(_target(TARGETS[0])) is None
+
+
+def test_the_package_does_not_bundle_qrcode():
+    assert "qrcode" not in DECLARED
+
+
+def test_no_other_app_uses_qrcode_outside_its_tests():
+    found = [
+        path.relative_to(REPOSITORY).as_posix()
+        for path in _runtime_modules()
+        if not path.is_relative_to(REPOSITORY / "med_signature") and QRCODE.search(path.read_text("utf-8"))
     ]
     assert found == []
 
