@@ -1,0 +1,7 @@
+{% extends "med_patients/setup_step.html" %}{% load i18n %}{% block title %}{% translate "Prescrição" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
+{% block heading %}{% translate "Prescrição" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "Cria o receituário. O médico monta a receita no prontuário com os medicamentos do catálogo da Anvisa, emite como documento do prontuário e assina com o certificado ICP-Brasil." %}</p>{% endblock %}
+{% block body %}{% if done %}<section class="card max-w-3xl mb-6"><p>{% translate "A Prescrição está configurada." %}</p></section>
+{% else %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% for field in form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<p class="field-help">{{ field.help_text }}</p>{% endif %}{{ field.errors }}</div>{% endfor %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
+{% include "med_patients/_setup_actions.html" %}
+{% endblock %}

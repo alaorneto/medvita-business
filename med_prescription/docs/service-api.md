@@ -1,0 +1,49 @@
+# API de serviço: Prescrição
+
+`applications.med_prescription.service_api.PrescriptionService`, no contrato do núcleo: métodos keyword-only com `actor`, DTOs congelados, `expected_revision` nas alterações e `idempotency_key` nas criações. A autorização de cada método está na docstring dele e no resumo de [spec.md](spec.md#contract).
+
+## Serviços
+
+| Método | Para quê |
+|---|---|
+| `setup(*, actor, writer_group_ids, reader_group_ids, idempotency_key) -> PadInfo` | Cria o receituário e o compartilha; a mesma chave devolve o mesmo |
+| `is_set_up(*, actor) -> bool` | Se o receituário existe (passo do assistente) |
+| `pad(*, actor) -> PadInfo` | O receituário e se o ator prescreve |
+| `search_medications(*, actor, query, limit=20) -> tuple[MedicationOption, ...]` | Busca no catálogo da Anvisa por produto ou princípio ativo |
+| `catalog_version(*, actor) -> str` | O mês dos arquivos da Anvisa do catálogo carregado |
+| `start_prescription(*, actor, chart_id, idempotency_key) -> PrescriptionInfo` | Começa a receita do prontuário |
+| `prescriptions(*, actor, chart_id) -> tuple[PrescriptionHeader, ...]` | As receitas emitidas do prontuário e os rascunhos do ator |
+| `prescription(*, actor, prescription_id) -> PrescriptionInfo` | Uma receita com os itens; a leitura vai para a trilha |
+| `update_prescription(*, actor, prescription_id, items, expected_revision) -> PrescriptionInfo` | Troca os itens do rascunho |
+| `review_prescription(*, actor, prescription_id, expected_revision) -> PrescriptionReview` | Faz o rascunho do documento e diz as alergias citadas |
+| `issue_prescription(*, actor, prescription_id, expected_revision, confirmed_allergy_ids=()) -> PrescriptionInfo` | Emite o documento do prontuário |
+
+`DOCUMENT_KIND` (`"med_prescription.prescription"`) é o `kind` do documento clínico da receita, o que o `med_records.document_issued` publica.
+
+## DTOs
+
+| DTO | Campos |
+|---|---|
+| `PadInfo` | `sysid`, `name`, `writable`, `revision` |
+| `MedicationOption` | `sysid`, `product`, `active_ingredient`, `category`, `therapeutic_class`, `forms`, `restriction`, `hospital_only` |
+| `PrescriptionItem` | `medication`, `product_ref`, `presentation`, `quantity`, `route`, `dosage` |
+| `PrescriptionHeader` | `sysid`, `chart_id`, `status`, `author_id`, `item_count`, `document_id`, `issued_at`, `created_at` |
+| `PrescriptionInfo` | `header`, `patient_id`, `items`, `writable`, `revision` |
+| `PrescriptionReview` | `prescription`, `allergy_ids` |
+
+## Erros
+
+`NotFound` para receituário, receita ou prontuário ilegível (e para o rascunho de outra pessoa); `Forbidden` para quem não prescreve, não escreve no prontuário ou não é o autor; `InvalidInput` com os campos `items.<n>.<campo>` ou `items` (receita sem item); `Conflict` com `issued`, `stale_revision`, `allergy`, `professional_required` e `already_set_up`.
+
+## Pontos de extensão usados
+
+- **Registries de `med_records`:** `register_document_kind("med_prescription.prescription")`.
+- **Registries de `med_patients`:** `register_setup_step("med_prescription.pad", order 75)`.
+- **Encaixe:** `med_records.chart_overview` (`med_prescription.prescriptions`).
+- **Serviços do Prontuário:** `chart`, `medications`, `allergies`, `draft_document`, `update_document`, `document`, `document_allergy_alerts`, `issue_document` e `record_read`.
+
+A app ainda não publica eventos nem oferece registries.
+
+## Histórico de versões
+
+- 0.1.0: primeira versão (epic #99).

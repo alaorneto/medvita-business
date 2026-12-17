@@ -41,7 +41,7 @@ O contrato de cada superfície se fecha na `docs/spec.md` e na `docs/service-api
 | Receita Saúde (`med_health_receipt`) | Situação do recibo fiscal de um pagamento, pelo serviço; trava de retenção pelo prazo fiscal | #75 |
 | Mensagens (`med_messages`) | Envio de mensagem a um paciente por finalidade e modelo, pelo serviço, respeitando o canal e o consentimento de contato do Core; registry de modelos de mensagem de outras apps; eventos de entrega e, na central, de mensagem recebida | #85, #120 |
 | Assinatura digital (`med_signature`) | Assinatura ICP-Brasil de um documento selado (`seal_digest`), pelo serviço, com o certificado do profissional no cofre da app; evento de documento assinado; página pública de verificação | #93 |
-| Prescrição (`med_prescription`) | Receita estruturada emitida, pelo serviço e por evento; envio ao paciente pela Mensagens quando ativa | #99 |
+| Prescrição (`med_prescription`) | Receita estruturada emitida como documento do prontuário (`kind` `med_prescription.prescription`, publicado pelo `med_records.document_issued` do Core); busca no catálogo da Anvisa pelo serviço; envio ao paciente pela Mensagens quando ativa (#104) | #99 |
 | Pagamento online (`med_online_payments`) | Link de pagamento de uma conta do Financeiro, pelo serviço; o pagamento confirmado entra no Core como `payment_registered` | #112 |
 | Portal do paciente (`med_portal`) | Identidade do paciente externo (`register_portal_patients` do Core); encaixes no portal para outras apps (teleconsulta, renovação de receita, termos, pagamento) | #44 |
 | NFS-e (`med_nfse`) | Situação da nota de um pagamento, pelo serviço; trava de retenção pelo prazo fiscal | #9 |

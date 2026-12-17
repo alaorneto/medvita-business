@@ -1,0 +1,353 @@
+"""Pages of the Prescription app: every read and write goes through PrescriptionService and the Medvita Core's services.
+
+The prescription page has one form: every button saves what was typed first, as the encounter
+editor of the Prontuário does. The catalog search goes by POST, so the words searched never reach a
+URL or a log; the URLs carry only ``sysid``s.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+from django.contrib import messages
+from django.db import transaction
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
+from django.shortcuts import render
+from django.urls import reverse
+from django.utils.translation import gettext
+from django.views.decorators.http import require_POST
+
+from applications.med_patients.service_api import PatientService, clinic_page
+from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
+
+from . import forms, services
+from .service_api import PrescriptionService
+
+BLANK_ROWS = 2
+FIELDS = ("medication", "product_ref", "presentation", "quantity", "route", "dosage")
+CONFLICTS = {
+    "stale_revision": gettext("A receita mudou desde que a página abriu. Atualize a página e tente de novo."),
+    "issued": gettext("A receita já foi emitida e não muda."),
+    "allergy": gettext("A receita cita substância de alergia ativa do paciente: confirme o aviso para emitir."),
+    "professional_required": gettext("Para emitir, cadastre a sua ficha de profissional com o conselho."),
+    "already_set_up": gettext("A Prescrição já foi configurada nesta organização."),
+}
+
+
+def _service() -> PrescriptionService:
+    return PrescriptionService()
+
+
+def _conflict(error: Conflict) -> str:
+    return str(CONFLICTS.get(error.code, gettext("A operação conflita com o estado atual.")))
+
+
+def _errors(error: InvalidInput) -> str:
+    return " ".join(str(text) for texts in error.errors.values() for text in texts)
+
+
+def _revision(request: HttpRequest) -> int:
+    try:
+        return int(request.POST.get("expected_revision", ""))
+    except ValueError:
+        return 0
+
+
+def _posted_items(request: HttpRequest) -> list[dict[str, str]]:
+    try:
+        count = min(int(request.POST.get("item_count", "0")), services.MAX_ITEMS + BLANK_ROWS)
+    except ValueError:
+        count = 0
+    return [{field: request.POST.get(f"items-{index}-{field}", "") for field in FIELDS} for index in range(count)]
+
+
+def _rows(items: list[dict[str, str]]) -> list[dict[str, str]]:
+    """The items and the blank rows of the form, up to the limit."""
+    blank = dict.fromkeys(FIELDS, "")
+    room = max(0, services.MAX_ITEMS - len(items))
+    return [*items, *([blank] * min(BLANK_ROWS, room))]
+
+
+def _item_dict(item: Any) -> dict[str, str]:
+    return {field: getattr(item, field) for field in FIELDS}
+
+
+# ------------------------------------------------------------------------------------ setup
+
+
+@clinic_page()
+def setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The step "Prescrição" of the clinic setup assistant: the pad, shared with the groups chosen."""
+    from skeleton.service_api.access import AccessService
+    from skeleton.service_api.organizations import OrganizationService
+
+    flow = PatientService().setup_flow(actor=request.user, current="med_prescription.pad")
+    service = _service()
+    context: dict[str, Any] = {"organization_id": organization_id, "setup_flow": flow}
+    if service.is_set_up(actor=request.user):
+        return render(request, "med_prescription/setup.html", {**context, "done": True})
+    try:
+        groups = OrganizationService().groups(actor=request.user, page_size=100).items
+    except Forbidden:
+        raise Http404 from None
+    access = AccessService()
+    writers, readers = [], []
+    for profile, bucket in (("med_patients.physician", writers), ("med_patients.health_professional", readers)):
+        group = access.profile_group(actor=request.user, profile_id=profile)
+        if group is not None:
+            bucket.append(str(group.sysid))
+    form = forms.SetupForm(
+        request.POST or None, groups=groups, initial={"writer_groups": writers, "reader_groups": readers}
+    )
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    service.setup(
+                        actor=request.user,
+                        writer_group_ids=tuple(UUID(value) for value in form.cleaned_data["writer_groups"]),
+                        reader_group_ids=tuple(UUID(value) for value in form.cleaned_data["reader_groups"]),
+                        idempotency_key=f"page-setup-{organization_id}",
+                    )
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                form.add_error(None, _errors(error))
+            except Conflict as error:
+                form.add_error(None, _conflict(error))
+            else:
+                if flow is not None and flow.next_url:
+                    return HttpResponseRedirect(flow.next_url)
+                return render(request, "med_prescription/setup.html", {**context, "done": True})
+    return render(request, "med_prescription/setup.html", {**context, "form": form}, status=status)
+
+
+# ------------------------------------------------------------------------------ prescription
+
+
+@require_POST
+@clinic_page()
+def start(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
+    """The button "Nova receita" of the chart's panel: an empty draft of the chart, by the actor."""
+    key = request.POST.get("idempotency_key", "")[:120] or f"page-{chart_id}"
+    try:
+        with transaction.atomic():
+            info = _service().start_prescription(actor=request.user, chart_id=chart_id, idempotency_key=key)
+    except (NotFound, Forbidden, InvalidInput):
+        raise Http404 from None
+    return HttpResponseRedirect(reverse("med_prescription:edit", args=(organization_id, info.header.sysid)))
+
+
+def _page(request: HttpRequest, organization_id: UUID, info: Any, **extra: Any) -> dict[str, Any]:
+    from applications.med_records.service_api import RecordsService
+
+    records = RecordsService()
+    medications = ()
+    if info.writable:
+        medications = tuple(
+            item
+            for item in records.medications(actor=request.user, chart_id=info.header.chart_id)
+            if item.status == "active"
+        )
+    patient = PatientService().header(actor=request.user, patient_id=info.patient_id)
+    items = extra.pop("items", None)
+    if items is None:
+        items = [_item_dict(item) for item in info.items]
+    rows = [dict(row) for row in (_rows(items) if info.writable else items)]
+    general = []
+    for key, texts in (extra.pop("errors", None) or {}).items():
+        parts = key.split(".")
+        if len(parts) == 3 and parts[1].isdigit() and 0 < int(parts[1]) <= len(rows):
+            rows[int(parts[1]) - 1].setdefault("errors", []).extend(str(text) for text in texts)
+        else:
+            general.extend(str(text) for text in texts)
+    allergies = tuple(
+        item for item in records.allergies(actor=request.user, chart_id=info.header.chart_id) if item.status == "active"
+    )
+    return {
+        "organization_id": organization_id,
+        "info": info,
+        "header": info.header,
+        "patient": patient,
+        "rows": rows,
+        "item_errors": any(row.get("errors") for row in rows),
+        "general_errors": general,
+        "strip_allergies": allergies,
+        "medications": medications,
+        "routes": services.ROUTES,
+        "catalog_version": _service().catalog_version(actor=request.user),
+        "status_domain": "med_prescription.prescription",
+        **extra,
+    }
+
+
+def _from_medication(request: HttpRequest, info: Any, medication_id: str) -> dict[str, str] | None:
+    from applications.med_records.service_api import RecordsService
+
+    for item in RecordsService().medications(actor=request.user, chart_id=info.header.chart_id):
+        if str(item.sysid) == medication_id and item.status == "active":
+            return {
+                "medication": item.name,
+                "product_ref": "",
+                "presentation": item.dose,
+                "quantity": "",
+                "route": item.route,
+                "dosage": item.frequency,
+            }
+    return None
+
+
+def _from_product(request: HttpRequest, product_id: str, query: str) -> dict[str, str] | None:
+    if len(query.strip()) < 2:
+        return None
+    for option in _service().search_medications(actor=request.user, query=query, limit=50):
+        if str(option.sysid) == product_id:
+            name = option.product
+            if option.active_ingredient and services.fold(option.active_ingredient) != services.fold(option.product):
+                name = f"{option.product} ({option.active_ingredient})"
+            return {
+                "medication": name[:200],
+                "product_ref": str(option.sysid),
+                "presentation": option.forms[0] if len(option.forms) == 1 else "",
+                "quantity": "",
+                "route": "",
+                "dosage": "",
+            }
+    return None
+
+
+@clinic_page()
+def edit(request: HttpRequest, organization_id: UUID, prescription_id: UUID) -> HttpResponse:
+    """The prescription: the items, the chart's medicines in use and the catalog search; issued, read only."""
+    service = _service()
+    try:
+        info = service.prescription(actor=request.user, prescription_id=prescription_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    if request.method != "POST":
+        return render(request, "med_prescription/edit.html", _page(request, organization_id, info))
+    if not info.writable:
+        raise Http404
+    action = request.POST.get("action", "save")
+    items = [item for item in _posted_items(request) if any(item[field] for field in FIELDS if field != "product_ref")]
+    query = request.POST.get("query", "")[:100]
+    results: tuple[Any, ...] = ()
+    if action.startswith("add_medication:"):
+        added = _from_medication(request, info, action.partition(":")[2])
+        if added is not None:
+            items.append(added)
+    elif action.startswith("add_product:"):
+        added = _from_product(request, action.partition(":")[2], query)
+        if added is not None:
+            items.append(added)
+            query = ""
+    try:
+        with transaction.atomic():
+            info = service.update_prescription(
+                actor=request.user,
+                prescription_id=prescription_id,
+                items=tuple(items),
+                expected_revision=_revision(request),
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except InvalidInput as error:
+        context = _page(request, organization_id, info, items=items, query=query, errors=error.errors)
+        return render(request, "med_prescription/edit.html", context, status=400)
+    except Conflict as error:
+        messages.error(request, _conflict(error))
+        return HttpResponseRedirect(request.path)
+    if action == "search":
+        try:
+            results = service.search_medications(actor=request.user, query=query) if query.strip() else ()
+        except InvalidInput as error:
+            messages.error(request, _errors(error))
+        return render(
+            request,
+            "med_prescription/edit.html",
+            _page(request, organization_id, info, query=query, results=results, searched=True),
+        )
+    if action == "review":
+        try:
+            with transaction.atomic():
+                review = service.review_prescription(
+                    actor=request.user, prescription_id=prescription_id, expected_revision=info.revision
+                )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as error:
+            messages.error(request, _errors(error))
+            return HttpResponseRedirect(request.path)
+        except Conflict as error:
+            messages.error(request, _conflict(error))
+            return HttpResponseRedirect(request.path)
+        return _review_page(request, organization_id, review)
+    if action == "save":
+        messages.success(request, gettext("Rascunho da receita salvo."))
+        return HttpResponseRedirect(request.path)
+    return render(request, "med_prescription/edit.html", _page(request, organization_id, info, query=query))
+
+
+def _review_page(request: HttpRequest, organization_id: UUID, review: Any, status: int = 200) -> HttpResponse:
+    from applications.med_records.service_api import RecordsService
+
+    info = review.prescription
+    records = RecordsService()
+    document = records.document(actor=request.user, document_id=info.header.document_id)
+    wanted = set(review.allergy_ids)
+    allergies = [
+        item for item in records.allergies(actor=request.user, chart_id=info.header.chart_id) if item.sysid in wanted
+    ]
+    context = {
+        "organization_id": organization_id,
+        "info": info,
+        "header": info.header,
+        "patient": PatientService().header(actor=request.user, patient_id=info.patient_id),
+        "document": document,
+        "allergies": allergies,
+    }
+    return render(request, "med_prescription/review.html", context, status=status)
+
+
+@require_POST
+@clinic_page()
+def issue(request: HttpRequest, organization_id: UUID, prescription_id: UUID) -> HttpResponse:
+    """ "Emitir" of the review: the clinical document of the chart is issued; its page has the PDF and the signature."""
+    service = _service()
+    confirmed = []
+    for value in request.POST.getlist("confirmed_allergy")[:50]:
+        try:
+            confirmed.append(UUID(value))
+        except ValueError:
+            continue
+    try:
+        with transaction.atomic():
+            info = service.issue_prescription(
+                actor=request.user,
+                prescription_id=prescription_id,
+                expected_revision=_revision(request),
+                confirmed_allergy_ids=tuple(confirmed),
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except InvalidInput as error:
+        messages.error(request, _errors(error))
+        return HttpResponseRedirect(reverse("med_prescription:edit", args=(organization_id, prescription_id)))
+    except Conflict as error:
+        messages.error(request, _conflict(error))
+        if error.code == "allergy":
+            try:
+                with transaction.atomic():
+                    review = service.review_prescription(
+                        actor=request.user, prescription_id=prescription_id, expected_revision=_revision(request)
+                    )
+            except (Conflict, InvalidInput):
+                review = None
+            if review is not None:
+                return _review_page(request, organization_id, review, status=409)
+        return HttpResponseRedirect(reverse("med_prescription:edit", args=(organization_id, prescription_id)))
+    messages.success(request, gettext("Receita emitida. Gere o PDF e assine com ICP-Brasil no painel do documento."))
+    return HttpResponseRedirect(reverse("med_records:document", args=(organization_id, info.header.document_id)))
