@@ -31,6 +31,7 @@ CONFLICTS = {
     "issued": gettext("A receita já foi emitida e não muda."),
     "allergy": gettext("A receita cita substância de alergia ativa do paciente: confirme o aviso para emitir."),
     "professional_required": gettext("Para emitir, cadastre a sua ficha de profissional com o conselho."),
+    "limit_unconfirmed": gettext("Confirme que cada item com limite de adendo está dentro dele para emitir."),
     "already_set_up": gettext("A Prescrição já foi configurada nesta organização."),
 }
 
@@ -39,7 +40,13 @@ def _service() -> PrescriptionService:
     return PrescriptionService()
 
 
+# Refusals whose detail the service writes for the page (item numbers, never a substance).
+DETAILED = frozenset({"notification_required", "proscribed", "address_required"})
+
+
 def _conflict(error: Conflict) -> str:
+    if error.code in DETAILED:
+        return str(error)
     return str(CONFLICTS.get(error.code, gettext("A operação conflita com o estado atual.")))
 
 
@@ -157,29 +164,46 @@ def _page(request: HttpRequest, organization_id: UUID, info: Any, **extra: Any) 
     if items is None:
         items = [_item_dict(item) for item in info.items]
     rows = [dict(row) for row in (_rows(items) if info.writable else items)]
-    general = []
+    general: list[str] = []
+    justification_errors: list[str] = []
     for key, texts in (extra.pop("errors", None) or {}).items():
         parts = key.split(".")
-        if len(parts) == 3 and parts[1].isdigit() and 0 < int(parts[1]) <= len(rows):
+        if key == "justification":
+            justification_errors.extend(str(text) for text in texts)
+        elif len(parts) == 3 and parts[1].isdigit() and 0 < int(parts[1]) <= len(rows):
             rows[int(parts[1]) - 1].setdefault("errors", []).extend(str(text) for text in texts)
         else:
             general.extend(str(text) for text in texts)
     allergies = tuple(
         item for item in records.allergies(actor=request.user, chart_id=info.header.chart_id) if item.status == "active"
     )
+    controls = {control.number: control for control in info.controls}
+    for number, row in enumerate(rows, start=1):
+        if number in controls and controls[number].matches:
+            row["control"] = controls[number]
+    kind = extra.pop("kind", None) or ("special" if info.kind == "special" else "common")
+    justification = extra.pop("justification", None)
+    if justification is None:
+        justification = info.justification
     return {
         "organization_id": organization_id,
         "info": info,
         "header": info.header,
         "patient": patient,
         "rows": rows,
-        "item_errors": any(row.get("errors") for row in rows),
+        "item_errors": any(row.get("errors") for row in rows) or bool(justification_errors),
         "general_errors": general,
         "strip_allergies": allergies,
         "medications": medications,
         "routes": services.ROUTES,
         "catalog_version": _service().catalog_version(actor=request.user),
         "status_domain": "med_prescription.prescription",
+        "control_domain": "med_prescription.control",
+        "kind_domain": "med_prescription.kind",
+        "kind": kind,
+        "justification": justification,
+        "justification_errors": justification_errors,
+        "forced_special": any(control.rule in ("special", "limit") for control in info.controls),
         **extra,
     }
 
@@ -232,6 +256,9 @@ def edit(request: HttpRequest, organization_id: UUID, prescription_id: UUID) -> 
     if not info.writable:
         raise Http404
     action = request.POST.get("action", "save")
+    kind = request.POST.get("kind") if request.POST.get("kind") in ("common", "special") else None
+    justification = request.POST.get("justification")
+    justification = justification[:600] if isinstance(justification, str) else None
     items = [item for item in _posted_items(request) if any(item[field] for field in FIELDS if field != "product_ref")]
     query = request.POST.get("query", "")[:100]
     results: tuple[Any, ...] = ()
@@ -251,11 +278,22 @@ def edit(request: HttpRequest, organization_id: UUID, prescription_id: UUID) -> 
                 prescription_id=prescription_id,
                 items=tuple(items),
                 expected_revision=_revision(request),
+                kind=kind,
+                justification=justification,
             )
     except (NotFound, Forbidden):
         raise Http404 from None
     except InvalidInput as error:
-        context = _page(request, organization_id, info, items=items, query=query, errors=error.errors)
+        context = _page(
+            request,
+            organization_id,
+            info,
+            items=items,
+            query=query,
+            errors=error.errors,
+            kind=kind,
+            justification=justification,
+        )
         return render(request, "med_prescription/edit.html", context, status=400)
     except Conflict as error:
         messages.error(request, _conflict(error))
@@ -279,8 +317,8 @@ def edit(request: HttpRequest, organization_id: UUID, prescription_id: UUID) -> 
         except (NotFound, Forbidden):
             raise Http404 from None
         except InvalidInput as error:
-            messages.error(request, _errors(error))
-            return HttpResponseRedirect(request.path)
+            context = _page(request, organization_id, info, errors=error.errors)
+            return render(request, "med_prescription/edit.html", context, status=400)
         except Conflict as error:
             messages.error(request, _conflict(error))
             return HttpResponseRedirect(request.path)
@@ -308,6 +346,9 @@ def _review_page(request: HttpRequest, organization_id: UUID, review: Any, statu
         "patient": PatientService().header(actor=request.user, patient_id=info.patient_id),
         "document": document,
         "allergies": allergies,
+        "limits": [control for control in info.controls if control.rule == "limit"],
+        "control_domain": "med_prescription.control",
+        "kind_domain": "med_prescription.kind",
     }
     return render(request, "med_prescription/review.html", context, status=status)
 
@@ -330,6 +371,7 @@ def issue(request: HttpRequest, organization_id: UUID, prescription_id: UUID) ->
                 prescription_id=prescription_id,
                 expected_revision=_revision(request),
                 confirmed_allergy_ids=tuple(confirmed),
+                limits_confirmed=request.POST.get("limits_confirmed") == "1",
             )
     except (NotFound, Forbidden):
         raise Http404 from None
@@ -338,7 +380,7 @@ def issue(request: HttpRequest, organization_id: UUID, prescription_id: UUID) ->
         return HttpResponseRedirect(reverse("med_prescription:edit", args=(organization_id, prescription_id)))
     except Conflict as error:
         messages.error(request, _conflict(error))
-        if error.code == "allergy":
+        if error.code in ("allergy", "limit_unconfirmed"):
             try:
                 with transaction.atomic():
                     review = service.review_prescription(

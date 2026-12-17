@@ -231,3 +231,77 @@ def test_the_issued_prescription_is_signed_with_icp_from_the_document_panel(vaul
     assert done.state == "signed" and signed.status == "signed" and content.startswith(original)
     checked = pades.verify(content, trust_pems=(pki.pem(pki.root()[1]),), other_pems=(pki.pem(pki.intermediate()[1]),))
     assert checked.intact and checked.valid and checked.trusted
+
+
+# ------------------------------------------------------------------------- controlled prescription (#101)
+
+SERTRALINE = {
+    "medication": "Cloridrato de sertralina",
+    "presentation": "50 mg, comprimido",
+    "quantity": "30 (trinta) comprimidos",
+    "route": "oral",
+    "dosage": "Tomar 1 comprimido pela manhã.",
+}
+CODEINE = {
+    "medication": "Paracetamol + fosfato de codeína",
+    "presentation": "500 mg + 30 mg",
+    "quantity": "12 (doze) comprimidos",
+    "route": "oral",
+    "dosage": "1 comprimido de 6 em 6 horas se dor.",
+}
+
+
+def test_a_controlled_medicine_is_issued_as_the_special_prescription_in_two_copies(rx):
+    prescription = issued(rx, SERTRALINE)
+    assert prescription.header.kind == "special" and prescription.kind == "special"
+    with rx.doctor() as doctor:
+        document = RecordsService().document(actor=doctor, document_id=prescription.header.document_id)
+    assert document.header.issued and document.header.kind == DOCUMENT_KIND
+    assert document.header.title == "Receita de controle especial"
+    first, second = document.body.split("2ª via - Orientação ao Paciente")
+    assert first.startswith("1ª via - Retenção da Farmácia ou Drogaria")
+    for copy in (first, second):
+        assert "Paciente: Paciente Receita" in copy and "Avenida Paulista, 1000" in copy
+        assert "Cloridrato de sertralina, 50 mg, comprimido — 30 (trinta) comprimidos" in copy
+        assert "Identificação do comprador" in copy
+
+
+def test_an_adendo_limit_is_confirmed_before_the_special_prescription(rx):
+    info = rx.fill(rx.start(), CODEINE)
+    service = PrescriptionService()
+    with rx.doctor() as doctor:
+        review = service.review_prescription(
+            actor=doctor, prescription_id=info.header.sysid, expected_revision=info.revision
+        )
+        with pytest.raises(Conflict) as error:
+            service.issue_prescription(
+                actor=doctor, prescription_id=info.header.sysid, expected_revision=review.prescription.revision
+            )
+        assert error.value.code == "limit_unconfirmed"
+        done = service.issue_prescription(
+            actor=doctor,
+            prescription_id=info.header.sysid,
+            expected_revision=review.prescription.revision,
+            limits_confirmed=True,
+        )
+    assert done.header.status == "issued" and done.header.kind == "special"
+
+
+def test_the_review_page_asks_for_the_limit_and_issues(rx):
+    organization = rx.side.organization.pk
+    info = rx.fill(rx.start(), CODEINE)
+    client = client_for(rx.side.doctor)
+    edit = reverse("med_prescription:edit", args=(organization, info.header.sysid))
+    fields = {f"items-0-{key}": value for key, value in CODEINE.items()}
+    review = client.post(edit, {"expected_revision": info.revision, "item_count": 1, **fields, "action": "review"})
+    html = review.content.decode()
+    assert review.status_code == 200 and "Limite do adendo" in html and "limits_confirmed" in html
+    assert "2ª via - Orientação ao Paciente" in html
+    with rx.doctor() as doctor:
+        info = PrescriptionService().prescription(actor=doctor, prescription_id=info.header.sysid)
+    url = reverse("med_prescription:issue", args=(organization, info.header.sysid))
+    refused = client.post(url, {"expected_revision": info.revision})
+    assert refused.status_code == 409 and "Confirme que cada item" in refused.content.decode()
+    done = client.post(url, {"expected_revision": info.revision, "limits_confirmed": "1"})
+    assert done.status_code == 302
+    assert done["Location"] == reverse("med_records:document", args=(organization, info.header.document_id))

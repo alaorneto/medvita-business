@@ -2,13 +2,19 @@
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0"><nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'med_records:home' organization_id %}">{% translate "Prontuário" %}</a></li><li><a href="{% url 'med_records:patient_section' organization_id info.patient_id %}" translate="no">{{ patient.code }}</a></li><li><span aria-current="page">{% translate "Receita" %}</span></li></ol></nav>
-<h1>{% translate "Receita" %} {{ header.status|status_badge:status_domain }}</h1>
+<h1>{% translate "Receita" %} {{ header.status|status_badge:status_domain }} {{ info.kind|status_badge:kind_domain }}</h1>
 <p class="page-description">{% if info.writable %}{% translate "Só você altera até emitir. Emitida, a receita vira documento do prontuário: o PDF e a assinatura ICP-Brasil saem da página do documento. Todo botão grava o que foi digitado." %}{% else %}{% translate "Receita emitida: o texto selado, o PDF e a assinatura estão na página do documento." %}{% endif %}</p></div>
 {% if header.document_id and header.status == "issued" %}<a class="btn btn-secondary" href="{% url 'med_records:document' organization_id header.document_id %}">{% translate "Abrir o documento" %}</a>{% endif %}</div>
 {% include "med_records/_clinical_strip.html" with strip_patient_id=info.patient_id strip_chart_id=header.chart_id %}
 {% if info.writable %}<form method="post" class="mb-6" data-unsaved-warning>{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ info.revision }}"><input type="hidden" name="item_count" value="{{ rows|length }}">
 {% if item_errors or general_errors %}<div class="message error mb-4" role="alert"><p>{% translate "Confira os medicamentos marcados." %}</p></div>{% endif %}
 <section class="card mb-4" aria-labelledby="items-heading"><h2 id="items-heading" class="section-heading">{% translate "Medicamentos" %}</h2>
+<fieldset class="mb-4"><legend>{% translate "Tipo de receita" %}</legend>
+<label class="flex items-center gap-2"><input type="radio" name="kind" value="common"{% if kind == "common" %} checked{% endif %}> {% translate "Receita comum" %}</label>
+<label class="flex items-center gap-2"><input type="radio" name="kind" value="special"{% if kind == "special" %} checked{% endif %}> {% translate "Receita de controle especial, em duas vias" %}</label>
+<div class="field"><label for="id_justification">{% translate "Justificativa, com CID ou diagnóstico (opcional)" %}</label><textarea id="id_justification" name="justification" rows="2" maxlength="500">{{ justification }}</textarea><p class="field-help">{% translate "Na receita de controle especial, acima de 3 substâncias da lista C1 ou de 60 dias de tratamento (Portaria SVS/MS 344/1998, art. 60). Sai nas duas vias." %}</p>{% if justification_errors %}<ul class="errorlist">{% for text in justification_errors %}<li>{{ text }}</li>{% endfor %}</ul>{% endif %}</div>
+{% if forced_special %}<p class="field-help">{% translate "Um medicamento de lista controlada pede a receita de controle especial: ela sai assim mesmo com receita comum marcada. Escreva a quantidade em algarismos e por extenso, como 30 (trinta) comprimidos." %}</p>{% else %}<p class="field-help">{% translate "A receita de controle especial (Portaria SVS/MS 344/1998) sai em duas vias, com o endereço do paciente e os campos do comprador e do fornecedor." %}</p>{% endif %}
+</fieldset>
 <datalist id="routes">{% for route in routes %}<option value="{{ route }}">{% endfor %}</datalist>
 {% for row in rows %}{% with number=forloop.counter %}<fieldset class="mb-4"><legend>{% blocktranslate %}Medicamento {{ number }}{% endblocktranslate %}</legend><input type="hidden" name="items-{{ forloop.counter0 }}-product_ref" value="{{ row.product_ref }}">
 <div class="form-grid">
@@ -18,9 +24,11 @@
 <div class="field"><label for="item-{{ forloop.counter0 }}-route">{% translate "Via" %}</label><input id="item-{{ forloop.counter0 }}-route" name="items-{{ forloop.counter0 }}-route" value="{{ row.route }}" maxlength="60" autocomplete="off" list="routes"></div>
 </div>
 <div class="field"><label for="item-{{ forloop.counter0 }}-dosage">{% translate "Posologia" %}</label><textarea id="item-{{ forloop.counter0 }}-dosage" name="items-{{ forloop.counter0 }}-dosage" rows="2" maxlength="500">{{ row.dosage }}</textarea></div>
+{% if row.control %}<div class="field-help">{% for match in row.control.matches %}<p>{{ match.rule|status_badge:control_domain }} {% blocktranslate with substance=match.substance list=match.list_code %}{{ substance }}, lista {{ list }}{% endblocktranslate %}{% if match.note %}. {{ match.note }}{% endif %}</p>{% endfor %}</div>{% endif %}
 {% if row.errors %}<ul class="errorlist">{% for text in row.errors %}<li>{{ text }}</li>{% endfor %}</ul>{% endif %}
 </fieldset>{% endwith %}{% endfor %}
 {% if general_errors %}<ul class="errorlist">{% for text in general_errors %}<li>{{ text }}</li>{% endfor %}</ul>{% endif %}
+<p class="field-help">{% translate "As listas de controle são as da RDC 1.036/2026 (Portaria SVS/MS 344/1998, Anexo I), comparadas pelo nome do medicamento e pelo princípio ativo do catálogo: a conferência é sua." %}</p>
 <p class="field-help">{% translate "Linha deixada em branco não entra na receita. Para mais medicamentos, salve o rascunho: novas linhas aparecem." %}</p>
 <div class="form-actions"><button type="submit" name="action" value="review" class="btn btn-primary">{% translate "Revisar e emitir" %}</button><button type="submit" name="action" value="save" class="btn btn-secondary">{% translate "Salvar rascunho" %}</button></div></section>
 {% if medications %}<section class="card mb-4" aria-labelledby="in-use-heading"><h2 id="in-use-heading" class="section-heading">{% translate "Medicamentos em uso" %}</h2><ul class="plain-list">{% for item in medications %}<li>{{ item.name }}{% if item.dose %} · {{ item.dose }}{% endif %}{% if item.route %} · {{ item.route }}{% endif %}{% if item.frequency %} · {{ item.frequency }}{% endif %} <button type="submit" name="action" value="add_medication:{{ item.sysid }}" class="btn btn-secondary">{% translate "Incluir na receita" %}</button></li>{% endfor %}</ul></section>{% endif %}

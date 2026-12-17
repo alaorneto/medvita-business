@@ -14,9 +14,9 @@
 | `start_prescription(*, actor, chart_id, idempotency_key) -> PrescriptionInfo` | Começa a receita do prontuário |
 | `prescriptions(*, actor, chart_id) -> tuple[PrescriptionHeader, ...]` | As receitas emitidas do prontuário e os rascunhos do ator |
 | `prescription(*, actor, prescription_id) -> PrescriptionInfo` | Uma receita com os itens; a leitura vai para a trilha |
-| `update_prescription(*, actor, prescription_id, items, expected_revision) -> PrescriptionInfo` | Troca os itens do rascunho |
-| `review_prescription(*, actor, prescription_id, expected_revision) -> PrescriptionReview` | Faz o rascunho do documento e diz as alergias citadas |
-| `issue_prescription(*, actor, prescription_id, expected_revision, confirmed_allergy_ids=()) -> PrescriptionInfo` | Emite o documento do prontuário |
+| `update_prescription(*, actor, prescription_id, items, expected_revision, kind=None, justification=None) -> PrescriptionInfo` | Troca os itens do rascunho e, quando dados, o tipo escolhido (`common` ou `special`) e a justificativa do art. 60 da Portaria 344 |
+| `review_prescription(*, actor, prescription_id, expected_revision) -> PrescriptionReview` | Confere as listas de controle, faz o rascunho do documento e diz as alergias citadas |
+| `issue_prescription(*, actor, prescription_id, expected_revision, confirmed_allergy_ids=(), limits_confirmed=False) -> PrescriptionInfo` | Emite o documento do prontuário; `limits_confirmed` confirma os itens com limite de adendo |
 
 `DOCUMENT_KIND` (`"med_prescription.prescription"`) é o `kind` do documento clínico da receita, o que o `med_records.document_issued` publica.
 
@@ -27,13 +27,15 @@
 | `PadInfo` | `sysid`, `name`, `writable`, `revision` |
 | `MedicationOption` | `sysid`, `product`, `active_ingredient`, `category`, `therapeutic_class`, `forms`, `restriction`, `hospital_only` |
 | `PrescriptionItem` | `medication`, `product_ref`, `presentation`, `quantity`, `route`, `dosage` |
-| `PrescriptionHeader` | `sysid`, `chart_id`, `status`, `author_id`, `item_count`, `document_id`, `issued_at`, `created_at` |
-| `PrescriptionInfo` | `header`, `patient_id`, `items`, `writable`, `revision` |
+| `PrescriptionHeader` | `sysid`, `chart_id`, `status`, `kind` (o escolhido no rascunho; o emitido depois), `author_id`, `item_count`, `document_id`, `issued_at`, `created_at` |
+| `PrescriptionInfo` | `header`, `patient_id`, `items`, `writable`, `revision`, `kind` (o tipo com que sai), `controls`, `justification` |
+| `ItemControl` | `number`, `rule` (a mais estrita do item), `matches` |
+| `ControlledMatch` | `substance`, `list_code`, `rule`, `note` |
 | `PrescriptionReview` | `prescription`, `allergy_ids` |
 
 ## Erros
 
-`NotFound` para receituário, receita ou prontuário ilegível (e para o rascunho de outra pessoa); `Forbidden` para quem não prescreve, não escreve no prontuário ou não é o autor; `InvalidInput` com os campos `items.<n>.<campo>` ou `items` (receita sem item); `Conflict` com `issued`, `stale_revision`, `allergy`, `professional_required` e `already_set_up`.
+`NotFound` para receituário, receita ou prontuário ilegível (e para o rascunho de outra pessoa); `Forbidden` para quem não prescreve, não escreve no prontuário ou não é o autor; `InvalidInput` com os campos `items.<n>.<campo>` ou `items` (receita sem item); `Conflict` com `issued`, `stale_revision`, `allergy`, `professional_required`, `already_set_up`, e, na receita de controle especial (#101), `notification_required`, `proscribed`, `address_required` e `limit_unconfirmed`. As mensagens citam o número do item, nunca a substância. `InvalidInput` também traz `items` (receita longa demais), `items.<n>.quantity` (quantidade sem extenso), `justification` (mais de três substâncias da C1 sem ela, ou mais de 500 caracteres) e `kind`.
 
 ## Pontos de extensão usados
 

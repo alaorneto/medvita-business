@@ -67,9 +67,21 @@ def prepare(clinic: Any, side: Any, *, registry: bool = True, records: bool = Tr
         )
 
 
-def chart(clinic: Any, side: Any, name: str = "Paciente Receita") -> tuple[Any, Any]:
+ADDRESS = {
+    "postal_code": "01310-100",
+    "street": "Avenida Paulista",
+    "number": "1000",
+    "district": "Bela Vista",
+    "city": "São Paulo",
+    "state": "SP",
+}
+
+
+def chart(clinic: Any, side: Any, name: str = "Paciente Receita", *, address: bool = True) -> tuple[Any, Any]:
+    """A patient of ``side`` (with the full address the special prescription asks for) and their chart."""
     with clinic.as_user(side.reception, side.organization) as reception:
-        patient = PatientService().create(actor=reception, data=PatientInput(full_name=name))
+        data = PatientInput(full_name=name, **(ADDRESS if address else {}))
+        patient = PatientService().create(actor=reception, data=data)
     with clinic.as_user(side.doctor, side.organization) as doctor:
         opened = RecordsService().open_chart(actor=doctor, patient_id=patient.sysid)
     return opened.sysid, patient.sysid

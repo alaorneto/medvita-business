@@ -21,7 +21,7 @@ class MedPrescriptionConfig(AppConfig):
         from skeleton.system.registry import TableSpec, register
 
         from .integration import register_all
-        from .models import MedicationProduct, Prescription, PrescriptionPad
+        from .models import ControlledSubstance, MedicationProduct, Prescription, PrescriptionPad
         from .reference_data import load_after_migrate
 
         register_app(AppManifest.from_json(Path(self.path) / "manifest.json", app_config=self))
@@ -51,6 +51,19 @@ class MedPrescriptionConfig(AppConfig):
         )
         register(
             TableSpec(
+                model=ControlledSubstance,
+                description=gettext_lazy(
+                    "Substâncias das listas da Portaria SVS/MS 344/1998 e a receita que cada uma pede, global."
+                ),
+                label=gettext_lazy("Substâncias controladas"),
+                scope="global",
+                read_fields=("substance", "list_code", "rule", "names", "note", "listed", "version"),
+                write_fields=(),
+                expose_api=False,
+            )
+        )
+        register(
+            TableSpec(
                 model=PrescriptionPad,
                 description=gettext_lazy("O receituário da organização: quem prescreve e quem lê as receitas."),
                 label=gettext_lazy("Receituário"),
@@ -64,13 +77,24 @@ class MedPrescriptionConfig(AppConfig):
                 model=Prescription,
                 description=gettext_lazy("Receitas estruturadas dos prontuários; os itens são dado de saúde."),
                 label=gettext_lazy("Receitas"),
-                read_fields=("pad", "chart", "patient", "author", "status", "items", "document", "issued_at"),
+                read_fields=(
+                    "pad",
+                    "chart",
+                    "patient",
+                    "author",
+                    "status",
+                    "kind",
+                    "items",
+                    "justification",
+                    "document",
+                    "issued_at",
+                ),
                 write_fields=(),
-                sensitive_fields=("items",),
+                sensitive_fields=("items", "justification"),
                 expose_api=False,
                 access_parent="pad",
             )
         )
         register_all()
-        # The medication catalog comes with the installation (docs/adr.md).
+        # The medication catalog and the controlled substances come with the installation (docs/adr.md).
         post_migrate.connect(load_after_migrate, sender=self, dispatch_uid="med_prescription.reference_data")

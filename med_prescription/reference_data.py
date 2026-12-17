@@ -1,9 +1,11 @@
-"""The medication catalog that comes with the app (#102, #100): reading the file and loading it after ``migrate``.
+"""The reference data that comes with the app (#102, #100, #101): reading the files and loading them after ``migrate``.
 
 ``refdata/medicamentos_anvisa.csv`` is built by ``tools/refdata_medications.py`` from the Anvisa open
-data (``refdata/README.md``). After each ``migrate``, the app loads it with ``load_medications``, the
-same command an operator would use, when that version is not in the database yet. Set
-``MED_PRESCRIPTION_REFERENCE_DATA=off`` to keep a catalog of one's own.
+data, and ``refdata/controlados_rdc_1036_2026.csv`` by ``tools/refdata_controlled.py`` from the text
+of the RDC that updates Annex I of Portaria 344/1998 (``refdata/README.md``). After each
+``migrate``, the app loads each one with its command (``load_medications``,
+``load_controlled_substances``), the same an operator would use, when that version is not in the
+database yet. Set ``MED_PRESCRIPTION_REFERENCE_DATA=off`` to keep tables of one's own.
 """
 
 from __future__ import annotations
@@ -42,6 +44,14 @@ LIMITS = {
     "restriction": 300,
 }
 MAX_ROWS = 50_000
+CONTROLLED_FILE = REFDATA / "controlados_rdc_1036_2026.csv"
+# The RDC that published the shipped version of Annex I.
+CONTROLLED_VERSION = "RDC-1036-2026"
+CONTROLLED_COLUMNS = ("substance", "list", "rule", "names", "note")
+CONTROLLED_LISTS = ("A1", "A2", "A3", "B1", "B2", "C1", "C2", "C3", "C5", "E", "F1", "F2", "F3", "F4")
+CONTROLLED_RULES = ("common", "special", "limit", "notification", "proscribed")
+CONTROLLED_LIMITS = {"substance": 120, "names": 400, "note": 400}
+MAX_SUBSTANCES = 5_000
 
 
 class ReferenceDataError(ValueError):
@@ -79,6 +89,41 @@ def read_catalog(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def read_controlled(path: Path) -> list[dict[str, Any]]:
+    """The rows of a controlled-substance file (UTF-8, ``;``, the header of ``CONTROLLED_COLUMNS``), validated."""
+    from .services import fold
+
+    with path.open(encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle, delimiter=";")
+        if tuple(reader.fieldnames or ()) != CONTROLLED_COLUMNS:
+            raise ReferenceDataError("The header must be: " + ";".join(CONTROLLED_COLUMNS) + ".")
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for number, row in enumerate(reader, start=2):
+            if None in row or any(value is None for value in row.values()):
+                raise ReferenceDataError(f"Line {number}: wrong number of columns.")
+            values = {column: " ".join(row[column].split()) for column in CONTROLLED_COLUMNS}
+            if not values["substance"]:
+                raise ReferenceDataError(f"Line {number}: substance is empty.")
+            if values["list"] not in CONTROLLED_LISTS:
+                raise ReferenceDataError(f"Line {number}: list is one of " + ", ".join(CONTROLLED_LISTS) + ".")
+            if values["rule"] not in CONTROLLED_RULES:
+                raise ReferenceDataError(f"Line {number}: rule is one of " + ", ".join(CONTROLLED_RULES) + ".")
+            for column, size in CONTROLLED_LIMITS.items():
+                if len(values[column]) > size:
+                    raise ReferenceDataError(f"Line {number}: {column} has more than {size} characters.")
+            key = f"{values['list']}|{fold(values['substance'])}"
+            if key in seen:
+                raise ReferenceDataError(f"Line {number}: repeated substance in the list.")
+            seen.add(key)
+            names = [values["substance"], *(name.strip() for name in values["names"].split("|") if name.strip())]
+            search = "|".join(dict.fromkeys(fold(name) for name in names))
+            rows.append({**values, "key": key[:140], "search_names": search[:600]})
+            if len(rows) > MAX_SUBSTANCES:
+                raise ReferenceDataError(f"More than {MAX_SUBSTANCES} substances.")
+    return rows
+
+
 def missing() -> bool:
     """Whether the installation lacks the shipped version of the catalog."""
     from .models import MedicationProduct
@@ -86,15 +131,35 @@ def missing() -> bool:
     return CATALOG_FILE.is_file() and not MedicationProduct.objects.filter(version=CATALOG_VERSION).exists()
 
 
+def controlled_missing() -> bool:
+    """Whether the installation lacks the shipped version of the controlled substances."""
+    from .models import ControlledSubstance
+
+    return CONTROLLED_FILE.is_file() and not ControlledSubstance.objects.filter(version=CONTROLLED_VERSION).exists()
+
+
 def load_missing() -> bool:
-    """Load the shipped catalog when its version is missing; whether it was loaded."""
+    """Load the shipped catalog and controlled substances whose version is missing; whether any was loaded."""
     from django.core.management import call_command
 
-    if not missing():
-        return False
-    # The command opens the system context the core accepts for a global table (only it may).
-    call_command("load_medications", str(CATALOG_FILE), "--version", CATALOG_VERSION, "--confirm", stdout=io.StringIO())
-    return True
+    loaded = False
+    # The commands open the system context the core accepts for a global table (only they may).
+    if missing():
+        call_command(
+            "load_medications", str(CATALOG_FILE), "--version", CATALOG_VERSION, "--confirm", stdout=io.StringIO()
+        )
+        loaded = True
+    if controlled_missing():
+        call_command(
+            "load_controlled_substances",
+            str(CONTROLLED_FILE),
+            "--version",
+            CONTROLLED_VERSION,
+            "--confirm",
+            stdout=io.StringIO(),
+        )
+        loaded = True
+    return loaded
 
 
 def load_after_migrate(sender: Any = None, using: str = "default", verbosity: int = 1, **kwargs: Any) -> None:
@@ -104,4 +169,7 @@ def load_after_migrate(sender: Any = None, using: str = "default", verbosity: in
     if using != "default":
         return
     if load_missing() and verbosity:
-        logger.info("med_prescription.reference_data_loaded", extra={"version": CATALOG_VERSION})
+        logger.info(
+            "med_prescription.reference_data_loaded",
+            extra={"version": CATALOG_VERSION, "controlled_version": CONTROLLED_VERSION},
+        )

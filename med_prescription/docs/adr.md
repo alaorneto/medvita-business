@@ -27,7 +27,7 @@ Pesquisa de 17/12/2026 nas fontes oficiais citadas. "Não confirmado" marca o qu
 | **Produtos registrados (Anvisa, dados abertos)** `DADOS_ABERTOS_MEDICAMENTOS.csv` | Registros válidos, pelo dicionário (o arquivo baixado traz também os inativos, na coluna `SITUACAO_REGISTRO`): nome do produto, princípio ativo, número do registro e do processo, empresa detentora (CNPJ e razão social), vencimento do registro, categoria regulatória (novo, similar, genérico...), classe terapêutica. Não traz apresentação nem EAN | Mensal, com dados até o fim do mês anterior | Não confirmado | Escolhida |
 | **Restrição de medicamentos (Anvisa, dados abertos)** `TA_RESTRICAO_MEDICAMENTO.csv` | Nome do produto, classe terapêutica (EphMRA), princípio ativo, concentração, destinação, forma física, restrição de prescrição, uso restrito a hospital, restrição de uso | Diária | Não confirmado | Escolhida |
 | **Lista de preços da CMED (Anvisa)** PMC e PMVG em XLSX | Preço máximo por apresentação; a página não descreve as colunas | Arquivo de 09/12/2026; periodicidade não confirmada | A página não diz; o rodapé do portal gov.br põe o conteúdo do site em CC BY-ND 3.0, que proíbe obra derivada | Fora agora |
-| **Anexo I da Portaria 344/1998** (listas A1 a F) | As substâncias de cada lista e as exceções (adendos) | Por RDC; a versão vigente na página da Anvisa, modificada em 13/07/2026, é a RDC 1.036, de 09/07/2026 | Ato oficial: não tem proteção autoral (Lei 9.610/1998, art. 8º, IV) | Escolhida, transcrita à mão |
+| **Anexo I da Portaria 344/1998** (listas A1 a F) | As substâncias de cada lista e as exceções (adendos) | Por RDC; a versão vigente na página da Anvisa, modificada em 13/07/2026, é a RDC 1.036, de 09/07/2026 | Ato oficial: não tem proteção autoral (Lei 9.610/1998, art. 8º, IV) | Escolhida, extraída do texto oficial |
 | **Plataformas de prescrição** (Memed e similares) | Base própria de medicamentos e a receita pronta | Da plataforma | Contrato comercial | Recusada |
 
 Fontes:
@@ -57,7 +57,7 @@ Uma integração com plataforma, se o produto quiser, é outra decisão, com a p
   - da restrição de medicamentos, quando o produto e o princípio ativo cruzam: as formas físicas das apresentações, a restrição de prescrição e o uso só hospitalar (quando todas as apresentações dizem que sim).
 
   A concentração da restrição vem sem unidade: a apresentação do item fica em texto livre, escrita pelo médico. Um produto que sai do arquivo numa carga nova fica marcado como fora da lista e deixa de aparecer na busca. O item que já está numa receita não muda, porque a receita guarda o texto do item.
-- **Substâncias controladas:** uma tabela global com a substância, a lista do Anexo I (A1, A2, A3, B1, B2, C1, C2, C3, C5, D1, D2, E, F1 a F4) e as exceções que mudam a receita (por exemplo, o carisoprodol da lista B1, adendo 16, "sem retenção de receita" na RDC 1.023/2026). A tabela é transcrita à mão do anexo da RDC vigente, guardada num CSV da app (`med_prescription/refdata/`), com a RDC na versão, e revisada por um farmacêutico ou médico antes da `main`, como as faixas do catálogo de exames do Medvita Core.
+- **Substâncias controladas:** uma tabela global com a substância, a lista do Anexo I (A1, A2, A3, B1, B2, C1, C2, C3, C5, D1, D2, E, F1 a F4) e as exceções que mudam a receita (por exemplo, o carisoprodol da lista B1, adendo 16, "sem retenção de receita" na RDC 1.023/2026). A tabela é extraída do anexo da RDC vigente por `tools/refdata_controlled.py`, que lê o texto publicado no portal de legislação da Anvisa e aplica as exceções dos adendos, escritas numa tabela da própria ferramenta com o número de cada adendo; a ferramenta para quando um adendo cita uma substância que a lista não tem mais. O resultado é um CSV da app (`med_prescription/refdata/`), com a RDC na versão, revisado por um farmacêutico ou médico antes da `main`, como as faixas do catálogo de exames do Medvita Core. As listas D1 e D2 (precursores e insumos) ficam fora: não decidem a receita.
 
 ### Comandos de carga
 
@@ -84,16 +84,18 @@ python -m django load_controlled_substances med_prescription/refdata/controlados
 | B1, B2 | Notificação de Receita B ou B2 | Não, pelo mesmo motivo |
 | C2 (retinoides sistêmicos), C3 (talidomida) | Notificação de receita especial | Não, pelo mesmo motivo |
 | C1, C5 | Receita de controle especial, em duas vias | Sim, com assinatura ICP-Brasil (Lei 14.063/2020, art. 13) |
+| Adendos que levam à receita de controle especial: codeína, tramadol e outros da A2 até o limite por unidade posológica; difenoxilato, ópio, oxicodona e buprenorfina da A1 nas formas do adendo; fenobarbital, barbital, barbexaclona e perampanel da B1; produtos de Cannabis com até 0,2% de THC | Receita de controle especial, em duas vias; nos itens com limite, o médico confirma que está dentro dele | Sim |
+| Adendos que tiram a retenção: carisoprodol (B1), loperamida (C1), C2 e C5 de uso tópico | Receita comum | Sim |
 | E, F | Não podem ser prescritas (Portaria 344/1998, art. 61) | Não |
 
-- Prazos e quantidades máximas por lista (30 dias de validade, 60 dias de tratamento na lista C1, no máximo três substâncias da C1 por receita) ficam em `spec.md` da #101, conferidos no texto vigente da Portaria e das RDCs que a alteram.
+- Prazos e quantidades da receita de controle especial (duas vias, 30 dias de validade, endereço do paciente, quantidade por extenso, no máximo três substâncias da C1 e 60 dias de tratamento, salvo justificativa com CID) estão em `spec.md`, conferidos nos arts. 52, 55, 57, 59 e 60 da Portaria.
 - Quando um item cai numa lista de notificação, a prescrição avisa que a receita é a notificação em papel e não emite o documento.
 
 ### Fora desta decisão
 
 - Preço (CMED), EAN e código GGREM.
 - Integração com o SNCR para a notificação eletrônica.
-- A lista de antimicrobianos da RDC 471/2021 (receita em duas vias, validade de 10 dias): não confirmada nesta pesquisa; entra na #101 se a fonte oficial confirmar.
+- A lista de antimicrobianos da RDC 471/2021 (receita em duas vias, validade de 10 dias): não confirmada nesta pesquisa e fora da #101; pede issue própria.
 - Bulas, interações entre medicamentos e posologia sugerida.
 - Plataformas comerciais de prescrição.
 
@@ -105,4 +107,4 @@ python -m django load_controlled_substances med_prescription/refdata/controlados
 - **Da #100:** o catálogo, a ferramenta e o comando. O cruzamento medido nos arquivos de 17/12/2026: 230.352 registros, 85.759 ativos, que dão 8.594 produtos por princípio ativo; das 16.395 apresentações da restrição, 11.938 cruzam com um registro ativo, e 3.075 produtos do catálogo ganham as formas e a restrição delas. O catálogo parte, então, dos registros: a restrição só completa o que cruza.
 - **Da #101:** o CSV da RDC vigente e o comando; a cada RDC nova, uma versão nova do CSV.
 - **Da #103:** o alerta compara princípio ativo com a substância da alergia em texto, normalizando acentos e caixa; o que não casa não gera alerta, e a tela diz que a conferência é do médico.
-- **Fica aberto:** o texto vigente da Portaria 344/1998 nos artigos de prazo e quantidade, conferido na #101.
+- **Conferido na #101:** o texto da Portaria 344/1998 na Biblioteca Virtual em Saúde (arts. 52, 55, 57, 59 e 60), em 17/12/2026.

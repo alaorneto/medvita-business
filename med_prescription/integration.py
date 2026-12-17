@@ -8,6 +8,9 @@ from django.utils.translation import gettext, gettext_lazy
 
 APP_LABEL = "med_prescription"
 STATUS = "med_prescription.prescription"
+# The prescription each controlled substance asks for, in the five fixed tones (#101).
+CONTROL = "med_prescription.control"
+KIND = "med_prescription.kind"
 
 
 def setup_done(*, actor: Any) -> bool:
@@ -75,8 +78,8 @@ def register_all() -> None:
             gettext_lazy("Receita"),
             gettext_lazy("Paciente: {{patient_name}}\n\n"),
             notice=gettext_lazy(
-                "Receita da Prescrição: os itens são escritos na receita estruturada; para medicamento sujeito "
-                "a controle especial, use a receita de controle especial."
+                "Receita da Prescrição: os itens são escritos na receita estruturada, que também emite a receita "
+                "de controle especial em duas vias."
             ),
         )
     )
@@ -85,6 +88,23 @@ def register_all() -> None:
         {
             "draft": (gettext_lazy("Rascunho"), "neutral"),
             "issued": (gettext_lazy("Emitida"), "success"),
+        },
+    )
+    register_status(
+        CONTROL,
+        {
+            "common": (gettext_lazy("Sem retenção"), "neutral"),
+            "special": (gettext_lazy("Controle especial"), "warning"),
+            "limit": (gettext_lazy("Controle especial até o limite"), "warning"),
+            "notification": (gettext_lazy("Notificação em papel"), "danger"),
+            "proscribed": (gettext_lazy("Uso proscrito"), "danger"),
+        },
+    )
+    register_status(
+        KIND,
+        {
+            "common": (gettext_lazy("Receita comum"), "neutral"),
+            "special": (gettext_lazy("Controle especial"), "brand"),
         },
     )
     register_setup_step(

@@ -9,8 +9,9 @@ A receita estruturada do prontuário. O médico monta a receita com os medicamen
 **Tabelas.**
 
 - `MedicationProduct`: o catálogo de medicamentos, global, escrito só por `load_medications`. Um produto com registro ativo na Anvisa, por produto e princípio ativo, com a categoria regulatória, a classe terapêutica, as formas e a restrição de prescrição das apresentações. Um produto que sai do arquivo numa carga nova fica `listed=False`: some da busca e fica na tabela.
+- `ControlledSubstance`: as substâncias do Anexo I da Portaria SVS/MS 344/1998, global, escrita só por `load_controlled_substances`. Cada uma com a lista, os outros nomes, a regra (`special`, `limit`, `notification`, `proscribed` ou `common`) e a nota do adendo que a decide. Uma substância que sai numa RDC nova fica `listed=False`: deixa de decidir a receita e fica na tabela.
 - `PrescriptionPad`: contêiner, um por organização, criado pelo assistente. Quem o altera prescreve; quem o lê vê as receitas dos prontuários que lê.
-- `Prescription`: uma receita de um prontuário, derivada do receituário. Guarda o prontuário, o paciente, o autor, a situação (`draft` ou `issued`), os itens (`items`, dado de saúde em `sensitive_fields`) e o documento clínico que a leva.
+- `Prescription`: uma receita de um prontuário, derivada do receituário. Guarda o prontuário, o paciente, o autor, a situação (`draft` ou `issued`), o tipo (`common` ou `special`), a justificativa do art. 60 da Portaria 344 (dado de saúde, em `sensitive_fields`), os itens (`items`, dado de saúde em `sensitive_fields`) e o documento clínico que a leva.
 
 **Acesso.** O receituário decide quem prescreve; o prontuário decide em qual paciente. O serviço pergunta ao `RecordsService` a cada chamada:
 
@@ -30,6 +31,29 @@ A receita estruturada do prontuário. O médico monta a receita com os medicamen
 
 Receita sem item é recusada na revisão e na emissão.
 
+**Receita de controle especial (#101).** Cada item é comparado, pelo nome do medicamento e pelo princípio ativo do catálogo, com as substâncias das listas, em palavra inteira, sem acento nem caixa: o sal ("cloridrato de sertralina") cita a substância. A página mostra, em cada item, a substância, a lista e a nota do adendo, e diz que a conferência é do médico. A regra mais estrita dos itens decide:
+
+| Regra | De onde vem | O que a receita faz |
+|---|---|---|
+| `special` | Listas C1 e C5; adendos de fenobarbital, metilfenobarbital, barbital, barbexaclona (B1, adendo 2) e perampanel (B1, adendo 9) | Sai como Receita de Controle Especial, mesmo com receita comum marcada |
+| `limit` | Adendos com limite: codeína e afins, tramadol, dextropropoxifeno, nalbufina e propiram (A2, adendos 2 a 6); difenoxilato, ópio, oxicodona e buprenorfina (A1, adendos 2, 3, 5 e 8); produtos de Cannabis com até 0,2% de THC (A3, adendo 12) | Receita de Controle Especial; na emissão, o médico confirma que cada item está dentro do limite do adendo, porque acima dele a receita é a notificação |
+| `notification` | Listas A1, A2, A3, B1, B2, C2 e C3 | Não é emitida aqui: a notificação de receita é do talonário oficial, em papel (arts. 35 a 50) |
+| `proscribed` | Listas E e F | Recusada: uso proscrito no Brasil |
+| `common` | Carisoprodol (B1, adendo 16), loperamida (C1, adendo 2) e as substâncias das listas C2 e C5 em uso tópico (adendo 2 de cada uma) | Receita comum |
+
+O médico também pode marcar a receita de controle especial para um medicamento que a comparação não encontrou. A receita de controle especial segue a Portaria SVS/MS 344/1998:
+
+- duas vias no mesmo documento, cada uma com os dizeres "1ª via - Retenção da Farmácia ou Drogaria" e "2ª via - Orientação ao Paciente" (art. 52);
+- o nome e o endereço completo do paciente, lidos do cadastro na emissão (art. 55, b): sem rua e cidade no cadastro, a revisão é recusada;
+- a quantidade de cada item em algarismos e por extenso, como "30 (trinta) comprimidos" (art. 52, § 1º): sem isso, o item é recusado;
+- a validade de 30 dias escrita na receita (art. 52, § 1º);
+- os blocos de identificação do comprador e do fornecedor, em branco, que a farmácia preenche (Anexo XVII);
+- no máximo três substâncias da lista C1 (art. 57); acima disso, a receita pede a justificativa com o CID ou o diagnóstico (art. 60), escrita nas duas vias. A justificativa também serve aos 60 dias de tratamento e é dado de saúde, como os itens.
+
+O emitente, o conselho e a data vêm do documento do Prontuário (art. 55, a, d), e a assinatura, do painel da Assinatura digital. A receita de controle especial não tem numeração oficial: só as notificações têm talonário numerado pela vigilância. O limite de 60 dias de tratamento e de 5 ampolas por substância (art. 59) é do médico, que escreve a quantidade e, acima dele, a justificativa; a app não o calcula. Com mais de 20.000 caracteres nas duas vias, a revisão pede para dividir a receita.
+
+**Listas de controle.** O pacote traz `refdata/controlados_rdc_1036_2026.csv`, extraído do anexo da RDC 1.036/2026 (atualização 101 do Anexo I) por `tools/refdata_controlled.py`. A ferramenta lê o texto oficial e aplica os adendos, escritos nela com o número de cada um. As listas D1 e D2 ficam fora. A carga é igual à do catálogo, com `load_controlled_substances <arquivo.csv> --version RDC-<número>-<ano>`. A revisão do arquivo por farmacêutico ou médico, pedida pelo ADR, está registrada em `refdata/README.md`.
+
 **Catálogo.** O pacote traz `refdata/medicamentos_anvisa.csv`, convertido dos dados abertos da Anvisa por `tools/refdata_medications.py`; a origem, a data e o SHA-256 estão em `refdata/README.md`. Depois de cada `migrate`, a app carrega a versão do pacote quando ela ainda não está no banco; `MED_PRESCRIPTION_REFERENCE_DATA=off` desliga a carga. O operador carrega outro arquivo no mesmo formato com:
 
 ```bash
@@ -48,7 +72,7 @@ A busca é sem acento nem caixa e aceita parte de palavra. A página mostra a ve
 
 **Dados pessoais e de saúde.** Os itens são dado de saúde: ficam no banco, só aparecem nas páginas de quem lê o prontuário e nunca vão para URL, log ou evento. A busca no catálogo vai por POST. Os URLs levam só `sysid`. A receita emitida é o documento do Prontuário, com a retenção do prontuário.
 
-**Fora do escopo.** Receita de controle especial (#101), alertas de duplicidade (#103), envio ao paciente e conferência pela farmácia (#104) e favoritos (#134).
+**Fora do escopo.** Notificação de receita (talonário oficial em papel), antimicrobianos da RDC 471/2021, alertas de duplicidade (#103), envio ao paciente e conferência pela farmácia (#104) e favoritos (#134).
 
 ## Acceptance
 
@@ -60,3 +84,7 @@ A busca é sem acento nem caixa e aceita parte de palavra. A página mostra a ve
 - Quem não lê o arquivo do prontuário não vê nem começa a receita, a recepção não lê o receituário, e outra pessoa não vê o rascunho do autor.
 - A alergia ativa citada pede confirmação antes da emissão.
 - A leitura de uma receita vai para a trilha do prontuário.
+- Depois do `migrate`, as listas da RDC 1.036/2026 estão carregadas, e uma RDC nova tira da lista a substância que saiu, sem apagá-la.
+- Um medicamento de lista controlada (C1, por exemplo) faz a receita sair como Receita de Controle Especial, mesmo com receita comum marcada, com as duas vias, o endereço do paciente e os blocos do comprador e do fornecedor.
+- Item de lista de notificação ou proscrita é recusado, como a quantidade sem extenso e o paciente sem endereço; mais de três substâncias da C1 pedem a justificativa do art. 60.
+- Item com limite de adendo (codeína, tramadol) pede a confirmação do limite antes da emissão.

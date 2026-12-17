@@ -1,6 +1,8 @@
-"""Tables of the Prescription app: the medication catalog (global), the pad (container) and the prescriptions.
+"""Tables of the Prescription app: the medication catalog and the controlled substances (global), the pad
+(container) and the prescriptions.
 
-The catalog is global to the platform and written only by ``load_medications`` (``docs/adr.md``).
+The catalog and the controlled substances are global to the platform and written only by
+``load_medications`` and ``load_controlled_substances`` (``docs/adr.md``).
 The pad is the app's only container; a prescription derives from it (``access_parent``) and also
 lives in a chart of the Prontuário, whose archive decides who reads and writes it: the service asks
 ``RecordsService`` every time. The chart, the patient and the issued document are ``PROTECT`` foreign
@@ -36,6 +38,38 @@ class MedicationProduct(SystemRecord):
         ordering = ("product", "active_ingredient")
 
 
+class ControlledSubstance(SystemRecord):
+    """A substance of Annex I of Portaria SVS/MS 344/1998 and the prescription it asks for (#101).
+
+    ``rule`` is the document: ``special`` (Receita de Controle Especial), ``limit`` (special up to the
+    limit of an adendo, a notification above it), ``notification`` (the official paper notification,
+    not issued here), ``proscribed`` (lists E and F) or ``common`` (an adendo lifts the retention).
+    ``names`` are the other names a prescription may use; ``search_names`` all of them folded, ``|``
+    between them, for the match of ``controls``.
+    """
+
+    class Rule(models.TextChoices):
+        COMMON = "common", gettext_lazy("Receita comum")
+        SPECIAL = "special", gettext_lazy("Receita de Controle Especial")
+        LIMIT = "limit", gettext_lazy("Receita de Controle Especial até o limite do adendo")
+        NOTIFICATION = "notification", gettext_lazy("Notificação de receita")
+        PROSCRIBED = "proscribed", gettext_lazy("Uso proscrito no Brasil")
+
+    key = models.CharField(max_length=140, unique=True)
+    substance = models.CharField(max_length=120)
+    list_code = models.CharField(max_length=4)
+    rule = models.CharField(max_length=16, choices=Rule.choices)
+    names = models.CharField(max_length=400, blank=True)
+    note = models.CharField(max_length=400, blank=True)
+    search_names = models.CharField(max_length=600)
+    # False once a newer RDC no longer has the substance: it stops deciding, never leaves the table.
+    listed = models.BooleanField(default=True)
+    version = models.CharField(max_length=20)
+
+    class Meta(SystemRecord.Meta):
+        ordering = ("list_code", "substance")
+
+
 class PrescriptionPad(SecuredRecord):
     """The organization's prescription pad: one per organization, made by the setup."""
 
@@ -56,12 +90,20 @@ class Prescription(OrganizationRecord):
         DRAFT = "draft", gettext_lazy("Rascunho")
         ISSUED = "issued", gettext_lazy("Emitida")
 
+    class Kind(models.TextChoices):
+        COMMON = "common", gettext_lazy("Receita comum")
+        SPECIAL = "special", gettext_lazy("Receita de Controle Especial")
+
     pad = models.ForeignKey(PrescriptionPad, on_delete=models.PROTECT, related_name="+")
     chart = models.ForeignKey("med_records.PatientChart", on_delete=models.PROTECT, related_name="+")
     patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
     author = models.UUIDField()
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT)
     items = models.JSONField(default=list, blank=True)
+    # The kind the author chose; a controlled item makes it special whatever was chosen (#101).
+    kind = models.CharField(max_length=16, choices=Kind.choices, default=Kind.COMMON)
+    # Above the quantities of arts. 57 and 59 of Portaria 344/1998, the CID or the diagnosis (art. 60): health data.
+    justification = models.CharField(max_length=500, blank=True)
     # The clinical document of the chart that carries the prescription: its draft at the review, then issued.
     document = models.ForeignKey(
         "med_records.ClinicalDocument", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
