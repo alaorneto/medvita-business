@@ -31,6 +31,12 @@ A receita estruturada do prontuário. O médico monta a receita com os medicamen
 
 Receita sem item é recusada na revisão e na emissão.
 
+**Alertas (#103).** São avisos para o médico conferir:
+
+- **Alergia:** o alerta é o do Prontuário, com a mesma regra e o mesmo texto, sem regra paralela. Na revisão, o documento da receita é comparado com as alergias ativas do paciente (`document_allergy_alerts`: a substância em palavra inteira, sem acento nem caixa). A página mostra cada alergia citada, com a gravidade e a reação. Na emissão, o médico marca cada uma, e a confirmação fica registrada no documento: o alerta não impede a emissão. Enquanto escreve, o médico vê as alergias ativas na faixa clínica da página. Um alerta por item, já na edição, pediria ao Medvita Core uma comparação de texto no `service_api`, que ele ainda não oferece.
+- **Medicamento duplicado:** cada item do rascunho é comparado com os medicamentos em uso do prontuário (`RecordsService().medications`, situação "em uso"). A comparação usa o nome do medicamento e o princípio ativo do catálogo, em palavras inteiras, sem acento nem caixa, nos dois sentidos: "Losartana potássica 50 mg" e "Losartana" são o mesmo. O item mostra o medicamento em uso, com dose, via e frequência, na edição e na revisão. É informativo e não impede a emissão: renovar um medicamento de uso contínuo é o caso comum.
+- **Interação medicamentosa:** fica fora. Nenhuma das bases escolhidas na #102 a traz (`docs/adr.md`).
+
 **Receita de controle especial (#101).** Cada item é comparado, pelo nome do medicamento e pelo princípio ativo do catálogo, com as substâncias das listas, em palavra inteira, sem acento nem caixa: o sal ("cloridrato de sertralina") cita a substância. A página mostra, em cada item, a substância, a lista e a nota do adendo, e diz que a conferência é do médico. A regra mais estrita dos itens decide:
 
 | Regra | De onde vem | O que a receita faz |
@@ -82,9 +88,9 @@ A busca é sem acento nem caixa e aceita parte de palavra. A página mostra a ve
 - A receita emitida aparece no prontuário, como documento selado do tipo Receita, e é assinada com ICP-Brasil pelo painel do documento.
 - Receita sem item é recusada; item sem medicamento ou sem posologia é recusado com o campo.
 - Quem não lê o arquivo do prontuário não vê nem começa a receita, a recepção não lê o receituário, e outra pessoa não vê o rascunho do autor.
-- A alergia ativa citada pede confirmação antes da emissão.
 - A leitura de uma receita vai para a trilha do prontuário.
 - Depois do `migrate`, as listas da RDC 1.036/2026 estão carregadas, e uma RDC nova tira da lista a substância que saiu, sem apagá-la.
 - Um medicamento de lista controlada (C1, por exemplo) faz a receita sair como Receita de Controle Especial, mesmo com receita comum marcada, com as duas vias, o endereço do paciente e os blocos do comprador e do fornecedor.
 - Item de lista de notificação ou proscrita é recusado, como a quantidade sem extenso e o paciente sem endereço; mais de três substâncias da C1 pedem a justificativa do art. 60.
 - Item com limite de adendo (codeína, tramadol) pede a confirmação do limite antes da emissão.
+- A alergia ativa citada aparece na revisão com o alerta do Prontuário, e a receita é emitida depois da confirmação. O item que já está nos medicamentos em uso mostra o aviso de duplicidade, que não impede a emissão.

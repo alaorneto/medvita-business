@@ -167,6 +167,24 @@ def matches(text: str, route: str, compiled: list[tuple[re.Pattern[str], Substan
     return tuple(sorted(found.values(), key=lambda match: (-RULES.index(match.rule), match.list_code)))
 
 
+def cites(text: str, name: str) -> bool:
+    """Whether ``text`` names ``name`` as whole words, without accents and case."""
+    pattern = _pattern(fold(name))
+    return pattern is not None and pattern.search(fold(text)) is not None
+
+
+def duplicates(item_text: str, item_medication: str, in_use: str) -> bool:
+    """Whether a medicine in use and an item are the same medicine (#103), informative only.
+
+    Either names the other as whole words: "Losartana potássica 50 mg" and "Losartana" are the same;
+    "Losartana" and "Losartanato" are not. ``item_text`` is the item's medicine and the active
+    ingredient of its catalog product; ``item_medication`` the medicine as written.
+    """
+    if not in_use.strip() or not item_medication.strip():
+        return False
+    return cites(item_text, in_use) or cites(in_use, item_medication)
+
+
 def strictest(rules: Iterable[str]) -> str:
     """The strictest of ``rules``; ``common`` when none."""
     return max(rules, key=RULES.index, default="common")

@@ -28,9 +28,10 @@
 | `MedicationOption` | `sysid`, `product`, `active_ingredient`, `category`, `therapeutic_class`, `forms`, `restriction`, `hospital_only` |
 | `PrescriptionItem` | `medication`, `product_ref`, `presentation`, `quantity`, `route`, `dosage` |
 | `PrescriptionHeader` | `sysid`, `chart_id`, `status`, `kind` (o escolhido no rascunho; o emitido depois), `author_id`, `item_count`, `document_id`, `issued_at`, `created_at` |
-| `PrescriptionInfo` | `header`, `patient_id`, `items`, `writable`, `revision`, `kind` (o tipo com que sai), `controls`, `justification` |
+| `PrescriptionInfo` | `header`, `patient_id`, `items`, `writable`, `revision`, `kind` (o tipo com que sai), `controls`, `justification`, `duplicates` (só no rascunho de quem o altera) |
 | `ItemControl` | `number`, `rule` (a mais estrita do item), `matches` |
 | `ControlledMatch` | `substance`, `list_code`, `rule`, `note` |
+| `DuplicateAlert` | `number`, `medication_id`, `name`, `dose`, `route`, `frequency`: o item que cita um medicamento em uso do prontuário (#103), só informativo |
 | `PrescriptionReview` | `prescription`, `allergy_ids` |
 
 ## Erros

@@ -305,3 +305,44 @@ def test_the_review_page_asks_for_the_limit_and_issues(rx):
     done = client.post(url, {"expected_revision": info.revision, "limits_confirmed": "1"})
     assert done.status_code == 302
     assert done["Location"] == reverse("med_records:document", args=(organization, info.header.document_id))
+
+
+# ------------------------------------------------------------------------------ alerts (#103)
+
+
+def test_the_review_page_shows_the_cores_allergy_alert_and_still_issues(rx):
+    with rx.doctor() as doctor:
+        RecordsService().add_allergy(
+            actor=doctor, chart_id=rx.chart_id, substance="Amoxicilina", severity="severe", idempotency_key="a1"
+        )
+        RecordsService().add_medication(
+            actor=doctor, chart_id=rx.chart_id, name="Amoxicilina", dose="500 mg", idempotency_key="m1"
+        )
+    organization = rx.side.organization.pk
+    info = rx.fill(rx.start(), AMOXICILLIN)
+    client = client_for(rx.side.doctor)
+    edit = reverse("med_prescription:edit", args=(organization, info.header.sysid))
+    fields = {f"items-0-{key}": value for key, value in AMOXICILLIN.items()}
+    review = client.post(edit, {"expected_revision": info.revision, "item_count": 1, **fields, "action": "review"})
+    html = review.content.decode()
+    assert review.status_code == 200
+    assert "Aviso de alergia" in html and "confirmed_allergy" in html and "GRAVE" in html
+    assert "Medicamento já em uso" in html
+    with rx.doctor() as doctor:
+        info = PrescriptionService().prescription(actor=doctor, prescription_id=info.header.sysid)
+        (allergy,) = RecordsService().allergies(actor=doctor, chart_id=rx.chart_id)
+    url = reverse("med_prescription:issue", args=(organization, info.header.sysid))
+    done = client.post(url, {"expected_revision": info.revision, "confirmed_allergy": str(allergy.sysid)})
+    assert done.status_code == 302
+    assert done["Location"] == reverse("med_records:document", args=(organization, info.header.document_id))
+
+
+def test_without_allergy_the_review_page_has_no_alert(rx):
+    organization = rx.side.organization.pk
+    info = rx.fill(rx.start(), CREAM)
+    client = client_for(rx.side.doctor)
+    edit = reverse("med_prescription:edit", args=(organization, info.header.sysid))
+    fields = {f"items-0-{key}": value for key, value in CREAM.items()}
+    review = client.post(edit, {"expected_revision": info.revision, "item_count": 1, **fields, "action": "review"})
+    html = review.content.decode()
+    assert review.status_code == 200 and "Aviso de alergia" not in html and "Medicamento já em uso" not in html

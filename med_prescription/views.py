@@ -181,6 +181,7 @@ def _page(request: HttpRequest, organization_id: UUID, info: Any, **extra: Any) 
     for number, row in enumerate(rows, start=1):
         if number in controls and controls[number].matches:
             row["control"] = controls[number]
+        row["duplicates"] = [alert for alert in info.duplicates if alert.number == number]
     kind = extra.pop("kind", None) or ("special" if info.kind == "special" else "common")
     justification = extra.pop("justification", None)
     if justification is None:

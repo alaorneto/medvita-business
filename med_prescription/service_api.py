@@ -48,6 +48,7 @@ DOCUMENT_KIND = "med_prescription.prescription"
 __all__ = [
     "DOCUMENT_KIND",
     "ControlledMatch",
+    "DuplicateAlert",
     "ItemControl",
     "MedicationOption",
     "PadInfo",
@@ -122,6 +123,22 @@ class ItemControl:
 
 
 @dataclass(frozen=True)
+class DuplicateAlert:
+    """Item ``number`` (from 1) names a medicine already in use in the chart (#103): informative, never a block.
+
+    ``medication_id`` is the ``sysid`` of the medicine in use (``RecordsService().medications``);
+    ``name``, ``dose``, ``route`` and ``frequency`` are its text, health data like the items.
+    """
+
+    number: int
+    medication_id: UUID
+    name: str
+    dose: str
+    route: str
+    frequency: str
+
+
+@dataclass(frozen=True)
 class PrescriptionHeader:
     """A prescription without its items: what the chart's panel lists. ``kind`` is the one chosen, or issued."""
 
@@ -142,7 +159,9 @@ class PrescriptionInfo:
 
     ``kind`` is the kind it is issued as: ``special`` when the author chose it or an item asks for
     it; ``controls`` say, item by item, what the controlled lists found; ``justification`` is the
-    CID or diagnosis of art. 60 of Portaria 344/1998 (health data, like the items).
+    CID or diagnosis of art. 60 of Portaria 344/1998 (health data, like the items). ``duplicates``
+    are the items that name a medicine already in use in the chart, while the draft is the actor's to
+    change (#103).
     """
 
     header: PrescriptionHeader
@@ -153,6 +172,7 @@ class PrescriptionInfo:
     kind: str
     controls: tuple[ItemControl, ...]
     justification: str
+    duplicates: tuple[DuplicateAlert, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -278,9 +298,8 @@ def _substances() -> list[Any]:
     )
 
 
-def _controls(items: list[dict[str, str]]) -> tuple[ItemControl, ...]:
-    """Item by item, the controlled substances named by the medicine and, from the catalog, its active ingredient."""
-    compiled = _substances()
+def _item_texts(items: list[dict[str, str]]) -> list[str]:
+    """Item by item, the medicine as written and, from the catalog, the active ingredient of its product."""
     refs = {}
     for number, item in enumerate(items, start=1):
         try:
@@ -292,9 +311,17 @@ def _controls(items: list[dict[str, str]]) -> tuple[ItemControl, ...]:
             "pk", "active_ingredient"
         )
     )
+    return [
+        f"{item.get('medication', '')} {ingredients.get(refs[number], '')}".strip()
+        for number, item in enumerate(items, start=1)
+    ]
+
+
+def _controls(items: list[dict[str, str]]) -> tuple[ItemControl, ...]:
+    """Item by item, the controlled substances named by the medicine and, from the catalog, its active ingredient."""
+    compiled = _substances()
     controls = []
-    for number, item in enumerate(items, start=1):
-        text = f"{item.get('medication', '')} {ingredients.get(refs[number], '')}"
+    for number, (item, text) in enumerate(zip(items, _item_texts(items), strict=True), start=1):
         found = services.matches(text, item.get("route", ""), compiled) if compiled else ()
         controls.append(
             ItemControl(
@@ -306,6 +333,29 @@ def _controls(items: list[dict[str, str]]) -> tuple[ItemControl, ...]:
             )
         )
     return tuple(controls)
+
+
+def _duplicates(actor: Any, row: Prescription) -> tuple[DuplicateAlert, ...]:
+    """The items that name a medicine in use in the chart (#103), read through ``RecordsService``."""
+    items = row.items or []
+    if not items:
+        return ()
+    in_use = [item for item in _records().medications(actor=actor, chart_id=row.chart_id) if item.status == "active"]
+    alerts = []
+    for number, (item, text) in enumerate(zip(items, _item_texts(items), strict=True), start=1):
+        for medication in in_use:
+            if services.duplicates(text, item.get("medication", ""), medication.name):
+                alerts.append(
+                    DuplicateAlert(
+                        number,
+                        medication.sysid,
+                        medication.name,
+                        medication.dose,
+                        medication.route,
+                        medication.frequency,
+                    )
+                )
+    return tuple(alerts)
 
 
 def _kind(row: Prescription, controls: tuple[ItemControl, ...]) -> str:
@@ -330,6 +380,7 @@ def _info(actor: Any, pad: PrescriptionPad, row: Prescription, chart: Any) -> Pr
         kind=_kind(row, controls),
         controls=controls,
         justification=row.justification,
+        duplicates=_duplicates(actor, row) if writable else (),
     )
 
 

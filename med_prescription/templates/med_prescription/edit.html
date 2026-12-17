@@ -25,6 +25,7 @@
 </div>
 <div class="field"><label for="item-{{ forloop.counter0 }}-dosage">{% translate "Posologia" %}</label><textarea id="item-{{ forloop.counter0 }}-dosage" name="items-{{ forloop.counter0 }}-dosage" rows="2" maxlength="500">{{ row.dosage }}</textarea></div>
 {% if row.control %}<div class="field-help">{% for match in row.control.matches %}<p>{{ match.rule|status_badge:control_domain }} {% blocktranslate with substance=match.substance list=match.list_code %}{{ substance }}, lista {{ list }}{% endblocktranslate %}{% if match.note %}. {{ match.note }}{% endif %}</p>{% endfor %}</div>{% endif %}
+{% if row.duplicates %}<div class="message warning" role="note">{% for alert in row.duplicates %}<p>{% blocktranslate with name=alert.name %}Já está nos medicamentos em uso do prontuário: {{ name }}{% endblocktranslate %}{% if alert.dose %} · {{ alert.dose }}{% endif %}{% if alert.route %} · {{ alert.route }}{% endif %}{% if alert.frequency %} · {{ alert.frequency }}{% endif %}.</p>{% endfor %}<p>{% translate "Aviso para conferir, não impede a emissão." %}</p></div>{% endif %}
 {% if row.errors %}<ul class="errorlist">{% for text in row.errors %}<li>{{ text }}</li>{% endfor %}</ul>{% endif %}
 </fieldset>{% endwith %}{% endfor %}
 {% if general_errors %}<ul class="errorlist">{% for text in general_errors %}<li>{{ text }}</li>{% endfor %}</ul>{% endif %}
