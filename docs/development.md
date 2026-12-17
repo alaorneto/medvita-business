@@ -14,15 +14,15 @@ medvita-business/     <- raiz do repositório git; não é pacote Python
 
 Duas coisas vêm de fora, nunca por cópia de código:
 
-- **O núcleo (Skeleton)** entra no virtualenv pelos wheels anexados à release `SKELETON_REF` de `.github/workflows/ci.yml` (hoje `v0.32.0`): o do núcleo e o da biblioteca de protocolo (`skeleton-protocol`, fora do PyPI), conferidos contra o `SHA256SUMS` da release.
-- **As apps do Medvita Core** (Pacientes, Agenda médica, Prontuário, Financeiro) vêm de um checkout da tag `MEDVITA_CORE_REF` do mesmo arquivo (hoje `v0.17.0`) e entram como apps de desenvolvimento, como no CI.
+- **O núcleo (Skeleton)** entra no virtualenv pelos wheels anexados à release `SKELETON_REF` de `.github/workflows/ci.yml` (hoje `v0.33.0`): o do núcleo e o da biblioteca de protocolo (`skeleton-protocol`, fora do PyPI), conferidos contra o `SHA256SUMS` da release.
+- **As apps do Medvita Core** (Pacientes, Agenda médica, Prontuário, Financeiro) vêm de um checkout da tag `MEDVITA_CORE_REF` do mesmo arquivo (hoje `v0.18.0`) e entram como apps de desenvolvimento, como no CI.
 - **As bibliotecas que uma app leva no pacote** (`python_dependencies` do `manifest.json`, hoje só o pyHanko da Assinatura digital) vêm do PyPI pelo `tools/app_wheels.py`, que baixa cada wheel pelo nome exato do arquivo e confere o SHA-256 do manifesto: os testes rodam com os mesmos bytes do pacote.
 
 ```bash
 uv venv --python 3.14 .venv
 . .venv/Scripts/activate        # no Linux e no macOS: . .venv/bin/activate
 bash tools/install_core.sh pytest==9.2.0 pytest-django==4.14.0 pytest-xdist==3.8.0 ruff==0.17.4
-git clone --depth 1 --branch v0.17.0 https://github.com/alaorneto/medvita-core var/medvita-core
+git clone --depth 1 --branch v0.18.0 https://github.com/alaorneto/medvita-core var/medvita-core
 ```
 
 Depois, os wheels das apps (de novo sempre que um `manifest.json` mudar a lista):
