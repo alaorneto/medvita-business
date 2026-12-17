@@ -7,7 +7,7 @@ message goes through the same send job as the reminders.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from unittest import mock
 from urllib.parse import urlsplit
 
@@ -22,6 +22,7 @@ from skeleton.service_api import Conflict, Forbidden, InvalidInput
 from skeleton.service_api.billing import BillingService
 
 from .. import services
+from ..models import Campaign
 from ..service_api import MessagesService
 from . import scenario
 
@@ -149,6 +150,29 @@ def test_a_birthday_campaign_reaches_only_who_consented_and_counts_as_marketing(
     with ready.clinic.as_user(ready.side.admin) as admin:
         (row,) = MessagesService().campaigns(actor=admin)
     assert row.status == "done" and dict(row.messages) == {"sent": 1, "blocked": 1}
+
+
+def test_a_campaign_scheduled_outside_a_page_late_in_the_evening_takes_the_clinic_s_day(ready, whatsapp):
+    """Integration (#179): at 22:00 in Brasília the active zone (UTC) is already on the next day.
+
+    The campaign takes the clinic's zone from Medvita Core, so the birthdays of the day are the
+    clinic's: whoever was born on 16 December, not on 17 December.
+    """
+    evening = datetime(2026, 12, 16, 22, 0, tzinfo=scenario.SP)
+    today = ready.patient(birth_date=date(1980, 12, 16))
+    marketing(ready, today)
+    tomorrow = ready.patient(full_name="Rita Souza", phone="61977770000", birth_date=date(1980, 12, 17))
+    marketing(ready, tomorrow)
+    with timezone.override("UTC"), mock.patch("django.utils.timezone.now", return_value=evening):
+        assert timezone.localdate(evening) == date(2026, 12, 17)
+        campaign = schedule(ready)
+    with ready.clinic.as_system():
+        assert Campaign.objects.get(pk=campaign.sysid).timezone == "America/Sao_Paulo"
+    with timezone.override("UTC"):
+        ready.at(evening + timedelta(minutes=1))
+    assert len(campaign_messages(ready, today)) == 1
+    assert campaign_messages(ready, tomorrow) == []
+    assert len(whatsapp.sent) == 1
 
 
 def test_unsubscribe_in_one_tap_holds_at_once(ready, whatsapp):

@@ -103,10 +103,10 @@ def test_a_completed_appointment_gets_the_survey_and_one_answer(ready, whatsapp)
     done = client.post(path, {"score": "9", "comment": "Atendimento pontual."})
     assert done.status_code == 200 and "Resposta registrada" in done.content.decode()
     assert surveys(ready, patient)[0].answer == "answered"
+    # The report's days are the clinic's (#179), whatever the active zone.
+    today = timezone.now().astimezone(scenario.SP).date()
     with ready.clinic.as_user(ready.side.admin) as admin:
-        (row,) = MessagesService().survey_report(
-            actor=admin, date_from=timezone.localdate(), date_to=timezone.localdate()
-        )
+        (row,) = MessagesService().survey_report(actor=admin, date_from=today, date_to=today)
     assert (row.professional_name, row.answers, row.nps, row.average) == ("Dra. Ana", 1, 100, Decimal("9.0"))
     assert row.comments == ("Atendimento pontual.",)
 
