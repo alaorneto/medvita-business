@@ -2,6 +2,52 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.2.0](https://github.com/alaorneto/medvita-business/compare/v0.1.0...v0.2.0) — 2026-12-17
+
+### ⚠ Mudanças incompatíveis
+
+- **deps:** move to the core v0.27.0 and Medvita Core v0.12.0 (PR [#141](https://github.com/alaorneto/medvita-business/pull/141)) — `!` em 50aed59: bump the core to v0.22.0 and Medvita Core to v0.11.0; BREAKING CHANGE em 50aed59: the apps require the core >=0.22.0,<0.23.0 and the Medvita; `!` em 63846c2: move to the core v0.27.0 and Medvita Core v0.12.0; BREAKING CHANGE em 63846c2: the apps no longer install on the core 0.22 or the; `!` em título do PR: move to the core v0.27.0 and Medvita Core v0.12.0; label `breaking-change`; As apps passam a exigir o núcleo >=0.27 e o Medvita Core >=0.12: quem está nas versões anteriores não instala sem atualizar antes.
+- **signature:** sign documents with ICP-Brasil certificates (PR [#166](https://github.com/alaorneto/medvita-business/pull/166)) — `!` em 18e4eeb: move to the core v0.29.0 and Medvita Core v0.15.0; BREAKING CHANGE em 18e4eeb: the apps no longer install on the core 0.27 or the; `!` em 9b97cec: move to the core v0.31.0 and Medvita Core v0.16.0; BREAKING CHANGE em 9b97cec: the apps no longer install on the core 0.29 or the; `!` em 2bdd5bc: move to the core v0.32.0 and Medvita Core v0.17.0; BREAKING CHANGE em 2bdd5bc: the apps no longer install on the core 0.31 or the; `!` em d8da452: move to the core v0.33.0 and Medvita Core v0.18.0; BREAKING CHANGE em d8da452: the apps no longer install on the core 0.32 or the; `!` em 17584f9: move to Medvita Core v0.19.0; BREAKING CHANGE em 17584f9: the Business apps no longer install next to Medvita; label `breaking-change`; App nova Assinatura digital e o Recibo assinado, mas as apps passam a exigir o núcleo >=0.33 e o Medvita Core >=0.19: quem está nas versões anteriores precisa atualizar antes.
+
+### Funcionalidades
+
+- Criar a app Mensagens sobre o canal e o consentimento de contato do core ([#87](https://github.com/alaorneto/medvita-business/issues/87)) — PR [#141](https://github.com/alaorneto/medvita-business/pull/141)
+- Enviar lembretes pelas regras de cada agenda ([#88](https://github.com/alaorneto/medvita-business/issues/88)) — PR [#141](https://github.com/alaorneto/medvita-business/pull/141)
+- Confirmar ou cancelar a consulta por link de uso único ([#89](https://github.com/alaorneto/medvita-business/issues/89)) — PR [#141](https://github.com/alaorneto/medvita-business/pull/141)
+- Oferecer o horário cancelado à lista de espera ([#90](https://github.com/alaorneto/medvita-business/issues/90)) — PR [#141](https://github.com/alaorneto/medvita-business/pull/141)
+- Enviar pesquisa de satisfação depois da consulta ([#91](https://github.com/alaorneto/medvita-business/issues/91)) — PR [#141](https://github.com/alaorneto/medvita-business/pull/141)
+- Registrar a entrega de cada mensagem e o custo do mês ([#92](https://github.com/alaorneto/medvita-business/issues/92)) — PR [#141](https://github.com/alaorneto/medvita-business/pull/141)
+- Avisar o paciente do retorno pedido pelo médico ([#128](https://github.com/alaorneto/medvita-business/issues/128)) — PR [#141](https://github.com/alaorneto/medvita-business/pull/141)
+- Enviar campanhas segmentadas com consentimento de marketing ([#129](https://github.com/alaorneto/medvita-business/issues/129)) — PR [#164](https://github.com/alaorneto/medvita-business/pull/164)
+- Criar a app Assinatura digital com o cofre de certificados ([#95](https://github.com/alaorneto/medvita-business/issues/95)) — PR [#166](https://github.com/alaorneto/medvita-business/pull/166)
+- Criar a app Prescrição com a receita estruturada ([#100](https://github.com/alaorneto/medvita-business/issues/100)) — PR [#181](https://github.com/alaorneto/medvita-business/pull/181)
+- Emitir receita de controle especial ([#101](https://github.com/alaorneto/medvita-business/issues/101)) — PR [#181](https://github.com/alaorneto/medvita-business/pull/181)
+- Alertar alergia registrada e medicamento duplicado na prescrição ([#103](https://github.com/alaorneto/medvita-business/issues/103)) — PR [#181](https://github.com/alaorneto/medvita-business/pull/181)
+- Enviar a receita ao paciente e permitir a conferência pela farmácia ([#104](https://github.com/alaorneto/medvita-business/issues/104)) — PR [#181](https://github.com/alaorneto/medvita-business/pull/181)
+- Salvar prescrições favoritas e protocolos do médico ([#134](https://github.com/alaorneto/medvita-business/issues/134)) — PR [#181](https://github.com/alaorneto/medvita-business/pull/181)
+
+### Correções
+
+- Usar o fuso da clínica na campanha agendada fora de uma página ([#179](https://github.com/alaorneto/medvita-business/issues/179)) — PR [#180](https://github.com/alaorneto/medvita-business/pull/180)
+
+### Documentação
+
+- Alinhar a documentação do Medvita Business ao sistema de design v6 ([#145](https://github.com/alaorneto/medvita-business/issues/145)) — PR [#146](https://github.com/alaorneto/medvita-business/pull/146)
+- Investigar provedores de WhatsApp, SMS e e-mail e registrar a decisão ([#86](https://github.com/alaorneto/medvita-business/issues/86)) — PR [#141](https://github.com/alaorneto/medvita-business/pull/141)
+- Registrar laudos no Core, o rateio no Repasse e a app Equipamentos no roteiro ([#161](https://github.com/alaorneto/medvita-business/issues/161)) — PR [#162](https://github.com/alaorneto/medvita-business/pull/162)
+- Investigar provedores de certificado em nuvem e a custódia do A1 e registrar a decisão ([#94](https://github.com/alaorneto/medvita-business/issues/94)) — PR [#166](https://github.com/alaorneto/medvita-business/pull/166)
+- Escolher a base de medicamentos e registrar a decisão ([#102](https://github.com/alaorneto/medvita-business/issues/102)) — PR [#181](https://github.com/alaorneto/medvita-business/pull/181)
+
+### Manutenção
+
+- Atualizar o skill dev-workflow para a 1.3.1 (gatilho do workflow de evidências) ([#147](https://github.com/alaorneto/medvita-business/issues/147)) — PR [#148](https://github.com/alaorneto/medvita-business/pull/148)
+- Subir o núcleo para a v0.27.0 e o Medvita Core para a v0.12.0 ([#140](https://github.com/alaorneto/medvita-business/issues/140)) — PR [#141](https://github.com/alaorneto/medvita-business/pull/141)
+- Acelerar a suíte com retratos do banco depois de clinic e das fixtures da app ([#163](https://github.com/alaorneto/medvita-business/issues/163)) — PR [#165](https://github.com/alaorneto/medvita-business/pull/165)
+- Subir o núcleo para a v0.33.0 e o Medvita Core para a v0.18.0 ([#169](https://github.com/alaorneto/medvita-business/issues/169)) — PR [#166](https://github.com/alaorneto/medvita-business/pull/166)
+- Usar o cryptography do núcleo na Assinatura digital ([#167](https://github.com/alaorneto/medvita-business/issues/167)) — PR [#166](https://github.com/alaorneto/medvita-business/pull/166)
+- Declarar pyHanko como dependência da Assinatura digital ([#168](https://github.com/alaorneto/medvita-business/issues/168)) — PR [#166](https://github.com/alaorneto/medvita-business/pull/166)
+- Usar o qrcode do núcleo na Assinatura digital ([#178](https://github.com/alaorneto/medvita-business/issues/178)) — PR [#166](https://github.com/alaorneto/medvita-business/pull/166)
+
 ## [0.1.0](https://github.com/alaorneto/medvita-business/compare/v0.0.0...v0.1.0) — 2026-12-08
 
 ### Funcionalidades
