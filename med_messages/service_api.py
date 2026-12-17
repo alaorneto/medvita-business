@@ -20,6 +20,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from django.db import IntegrityError, transaction
 from django.utils.translation import gettext
@@ -323,6 +324,13 @@ def _system_only(actor: Any) -> None:
     """Queuing and rechecking are tasks of the system: a person is refused, even the administrator."""
     if actor is not None:
         raise Forbidden()
+
+
+def _clinic_zone(actor: Any) -> ZoneInfo:
+    """The zone of the clinic's clock (Medvita Core), not the active one: outside a page it is UTC (#179)."""
+    from applications.med_patients.service_api import clinic_timezone
+
+    return ZoneInfo(clinic_timezone(actor=actor).name)
 
 
 def _clinic_name(actor: Any) -> str:
@@ -783,8 +791,6 @@ class MessagesService(ServiceAPI):
         Erros: NotFound sem central; Forbidden se só lê; InvalidInput para período invertido ou longo.
         Efeitos: nenhum.
         """
-        from django.utils import timezone
-
         center = _center(actor, write=True)
         if (
             not isinstance(date_from, date)
@@ -793,7 +799,7 @@ class MessagesService(ServiceAPI):
             or (date_to - date_from).days > 365
         ):
             raise InvalidInput({"date_from": [gettext("Use um período de até um ano.")]})
-        zone = timezone.get_current_timezone()
+        zone = _clinic_zone(actor)
         start = datetime.combine(date_from, time.min, tzinfo=zone)
         end = datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=zone)
         rows = SurveyResponse.objects.filter(center=center, created_at__gte=start, created_at__lt=end).order_by(
@@ -838,7 +844,7 @@ class MessagesService(ServiceAPI):
         center = _center(actor, write=True)
         if not isinstance(month, date) or isinstance(month, datetime):
             raise InvalidInput({"month": [gettext("Informe um mês.")]})
-        zone = timezone.get_current_timezone()
+        zone = _clinic_zone(actor)
         first = services.month_start(month)
         start = datetime.combine(first, time.min, tzinfo=zone)
         end = datetime.combine(services.next_month(first), time.min, tzinfo=zone)
@@ -994,7 +1000,7 @@ class MessagesService(ServiceAPI):
             inactive_months=inactive_months,
             template=template,
             send_at=max(when, now),
-            timezone=timezone.get_current_timezone_name(),
+            timezone=_clinic_zone(actor).key,
             clinic_name=_clinic_name(actor),
         )
         row.save()
