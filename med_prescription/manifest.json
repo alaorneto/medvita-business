@@ -1,0 +1,83 @@
+{
+  "app_config": "applications.med_prescription.apps.MedPrescriptionConfig",
+  "app_id": "io.medvita.prescription",
+  "app_label": "med_prescription",
+  "compatibility": {
+    "django": ">=6.1,<6.2",
+    "python": ">=3.12,<3.15",
+    "skeleton": ">=0.33.0,<0.34.0"
+  },
+  "conflicts": {},
+  "dependencies": {
+    "io.medvita.patients": ">=0.19.0,<0.20.0",
+    "io.medvita.records": ">=0.19.0,<0.20.0"
+  },
+  "description": "Receita estruturada a partir do prontuário: medicamentos do catálogo da Anvisa ou digitados, posologia, quantidade e via, emitida como documento do prontuário e assinada com ICP-Brasil pela Assinatura digital.",
+  "files": [],
+  "kind": "app",
+  "lifecycle": {
+    "backup": true,
+    "data_retention": "retain",
+    "maintenance": true
+  },
+  "manifest_version": 2,
+  "migrations": {
+    "from_versions": ">=0.0.0",
+    "labels": [
+      "med_prescription"
+    ],
+    "leaves": [
+      "0008_record_infrastructure"
+    ]
+  },
+  "name": "Prescrição",
+  "package_name": "med_prescription",
+  "publisher": "katua-tech",
+  "python_dependencies": [],
+  "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_patients.physician",
+        "table_permissions": [
+          {
+            "table_key": "med_prescription.prescriptionpad",
+            "actions": [
+              "read",
+              "update"
+            ]
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.health_professional",
+        "table_permissions": [
+          {
+            "table_key": "med_prescription.prescriptionpad",
+            "actions": [
+              "read"
+            ]
+          }
+        ]
+      }
+    ],
+    "configuration_fields": [],
+    "default_enabled": false,
+    "documentation_root": "docs",
+    "model_ui": [],
+    "navigation": [],
+    "public_links": [
+      {
+        "label": "Baixar a receita",
+        "scope": "download"
+      }
+    ],
+    "service_api": {
+      "classes": [
+        "PrescriptionService"
+      ],
+      "module": "applications.med_prescription.service_api"
+    },
+    "urls": "applications.med_prescription.urls"
+  },
+  "version": "0.1.0"
+}

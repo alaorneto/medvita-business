@@ -38,7 +38,7 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
 | `med_health_receipt` | `io.medvita.health_receipt` | Receita Saúde | Financeiro, Agenda médica, Pacientes |
 | `med_messages` | `io.medvita.messages` | Mensagens | Pacientes, Agenda médica |
 | `med_signature` | `io.medvita.signature` | Assinatura digital | Pacientes, Prontuário |
-| `med_prescription` | `io.medvita.prescription` | Prescrição | Prontuário, Assinatura digital |
+| `med_prescription` | `io.medvita.prescription` | Prescrição | Pacientes, Prontuário; Assinatura digital (opcional: assina pelo painel do documento) |
 | `med_online_payments` | `io.medvita.online_payments` | Pagamento online | Financeiro, Mensagens (opcional) |
 | `med_portal` | `io.medvita.portal` | Portal do paciente | Pacientes, Agenda médica, Prontuário, Financeiro, Pagamento online (opcional), Prescrição (opcional) |
 | `med_nfse` | `io.medvita.nfse` | NFS-e | Financeiro, Assinatura digital |

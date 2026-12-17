@@ -1,0 +1,6 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Meus favoritos" %} · {{ site_name }}{% endblock %}
+{% block content %}<div class="page-header"><h1>{% translate "Meus favoritos e protocolos" %}</h1><p class="field-help">{% translate "Só você vê os seus favoritos. Salve um na página da receita e aplique numa receita nova." %}</p></div>
+{% if favorites %}{% for favorite in favorites %}<section class="card mb-4" aria-labelledby="favorite-{{ favorite.sysid }}"><h2 id="favorite-{{ favorite.sysid }}" class="section-heading">{{ favorite.name }}</h2>
+<ol>{% for item in favorite.items %}<li>{{ item.medication }}{% if item.presentation %} · {{ item.presentation }}{% endif %}{% if item.quantity %} · {{ item.quantity }}{% endif %}{% if item.route %} · {{ item.route }}{% endif %}<br>{{ item.dosage }}</li>{% endfor %}</ol>
+<form method="post">{% csrf_token %}<input type="hidden" name="favorite_id" value="{{ favorite.sysid }}"><input type="hidden" name="expected_revision" value="{{ favorite.revision }}"><button type="submit" class="btn btn-ghost">{% translate "Arquivar" %}</button></form></section>{% endfor %}
+{% else %}<section class="card"><p>{% translate "Você ainda não tem favoritos. Na página da receita, use “Salvar como favorito”." %}</p></section>{% endif %}{% endblock %}

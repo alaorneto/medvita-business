@@ -1,0 +1,1161 @@
+"""Service API of the Prescription app: the structured prescription of a chart (``docs/spec.md``, ``docs/service-api.md``).
+
+Authorization: the pad is the container. Reading it lets a professional see the prescriptions of the
+charts they read; changing it lets them prescribe. The chart decides the rest, through
+``RecordsService``: a prescription is read only by who reads the chart's archive (and the read goes
+to the chart's trail), and written only by its author while the chart is writable. Issued, the
+prescription is a clinical document of the chart (``med_prescription.prescription``), sealed by the
+Medvita Core and signed with ICP-Brasil from its panel by the Digital signature app.
+
+A substance of Annex I of Portaria 344/1998 in an item decides the kind (#101): a substance of
+lists C1 and C5 (and of the adendos that send it there) makes the prescription a Receita de
+Controle Especial in two copies; a substance of a notification list or of a proscribed list keeps
+it from being issued here (``docs/spec.md``).
+
+The medication catalog is global and public: any actor of the organization with the app active
+searches it.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from django.utils.translation import gettext
+
+from skeleton.service_api import (
+    Conflict,
+    Forbidden,
+    InvalidInput,
+    NotFound,
+    ServiceAPI,
+    as_uuid,
+    service_method,
+)
+
+from . import favorites as favorite_rules
+from . import services
+from .models import ControlledSubstance, MedicationProduct, Prescription, PrescriptionFavorite, PrescriptionPad
+
+APP_LABEL = "med_prescription"
+PAD_TABLE = "med_prescription.prescriptionpad"
+PRESCRIPTION_TABLE = "med_prescription.prescription"
+# The kind of clinical document an issued prescription is (``register_document_kind``).
+DOCUMENT_KIND = "med_prescription.prescription"
+
+__all__ = [
+    "DOCUMENT_KIND",
+    "ControlledMatch",
+    "DuplicateAlert",
+    "FavoriteInfo",
+    "ItemControl",
+    "MedicationOption",
+    "PadInfo",
+    "PrescriptionHeader",
+    "PrescriptionInfo",
+    "PrescriptionItem",
+    "PrescriptionReview",
+    "PrescriptionService",
+    "SharedLink",
+    "SharingInfo",
+]
+
+# The public link of the patient (#104), declared in ``runtime.public_links``.
+LINK_SCOPE = "download"
+QUALIFIED_LINK_SCOPE = f"med_prescription.{LINK_SCOPE}"
+TABLE_KEY = "med_prescription.prescription"
+# The consent purpose of Medvita Core for notices to the patient, which decides the channel and the contact.
+CONTACT_PURPOSE = "med_patients.contact"
+# Why the link did not go by e-mail: the core's ``CONTACT_REASONS`` and this one.
+NOT_EMAIL = "channel_not_email"
+
+
+# --------------------------------------------------------------------------------------- DTOs
+
+
+@dataclass(frozen=True)
+class PadInfo:
+    """The organization's prescription pad, and whether the actor prescribes."""
+
+    sysid: UUID
+    name: str
+    writable: bool
+    revision: int
+
+
+@dataclass(frozen=True)
+class MedicationOption:
+    """A medicine of the Anvisa catalog, as the search offers it (public data, no patient)."""
+
+    sysid: UUID
+    product: str
+    active_ingredient: str
+    category: str
+    therapeutic_class: str
+    forms: tuple[str, ...]
+    restriction: str
+    hospital_only: bool
+
+
+@dataclass(frozen=True)
+class PrescriptionItem:
+    """One medicine of a prescription. ``product_ref`` is the ``sysid`` of the catalog row, empty when typed."""
+
+    medication: str
+    product_ref: str
+    presentation: str
+    quantity: str
+    route: str
+    dosage: str
+
+
+@dataclass(frozen=True)
+class ControlledMatch:
+    """A substance of the controlled lists an item names (public data of the RDC, no patient).
+
+    ``rule`` is the prescription it asks for in that item: ``common``, ``special``, ``limit``
+    (special up to the limit of the adendo in ``note``), ``notification`` or ``proscribed``.
+    """
+
+    substance: str
+    list_code: str
+    rule: str
+    note: str
+
+
+@dataclass(frozen=True)
+class ItemControl:
+    """What the controlled lists say about item ``number`` (from 1): its strictest rule and the matches."""
+
+    number: int
+    rule: str
+    matches: tuple[ControlledMatch, ...]
+
+
+@dataclass(frozen=True)
+class DuplicateAlert:
+    """Item ``number`` (from 1) names a medicine already in use in the chart (#103): informative, never a block.
+
+    ``medication_id`` is the ``sysid`` of the medicine in use (``RecordsService().medications``);
+    ``name``, ``dose``, ``route`` and ``frequency`` are its text, health data like the items.
+    """
+
+    number: int
+    medication_id: UUID
+    name: str
+    dose: str
+    route: str
+    frequency: str
+
+
+@dataclass(frozen=True)
+class FavoriteInfo:
+    """A favorite (one item) or protocol (several items) of the actor (#134): the items, no patient."""
+
+    sysid: UUID
+    name: str
+    items: tuple[PrescriptionItem, ...]
+    revision: int
+
+
+@dataclass(frozen=True)
+class SharingInfo:
+    """The patient's link of an issued prescription (#104), without the link itself.
+
+    ``active`` while the link has not expired; ``channel`` is ``email`` when it went by e-mail, "" when
+    it was only handed over in the page.
+    """
+
+    active: bool
+    expires_at: datetime | None
+    sent_at: datetime | None
+    channel: str
+
+
+@dataclass(frozen=True)
+class SharedLink:
+    """The link just issued (#104): ``url`` exists only in this answer (the core keeps only a digest).
+
+    ``signed`` says the link hands over the PDF signed with ICP-Brasil; ``sent`` that it went by
+    e-mail; ``reason`` why it did not (``med_patients.contact`` refused, or ``channel_not_email``).
+    """
+
+    url: str = dataclass_field(repr=False)
+    expires_at: datetime | None = None
+    signed: bool = False
+    sent: bool = False
+    channel: str = ""
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class PrescriptionHeader:
+    """A prescription without its items: what the chart's panel lists. ``kind`` is the one chosen, or issued."""
+
+    sysid: UUID
+    chart_id: UUID
+    status: str
+    kind: str
+    author_id: UUID
+    item_count: int
+    document_id: UUID | None
+    issued_at: datetime | None
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class PrescriptionInfo:
+    """A prescription with its items (health data: the read is recorded in the chart's trail).
+
+    ``kind`` is the kind it is issued as: ``special`` when the author chose it or an item asks for
+    it; ``controls`` say, item by item, what the controlled lists found; ``justification`` is the
+    CID or diagnosis of art. 60 of Portaria 344/1998 (health data, like the items). ``duplicates``
+    are the items that name a medicine already in use in the chart, while the draft is the actor's to
+    change (#103).
+    """
+
+    header: PrescriptionHeader
+    patient_id: UUID
+    items: tuple[PrescriptionItem, ...]
+    writable: bool
+    revision: int
+    kind: str
+    controls: tuple[ItemControl, ...]
+    justification: str
+    duplicates: tuple[DuplicateAlert, ...] = ()
+    # The patient's link (#104), for an issued prescription only.
+    sharing: SharingInfo | None = None
+
+
+@dataclass(frozen=True)
+class PrescriptionReview:
+    """The prescription ready to issue: its draft document and the active allergies its text cites.
+
+    ``allergy_ids`` are the ``sysid`` of the allergies to confirm in ``issue_prescription``; the
+    substances are read with ``RecordsService().allergies``, never carried here.
+    """
+
+    prescription: PrescriptionInfo
+    allergy_ids: tuple[UUID, ...]
+
+
+# ----------------------------------------------------------------------------------- helpers
+
+
+def _key(value: Any) -> str:
+    if not isinstance(value, str) or not 1 <= len(value) <= 120:
+        raise InvalidInput({"idempotency_key": [gettext("Use uma chave de 1 a 120 caracteres.")]})
+    return value
+
+
+def _revision(value: Any) -> int:
+    if type(value) is not int or value < 1:
+        raise InvalidInput({"expected_revision": [gettext("Informe a revisão inteira do registro.")]})
+    return value
+
+
+def _pad(actor: Any, *, write: bool = False) -> PrescriptionPad:
+    """The organization's pad: ``NotFound`` when unreadable (or not set up), ``Forbidden`` when only read."""
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.access.policies import authorized_queryset
+
+    try:
+        found = authorized_queryset(PrescriptionPad, user=actor, action="read").first()
+    except PermissionDenied:
+        raise NotFound() from None
+    if found is None:
+        raise NotFound()
+    if write and not _writes(actor, found):
+        raise Forbidden(gettext("Você não prescreve nesta organização."))
+    return found
+
+
+def _writes(actor: Any, pad: PrescriptionPad) -> bool:
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.access.policies import authorized_queryset
+
+    try:
+        return authorized_queryset(PrescriptionPad, user=actor, action="update").filter(pk=pad.pk).exists()
+    except PermissionDenied:
+        return False
+
+
+def _records() -> Any:
+    from applications.med_records.service_api import RecordsService
+
+    return RecordsService()
+
+
+def _row(actor: Any, prescription_id: Any) -> tuple[PrescriptionPad, Prescription, Any]:
+    """The pad, the prescription and its chart (``ChartInfo``): NotFound when any is unreadable."""
+    pk = as_uuid(prescription_id, field="prescription_id")
+    pad = _pad(actor)
+    row = Prescription.objects.filter(pk=pk, pad=pad).first()
+    if row is None:
+        raise NotFound()
+    chart = _records().chart(actor=actor, chart_id=row.chart_id)
+    return pad, row, chart
+
+
+def _own_draft(actor: Any, prescription_id: Any, expected_revision: Any) -> tuple[Prescription, Any]:
+    revision = _revision(expected_revision)
+    pad, row, chart = _row(actor, prescription_id)
+    if not _writes(actor, pad) or not chart.writable or row.author != actor.pk:
+        raise Forbidden(gettext("Só o autor altera a receita."))
+    if row.status != Prescription.Status.DRAFT:
+        raise Conflict("issued", gettext("A receita já foi emitida e não muda."))
+    if row.revision != revision:
+        raise Conflict("stale_revision", gettext("A receita mudou desde que a página abriu."))
+    return row, chart
+
+
+def _favorite_info(row: PrescriptionFavorite) -> FavoriteInfo:
+    return FavoriteInfo(row.pk, row.name, _items(row), row.revision)
+
+
+def _own_favorite(actor: Any, pad: PrescriptionPad, favorite_id: Any) -> PrescriptionFavorite:
+    """The actor's active favorite: anyone else's, or a retired one, is NotFound."""
+    row = PrescriptionFavorite.objects.filter(
+        pk=as_uuid(favorite_id, field="favorite_id"), pad=pad, owner=actor.pk, is_active=True
+    ).first()
+    if row is None:
+        raise NotFound()
+    return row
+
+
+def _items(row: Any) -> tuple[PrescriptionItem, ...]:
+    return tuple(
+        PrescriptionItem(
+            medication=item.get("medication", ""),
+            product_ref=item.get("product_ref", ""),
+            presentation=item.get("presentation", ""),
+            quantity=item.get("quantity", ""),
+            route=item.get("route", ""),
+            dosage=item.get("dosage", ""),
+        )
+        for item in row.items or ()
+    )
+
+
+def _header(row: Prescription) -> PrescriptionHeader:
+    return PrescriptionHeader(
+        sysid=row.sysid,
+        chart_id=row.chart_id,
+        status=row.status,
+        kind=row.kind,
+        author_id=row.author,
+        item_count=len(row.items or ()),
+        document_id=row.document_id,
+        issued_at=row.issued_at,
+        created_at=row.created_at,
+    )
+
+
+def _substances() -> list[Any]:
+    """The listed controlled substances, compiled for ``services.matches``."""
+    rows = ControlledSubstance.objects.filter(listed=True).values_list(
+        "substance", "list_code", "rule", "search_names", "note"
+    )
+    return services.compile_substances(
+        services.Substance(substance, list_code, rule, tuple(name for name in names.split("|") if name), note)
+        for substance, list_code, rule, names, note in rows
+    )
+
+
+def _item_texts(items: list[dict[str, str]]) -> list[str]:
+    """Item by item, the medicine as written and, from the catalog, the active ingredient of its product."""
+    refs = {}
+    for number, item in enumerate(items, start=1):
+        try:
+            refs[number] = uuid.UUID(item.get("product_ref", "")) if item.get("product_ref") else None
+        except ValueError:
+            refs[number] = None
+    ingredients = dict(
+        MedicationProduct.objects.filter(pk__in=[ref for ref in refs.values() if ref]).values_list(
+            "pk", "active_ingredient"
+        )
+    )
+    return [
+        f"{item.get('medication', '')} {ingredients.get(refs[number], '')}".strip()
+        for number, item in enumerate(items, start=1)
+    ]
+
+
+def _controls(items: list[dict[str, str]]) -> tuple[ItemControl, ...]:
+    """Item by item, the controlled substances named by the medicine and, from the catalog, its active ingredient."""
+    compiled = _substances()
+    controls = []
+    for number, (item, text) in enumerate(zip(items, _item_texts(items), strict=True), start=1):
+        found = services.matches(text, item.get("route", ""), compiled) if compiled else ()
+        controls.append(
+            ItemControl(
+                number=number,
+                rule=services.strictest(match.rule for match in found),
+                matches=tuple(
+                    ControlledMatch(match.substance, match.list_code, match.rule, match.note) for match in found
+                ),
+            )
+        )
+    return tuple(controls)
+
+
+def _duplicates(actor: Any, row: Prescription) -> tuple[DuplicateAlert, ...]:
+    """The items that name a medicine in use in the chart (#103), read through ``RecordsService``."""
+    items = row.items or []
+    if not items:
+        return ()
+    in_use = [item for item in _records().medications(actor=actor, chart_id=row.chart_id) if item.status == "active"]
+    alerts = []
+    for number, (item, text) in enumerate(zip(items, _item_texts(items), strict=True), start=1):
+        for medication in in_use:
+            if services.duplicates(text, item.get("medication", ""), medication.name):
+                alerts.append(
+                    DuplicateAlert(
+                        number,
+                        medication.sysid,
+                        medication.name,
+                        medication.dose,
+                        medication.route,
+                        medication.frequency,
+                    )
+                )
+    return tuple(alerts)
+
+
+def _sharing(row: Prescription) -> SharingInfo | None:
+    if row.status != Prescription.Status.ISSUED or row.link_id is None:
+        return None
+    from django.utils import timezone
+
+    active = row.link_expires_at is not None and row.link_expires_at > timezone.now()
+    return SharingInfo(active, row.link_expires_at, row.sent_at, row.sent_channel)
+
+
+def _patient_pdf(actor: Any, row: Prescription) -> tuple[UUID, bool]:
+    """The PDF the patient gets: the newest signed one (a PDF the core derived), else the newest one.
+
+    Without an available PDF, it is queued and the share is refused until the core renders it.
+    """
+    from skeleton.service_api.documents import DocumentService
+
+    pdfs = [
+        pdf for pdf in _records().document_pdfs(actor=actor, document_id=row.document_id) if pdf.state == "available"
+    ]
+    if not pdfs:
+        if not any(
+            pdf.state == "pending" for pdf in _records().document_pdfs(actor=actor, document_id=row.document_id)
+        ):
+            _records().issue_document_pdf(
+                actor=actor, document_id=row.document_id, idempotency_key=f"med_prescription:{row.pk}"
+            )
+        raise Conflict("pdf_pending")
+    documents = DocumentService()
+    for pdf in pdfs:
+        if documents.get(actor=actor, document_id=pdf.sysid).derived_from is not None:
+            return pdf.sysid, True
+    return pdfs[0].sysid, False
+
+
+def _clinic_date(actor: Any, moment: datetime) -> str:
+    """The date in the clinic's zone (Medvita Core), not the active one: outside a page it is UTC."""
+    from zoneinfo import ZoneInfo
+
+    from applications.med_patients.service_api import clinic_timezone
+
+    return moment.astimezone(ZoneInfo(clinic_timezone(actor=actor).name)).strftime("%d/%m/%Y")
+
+
+def _kind(row: Prescription, controls: tuple[ItemControl, ...]) -> str:
+    if row.status == Prescription.Status.ISSUED:
+        return row.kind
+    if row.kind == Prescription.Kind.SPECIAL:
+        return Prescription.Kind.SPECIAL
+    return services.required_kind(control.rule for control in controls)
+
+
+def _info(actor: Any, pad: PrescriptionPad, row: Prescription, chart: Any) -> PrescriptionInfo:
+    writable = (
+        row.status == Prescription.Status.DRAFT and row.author == actor.pk and chart.writable and _writes(actor, pad)
+    )
+    controls = _controls(row.items or [])
+    return PrescriptionInfo(
+        header=_header(row),
+        patient_id=row.patient_id,
+        items=_items(row),
+        writable=writable,
+        revision=row.revision,
+        kind=_kind(row, controls),
+        controls=controls,
+        justification=row.justification,
+        duplicates=_duplicates(actor, row) if writable else (),
+        sharing=_sharing(row),
+    )
+
+
+def _record_read(actor: Any, row: Prescription) -> None:
+    _records().record_read(
+        actor=actor, chart_id=row.chart_id, target_app=APP_LABEL, target_table=PRESCRIPTION_TABLE, target_id=row.pk
+    )
+
+
+def _check_products(items: list[dict[str, str]], errors: dict[str, list[str]]) -> None:
+    """A ``product_ref`` must be a listed product of the catalog; a typed medicine leaves it empty."""
+    refs = {}
+    for number, item in enumerate(items, start=1):
+        if item["product_ref"]:
+            try:
+                refs[number] = uuid.UUID(item["product_ref"])
+            except ValueError:
+                errors.setdefault(f"items.{number}.product_ref", []).append(
+                    gettext("Escolha um medicamento do catálogo.")
+                )
+    found = set(MedicationProduct.objects.filter(pk__in=refs.values(), listed=True).values_list("pk", flat=True))
+    for number, ref in refs.items():
+        if ref not in found:
+            errors.setdefault(f"items.{number}.product_ref", []).append(gettext("Escolha um medicamento do catálogo."))
+
+
+def _address(actor: Any, row: Prescription) -> str:
+    """The patient's full address from the registry, empty when missing or unreadable (art. 55, b)."""
+    from applications.med_patients.service_api import PatientService
+
+    try:
+        return services.address_lines(PatientService().get(actor=actor, patient_id=row.patient_id))
+    except (NotFound, Forbidden):
+        return ""
+
+
+def _check_issuable(actor: Any, row: Prescription, controls: tuple[ItemControl, ...], kind: str) -> str:
+    """Refuse what cannot be issued here; the patient's address of a special prescription, else empty.
+
+    The messages name the item numbers, never the substance: the refusal may reach a log.
+    """
+    if not row.items:
+        raise InvalidInput({"items": [gettext("Inclua ao menos um medicamento.")]})
+    proscribed = [str(control.number) for control in controls if control.rule == "proscribed"]
+    if proscribed:
+        raise Conflict(
+            "proscribed",
+            gettext("Item %(items)s: substância de uso proscrito no Brasil (Portaria SVS/MS 344/1998, listas E e F).")
+            % {"items": ", ".join(proscribed)},
+        )
+    notified = [str(control.number) for control in controls if control.rule == "notification"]
+    if notified:
+        raise Conflict(
+            "notification_required",
+            gettext(
+                "Item %(items)s: a substância pede a notificação de receita do talonário oficial, em papel; "
+                "esta receita não é emitida aqui."
+            )
+            % {"items": ", ".join(notified)},
+        )
+    if kind != Prescription.Kind.SPECIAL:
+        return ""
+    if len(services.c1_substances(control.matches for control in controls)) > services.MAX_C1 and not row.justification:
+        raise InvalidInput(
+            {
+                "justification": [
+                    gettext(
+                        "Mais de 3 substâncias da lista C1 (art. 57): escreva a justificativa com o CID ou o "
+                        "diagnóstico (Portaria SVS/MS 344/1998, art. 60)."
+                    )
+                ]
+            }
+        )
+    errors = {
+        f"items.{number}.quantity": [
+            gettext("Escreva a quantidade em algarismos e por extenso, como 30 (trinta) comprimidos.")
+        ]
+        for number, item in enumerate(row.items, start=1)
+        if not services.quantity_in_words(item["quantity"])
+    }
+    if errors:
+        raise InvalidInput(errors)
+    address = _address(actor, row)
+    if not address:
+        raise Conflict(
+            "address_required",
+            gettext("A receita de controle especial leva o endereço completo do paciente: complete o cadastro."),
+        )
+    return address
+
+
+def _document_text(actor: Any, row: Prescription, kind: str, address: str) -> tuple[str, str]:
+    """The title and the text of the clinical document of the prescription."""
+    from applications.med_patients.service_api import PatientService
+
+    name = PatientService().header(actor=actor, patient_id=row.patient_id).full_name
+    if kind != Prescription.Kind.SPECIAL:
+        return gettext("Receita"), services.body(row.items).replace("{{patient_name}}", name)
+    text = services.special_body(row.items, address, row.justification).replace("{{patient_name}}", name)
+    if len(text) > services.MAX_BODY:
+        raise InvalidInput(
+            {"items": [gettext("A receita ficou longa demais para as duas vias: divida-a em duas receitas.")]}
+        )
+    return gettext("Receita de controle especial"), text
+
+
+def _sync_document(actor: Any, row: Prescription, kind: str, address: str) -> Any:
+    """The draft clinical document of the prescription, made or brought up to date with the items."""
+    records = _records()
+    title, text = _document_text(actor, row, kind, address)
+    if row.document_id is None:
+        document = records.draft_document(
+            actor=actor,
+            chart_id=row.chart_id,
+            kind=DOCUMENT_KIND,
+            title=title,
+            body=text,
+            idempotency_key=f"med_prescription:{row.pk}",
+        )
+        row.document_id = document.header.sysid
+        row.save(update_fields={"document"})
+        return document
+    document = records.document(actor=actor, document_id=row.document_id)
+    if document.header.issued:
+        raise Conflict("issued", gettext("A receita já foi emitida e não muda."))
+    if document.body != text or document.header.title != title:
+        document = records.update_document(
+            actor=actor,
+            document_id=row.document_id,
+            title=title,
+            body=text,
+            expected_revision=document.header.revision,
+        )
+    return document
+
+
+# ----------------------------------------------------------------------------------- service
+
+
+class PrescriptionService(ServiceAPI):
+    """The pad, the medication catalog and the prescriptions of the charts."""
+
+    app_label = APP_LABEL
+
+    # ------------------------------------------------------------------ pad
+
+    @service_method(read_only=False, since="0.1.0")
+    def setup(
+        self,
+        *,
+        actor: Any,
+        writer_group_ids: tuple[UUID, ...] = (),
+        reader_group_ids: tuple[UUID, ...] = (),
+        idempotency_key: str,
+    ) -> PadInfo:
+        """Create the organization's pad: the writers prescribe, the readers see the prescriptions.
+
+        Autorização: a capacidade ``access.manage`` e ``create`` na tabela do receituário.
+        Erros: Forbidden; InvalidInput para chave ou grupos inválidos; Conflict("already_set_up") se
+        já existe um receituário criado com outra chave.
+        Efeitos: cria o receituário e concede leitura (e alteração aos escritores) aos grupos. A mesma
+        chave devolve o já criado.
+        """
+        from skeleton.access.policies import has_table_permission
+        from skeleton.service_api.access import AccessService
+        from skeleton.tenancy.context import current_context
+
+        _key(idempotency_key)
+        groups: dict[UUID, tuple[str, ...]] = {}
+        for field, value, actions in (
+            ("writer_group_ids", writer_group_ids, ("read", "update")),
+            ("reader_group_ids", reader_group_ids, ("read",)),
+        ):
+            if not isinstance(value, tuple) or len(value) > 20:
+                raise InvalidInput({field: [gettext("Informe até 20 grupos.")]})
+            for item in value:
+                groups.setdefault(as_uuid(item, field=field), actions)
+        access = AccessService()
+        if "access.manage" not in access.capabilities(actor=actor):
+            raise Forbidden()
+        if not has_table_permission(PrescriptionPad, user=actor, action="create"):
+            raise Forbidden()
+        organization = current_context().organization_id
+        sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-prescription:pad:{organization}:{idempotency_key}")
+        existing = PrescriptionPad.objects.order_by("created_at").first()
+        if existing is not None:
+            if existing.pk != sysid:
+                raise Conflict("already_set_up", gettext("A Prescrição já foi configurada nesta organização."))
+            return PadInfo(existing.sysid, existing.name, True, existing.revision)
+        pad = PrescriptionPad(
+            sysid=sysid,
+            organization_id=organization,
+            owner_id=actor.pk,
+            visibility="private",
+            name=gettext("Receituário"),
+        )
+        pad.save()
+        for group, actions in groups.items():
+            for action in actions:
+                access.grant_record_access(
+                    actor=actor, table_key=PAD_TABLE, record_id=pad.pk, action=action, group_id=group
+                )
+        return PadInfo(pad.sysid, pad.name, True, pad.revision)
+
+    @service_method(read_only=True, since="0.1.0")
+    def is_set_up(self, *, actor: Any) -> bool:
+        """Whether the organization has the pad, for the clinic setup assistant.
+
+        Autorização: nenhuma além do contexto (só diz se existe).
+        Erros: nenhum além do contrato.
+        Efeitos: nenhum.
+        """
+        return PrescriptionPad.objects.exists()
+
+    @service_method(read_only=True, since="0.1.0")
+    def pad(self, *, actor: Any) -> PadInfo:
+        """The organization's pad, and whether the actor prescribes.
+
+        Autorização: leitura do receituário.
+        Erros: NotFound sem receituário legível.
+        Efeitos: nenhum.
+        """
+        found = _pad(actor)
+        return PadInfo(found.sysid, found.name, _writes(actor, found), found.revision)
+
+    # ------------------------------------------------------------------ catalog
+
+    @service_method(read_only=True, since="0.1.0")
+    def search_medications(self, *, actor: Any, query: str, limit: int = 20) -> tuple[MedicationOption, ...]:
+        """Medicines of the Anvisa catalog whose product or active ingredient has every word of ``query``.
+
+        Sem acento nem caixa; parte de palavra vale ("amoxi"). Só os produtos da última carga
+        (``listed``), por nome. Sem catálogo carregado, devolve vazio: a receita aceita o medicamento
+        digitado.
+        Autorização: qualquer ator da organização com a app ativa (o catálogo é público e global).
+        Erros: InvalidInput para busca de menos de 2 ou mais de 100 caracteres, ou limite fora de 1 a 50.
+        Efeitos: nenhum.
+        """
+        if not isinstance(query, str) or not 2 <= len(query.strip()) <= 100:
+            raise InvalidInput({"query": [gettext("Informe de 2 a 100 caracteres.")]})
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise InvalidInput({"limit": [gettext("Use um limite de 1 a 50.")]})
+        rows = MedicationProduct.objects.filter(listed=True)
+        for word in services.fold(query).split()[:6]:
+            rows = rows.filter(search_text__contains=word)
+        return tuple(
+            MedicationOption(
+                sysid=row.sysid,
+                product=row.product,
+                active_ingredient=row.active_ingredient,
+                category=row.category,
+                therapeutic_class=row.therapeutic_class,
+                forms=tuple(form for form in row.forms.split(" | ") if form),
+                restriction=row.restriction,
+                hospital_only=row.hospital_only,
+            )
+            for row in rows.order_by("product", "active_ingredient")[:limit]
+        )
+
+    @service_method(read_only=True, since="0.1.0")
+    def catalog_version(self, *, actor: Any) -> str:
+        """The month of the Anvisa files of the catalog loaded (``AAAA-MM``), empty without one.
+
+        Autorização: qualquer ator da organização com a app ativa.
+        Erros: nenhum.
+        Efeitos: nenhum.
+        """
+        row = MedicationProduct.objects.filter(listed=True).order_by("-version").values_list("version", flat=True)
+        return row.first() or ""
+
+    # ------------------------------------------------------------------ prescriptions
+
+    @service_method(read_only=False, since="0.1.0")
+    def start_prescription(self, *, actor: Any, chart_id: UUID, idempotency_key: str) -> PrescriptionInfo:
+        """Start an empty prescription of the chart, written by the actor.
+
+        Autorização: alteração no receituário e no arquivo do prontuário.
+        Erros: NotFound para receituário ou prontuário ilegível; Forbidden para quem não prescreve ou
+        não escreve no prontuário; InvalidInput para chave inválida.
+        Efeitos: cria o rascunho. A mesma chave do mesmo ator devolve o mesmo rascunho.
+        """
+        key = _key(idempotency_key)
+        pad = _pad(actor, write=True)
+        chart = _records().chart(actor=actor, chart_id=as_uuid(chart_id, field="chart_id"))
+        if not chart.writable:
+            raise Forbidden(gettext("Você não escreve neste prontuário."))
+        sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-prescription:prescription:{pad.pk}:{actor.pk}:{key}")
+        row = Prescription.objects.filter(pk=sysid).first()
+        if row is None:
+            row = Prescription(
+                sysid=sysid,
+                organization_id=pad.organization_id,
+                pad=pad,
+                chart_id=chart.sysid,
+                patient_id=chart.patient_id,
+                author=actor.pk,
+                items=[],
+            )
+            row.save()
+        elif row.chart_id != chart.sysid:
+            raise InvalidInput({"idempotency_key": [gettext("A chave já foi usada em outro prontuário.")]})
+        return _info(actor, pad, row, chart)
+
+    @service_method(read_only=True, since="0.1.0")
+    def prescriptions(self, *, actor: Any, chart_id: UUID) -> tuple[PrescriptionHeader, ...]:
+        """The prescriptions of a chart, newest first: issued ones and the actor's own drafts.
+
+        Autorização: leitura do receituário e do arquivo do prontuário.
+        Erros: NotFound para receituário ou prontuário ilegível.
+        Efeitos: nenhum (sem itens, nada vai para a trilha).
+        """
+        from django.db.models import Q
+
+        pad = _pad(actor)
+        chart = _records().chart(actor=actor, chart_id=as_uuid(chart_id, field="chart_id"))
+        rows = Prescription.objects.filter(pad=pad, chart_id=chart.sysid).filter(
+            Q(status=Prescription.Status.ISSUED) | Q(author=actor.pk)
+        )
+        return tuple(_header(row) for row in rows.order_by("-created_at", "sysid")[:100])
+
+    @service_method(read_only=True, since="0.1.0")
+    def prescription(self, *, actor: Any, prescription_id: UUID) -> PrescriptionInfo:
+        """A prescription with its items: an issued one, or the actor's own draft.
+
+        Autorização: leitura do receituário e do arquivo do prontuário; o rascunho, só o autor.
+        Erros: NotFound para receita, receituário ou prontuário ilegível, e para rascunho de outra pessoa.
+        Efeitos: grava a leitura na trilha do prontuário.
+        """
+        pad, row, chart = _row(actor, prescription_id)
+        if row.status == Prescription.Status.DRAFT and row.author != actor.pk:
+            raise NotFound()
+        _record_read(actor, row)
+        return _info(actor, pad, row, chart)
+
+    @service_method(read_only=False, since="0.1.0")
+    def update_prescription(
+        self,
+        *,
+        actor: Any,
+        prescription_id: UUID,
+        items: tuple[dict[str, str], ...],
+        expected_revision: int,
+        kind: str | None = None,
+        justification: str | None = None,
+    ) -> PrescriptionInfo:
+        """Replace the items of the actor's draft, and the kind when given, with CAS. A row left blank is dropped.
+
+        Cada item: ``medication`` (até 200) e ``dosage`` (posologia, até 500) obrigatórios;
+        ``presentation`` (até 120), ``quantity`` e ``route`` (até 60) e ``product_ref``, o ``sysid`` de
+        um produto do catálogo ou vazio. Até 20 itens. Uma receita sem item é aceita como rascunho e
+        recusada na emissão. ``kind`` é ``common`` ou ``special`` (#101): o autor pode pedir a receita de
+        controle especial; um item de lista controlada a pede mesmo com ``common``. ``justification``
+        (até 500) é o CID ou o diagnóstico que a receita de controle especial leva acima das
+        quantidades da Portaria (art. 60), escrito nas duas vias.
+        Autorização: alteração no receituário e no arquivo do prontuário; só o autor.
+        Erros: NotFound; Forbidden; InvalidInput com os campos ``items.<n>.<campo>``, ``kind`` ou
+        ``justification``;
+        Conflict("issued") ou Conflict("stale_revision").
+        Efeitos: grava os itens e o tipo.
+        """
+        row, chart = _own_draft(actor, prescription_id, expected_revision)
+        cleaned, errors = services.clean_items(list(items) if isinstance(items, tuple | list) else items)
+        _check_products(cleaned, errors)
+        if kind is not None and kind not in Prescription.Kind.values:
+            errors["kind"] = [gettext("Escolha receita comum ou de controle especial.")]
+        if justification is not None:
+            if not isinstance(justification, str) or len(justification.strip()) > services.MAX_JUSTIFICATION:
+                errors["justification"] = [gettext("Use até 500 caracteres.")]
+            else:
+                justification = " ".join(justification.split())
+        if errors:
+            raise InvalidInput(errors)
+        changed = set()
+        if cleaned != row.items:
+            row.items = cleaned
+            changed.add("items")
+        if kind is not None and kind != row.kind:
+            row.kind = kind
+            changed.add("kind")
+        if justification is not None and justification != row.justification:
+            row.justification = justification
+            changed.add("justification")
+        if changed:
+            row.save(update_fields=changed)
+        return _info(actor, row.pad, row, chart)
+
+    @service_method(read_only=False, since="0.1.0")
+    def review_prescription(self, *, actor: Any, prescription_id: UUID, expected_revision: int) -> PrescriptionReview:
+        """Make the draft clinical document of the prescription and say which allergies its text cites.
+
+        O documento do prontuário (``med_prescription.prescription``) recebe o paciente e os itens
+        agrupados por via; a comparação com as alergias ativas é a do Prontuário (palavra inteira, sem
+        acento nem caixa). A receita de controle especial sai em duas vias, com o endereço do paciente
+        e os campos do comprador e do fornecedor (#101).
+        Autorização: alteração no receituário e no arquivo do prontuário; só o autor.
+        Erros: NotFound; Forbidden; InvalidInput({"items": ...}) sem medicamento ou longa demais;
+        InvalidInput({"justification": ...}) com mais de 3 substâncias da lista C1 sem justificativa; InvalidInput({"items.<n>.quantity": ...}) sem a
+        quantidade por extenso na receita de controle especial; Conflict("notification_required") ou
+        Conflict("proscribed") com item de lista de notificação ou proscrita; Conflict("address_required")
+        sem endereço do paciente na receita de controle especial; Conflict("issued") ou
+        Conflict("stale_revision").
+        Efeitos: cria ou atualiza o rascunho do documento no prontuário.
+        """
+        row, chart = _own_draft(actor, prescription_id, expected_revision)
+        controls = _controls(row.items or [])
+        kind = _kind(row, controls)
+        address = _check_issuable(actor, row, controls, kind)
+        document = _sync_document(actor, row, kind, address)
+        alerts = _records().document_allergy_alerts(actor=actor, document_id=document.header.sysid)
+        row.refresh_from_db()
+        return PrescriptionReview(
+            prescription=_info(actor, row.pad, row, chart), allergy_ids=tuple(item.sysid for item in alerts)
+        )
+
+    @service_method(read_only=False, since="0.1.0")
+    def issue_prescription(
+        self,
+        *,
+        actor: Any,
+        prescription_id: UUID,
+        expected_revision: int,
+        confirmed_allergy_ids: tuple[UUID, ...] = (),
+        limits_confirmed: bool = False,
+    ) -> PrescriptionInfo:
+        """Issue the actor's draft: the clinical document of the chart is issued and sealed by the Prontuário.
+
+        Depois de emitida, a receita é o documento do prontuário: o PDF e a assinatura ICP-Brasil saem
+        do painel do documento (Assinatura digital).
+        ``limits_confirmed`` diz que o autor conferiu que cada item de substância com limite de adendo
+        (codeína, tramadol...) está dentro dele, e por isso vai na receita de controle especial.
+        Autorização: alteração no receituário e no arquivo do prontuário; só o autor.
+        Erros: os de ``review_prescription``; Conflict("limit_unconfirmed") com item de limite de adendo
+        sem ``limits_confirmed``; Conflict("allergy") quando o texto cita uma alergia ativa que não está
+        em ``confirmed_allergy_ids`` (o detalhe leva só os ``sysid``); Conflict("professional_required")
+        sem ficha de profissional com conselho.
+        Efeitos: emite o documento, publica o ``document_issued`` do Prontuário e marca a receita
+        emitida, com o tipo.
+        """
+        row, _ = _own_draft(actor, prescription_id, expected_revision)
+        controls = _controls(row.items or [])
+        kind = _kind(row, controls)
+        address = _check_issuable(actor, row, controls, kind)
+        if not limits_confirmed and any(control.rule == "limit" for control in controls):
+            raise Conflict(
+                "limit_unconfirmed",
+                gettext("Confirme que cada item com limite de adendo está dentro dele para emitir."),
+            )
+        document = _sync_document(actor, row, kind, address)
+        issued = _records().issue_document(
+            actor=actor,
+            document_id=document.header.sysid,
+            expected_revision=document.header.revision,
+            confirmed_allergy_ids=tuple(confirmed_allergy_ids),
+        )
+        row.refresh_from_db()
+        row.status = Prescription.Status.ISSUED
+        row.kind = kind
+        row.issued_at = issued.header.issued_at
+        row.save(update_fields={"status", "kind", "issued_at"})
+        pad, row, chart = _row(actor, row.pk)
+        return _info(actor, pad, row, chart)
+
+    @service_method(read_only=True, since="0.1.0")
+    def prescription_for_document(self, *, actor: Any, document_id: UUID) -> PrescriptionInfo:
+        """The issued prescription that an issued clinical document of the chart carries (#104), for its panel.
+
+        Autorização: leitura do receituário e do arquivo do prontuário.
+        Erros: NotFound para documento que não é de receita emitida, ilegível ou de outra organização.
+        Efeitos: nenhum.
+        """
+        pad = _pad(actor)
+        row = Prescription.objects.filter(
+            pad=pad, document_id=as_uuid(document_id, field="document_id"), status=Prescription.Status.ISSUED
+        ).first()
+        if row is None:
+            raise NotFound()
+        pad, row, chart = _row(actor, row.pk)
+        return _info(actor, pad, row, chart)
+
+    @service_method(read_only=False, since="0.1.0")
+    def share_prescription(self, *, actor: Any, prescription_id: UUID) -> SharedLink:
+        """Issue the patient's link to the PDF of the issued prescription and send it by e-mail when allowed (#104).
+
+        O link é um link público do núcleo, com validade de 30 dias, que entrega o PDF assinado com
+        ICP-Brasil quando há um (senão, o PDF do documento), conferido com o selo a cada abertura.
+        A cada abertura, a app confere também que a receita segue emitida e que o link é o último:
+        um link novo revoga o anterior. O e-mail vai pelo canal e pelo consentimento de contato do
+        Medvita Core (``contact_for`` com ``med_patients.contact``) e só quando o canal preferido é o
+        e-mail. Ele leva só o link e a validade, nunca medicamento ou diagnóstico. Sem envio, o link
+        aparece uma vez, para quem prescreve entregá-lo.
+        Autorização: alteração no receituário e leitura do arquivo do prontuário e do cadastro.
+        Erros: NotFound; Forbidden para quem não prescreve; Conflict("not_issued") para rascunho;
+        Conflict("pdf_pending") sem PDF disponível (o PDF é pedido ao núcleo);
+        Conflict("link_unavailable") sem endereço público da organização.
+        Efeitos: grava o link, anexa o PDF, revoga o link anterior, enfileira o e-mail e guarda a
+        validade, a data e o canal do envio na receita. O endereço nunca é guardado aqui.
+        """
+        from django.utils import timezone
+
+        from applications.med_patients.service_api import PatientService
+        from skeleton.service_api.mail import MailService
+        from skeleton.service_api.public_links import PublicLinkService
+
+        pad, row, _ = _row(actor, prescription_id)
+        if not _writes(actor, pad):
+            raise Forbidden(gettext("Você não prescreve nesta organização."))
+        if row.status != Prescription.Status.ISSUED or row.document_id is None:
+            raise Conflict("not_issued")
+        pdf_id, signed = _patient_pdf(actor, row)
+        links = PublicLinkService()
+        now = timezone.now()
+        link = links.issue(
+            actor=actor,
+            scope=LINK_SCOPE,
+            table_key=TABLE_KEY,
+            record_id=row.pk,
+            expires_at=now + timedelta(days=services.LINK_DAYS),
+        )
+        if not link.url:
+            raise Conflict("link_unavailable")
+        links.attach_document(actor=actor, link_id=link.sysid, document_id=pdf_id)
+        if row.link_id is not None:
+            try:
+                links.revoke(actor=actor, link_id=row.link_id)
+            except NotFound:
+                pass
+        contact = PatientService().contact_for(actor=actor, patient_id=row.patient_id, purpose=CONTACT_PURPOSE)
+        sent, reason = False, ""
+        if not contact.allowed:
+            reason = contact.reason
+        elif contact.channel != "email" or not contact.email:
+            reason = NOT_EMAIL
+        else:
+            MailService().send(
+                actor=actor,
+                to=contact.email,
+                subject=str(services.SHARE_SUBJECT),
+                text=services.share_text(contact.first_name, link.url, _clinic_date(actor, link.expires_at)),
+                idempotency_key=f"med_prescription:link:{link.sysid}",
+            )
+            sent = True
+        row.link_id = link.sysid
+        row.link_expires_at = link.expires_at
+        row.sent_at = now if sent else None
+        row.sent_channel = "email" if sent else ""
+        row.save(update_fields={"link_id", "link_expires_at", "sent_at", "sent_channel"})
+        return SharedLink(link.url, link.expires_at, signed, sent, row.sent_channel, reason)
+
+    @service_method(read_only=False, since="0.1.0")
+    def revoke_link(self, *, actor: Any, prescription_id: UUID) -> PrescriptionInfo:
+        """Revoke the patient's link of the prescription (#104): it stops handing over the PDF at once.
+
+        Autorização: alteração no receituário e leitura do arquivo do prontuário.
+        Erros: NotFound; Forbidden para quem não prescreve.
+        Efeitos: revoga o link no núcleo e o apaga da receita; sem link, nada muda.
+        """
+        from skeleton.service_api.public_links import PublicLinkService
+
+        pad, row, chart = _row(actor, prescription_id)
+        if not _writes(actor, pad):
+            raise Forbidden(gettext("Você não prescreve nesta organização."))
+        if row.link_id is not None:
+            try:
+                PublicLinkService().revoke(actor=actor, link_id=row.link_id)
+            except NotFound:
+                pass
+            row.link_id = None
+            row.link_expires_at = None
+            row.save(update_fields={"link_id", "link_expires_at"})
+        return _info(actor, pad, row, chart)
+
+    # ------------------------------------------------------------------ favorites and protocols (#134)
+
+    @service_method(read_only=True, since="0.1.0")
+    def favorites(self, *, actor: Any) -> tuple[FavoriteInfo, ...]:
+        """The actor's own favorites and protocols, by name (#134); nobody else's.
+
+        Autorização: alteração no receituário (quem prescreve).
+        Erros: NotFound sem receituário legível; Forbidden para quem não prescreve.
+        Efeitos: nenhum.
+        """
+        pad = _pad(actor, write=True)
+        rows = PrescriptionFavorite.objects.filter(pad=pad, owner=actor.pk, is_active=True).order_by("name", "sysid")
+        return tuple(_favorite_info(row) for row in rows[: favorite_rules.MAX_FAVORITES])
+
+    @service_method(read_only=False, since="0.1.0")
+    def save_favorite(self, *, actor: Any, name: str, items: tuple[Any, ...], idempotency_key: str) -> FavoriteInfo:
+        """Save items as the actor's favorite (one item) or protocol (several) (#134): the items only.
+
+        ``items`` has the shape of ``update_prescription``; nothing of the patient, the chart or the
+        prescription they came from is kept.
+        Autorização: alteração no receituário (quem prescreve).
+        Erros: NotFound; Forbidden; InvalidInput com ``name``, ``items`` (sem item, ou mais de 20) ou
+        ``items.<n>.<campo>``, ou acima de 100 favoritos ativos.
+        Efeitos: grava o favorito. A mesma chave do mesmo ator devolve o mesmo favorito.
+        """
+        key = _key(idempotency_key)
+        pad = _pad(actor, write=True)
+        sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-prescription:favorite:{pad.pk}:{actor.pk}:{key}")
+        existing = PrescriptionFavorite.objects.filter(pk=sysid, owner=actor.pk).first()
+        if existing is not None:
+            return _favorite_info(existing)
+        clean, errors = services.clean_items([dict(item) if isinstance(item, dict) else item for item in items])
+        label, name_errors = favorite_rules.clean_name(name)
+        if name_errors:
+            errors["name"] = name_errors
+        if not clean and "items" not in errors:
+            errors["items"] = [gettext("Inclua ao menos um medicamento no favorito.")]
+        active = PrescriptionFavorite.objects.filter(pad=pad, owner=actor.pk, is_active=True).count()
+        if active >= favorite_rules.MAX_FAVORITES:
+            errors.setdefault("name", []).append(
+                gettext("Você já tem %(count)s favoritos: arquive um para salvar outro.")
+                % {"count": favorite_rules.MAX_FAVORITES}
+            )
+        if errors:
+            raise InvalidInput(errors)
+        row = PrescriptionFavorite(
+            sysid=sysid, organization_id=pad.organization_id, pad=pad, owner=actor.pk, name=label, items=clean
+        )
+        row.save()
+        return _favorite_info(row)
+
+    @service_method(read_only=False, since="0.1.0")
+    def retire_favorite(self, *, actor: Any, favorite_id: UUID, expected_revision: int) -> FavoriteInfo:
+        """Retire one of the actor's favorites (#134): it leaves the list and is kept, never deleted.
+
+        Autorização: alteração no receituário; só quem o salvou.
+        Erros: NotFound para favorito de outro, arquivado ou inexistente; Forbidden;
+        Conflict("stale_revision").
+        Efeitos: marca o favorito como arquivado.
+        """
+        revision = _revision(expected_revision)
+        pad = _pad(actor, write=True)
+        row = _own_favorite(actor, pad, favorite_id)
+        if row.revision != revision:
+            raise Conflict("stale_revision")
+        row.is_active = False
+        row.save(update_fields={"is_active"})
+        return _favorite_info(row)
+
+    @service_method(read_only=False, since="0.1.0")
+    def apply_favorite(
+        self, *, actor: Any, prescription_id: UUID, favorite_id: UUID, expected_revision: int
+    ) -> PrescriptionInfo:
+        """Add the items of one of the actor's favorites to the actor's draft, after its own (#134).
+
+        Um item igual, campo a campo, a um que o rascunho já tem não se repete. O médico confere e
+        ajusta a quantidade e a posologia antes de emitir.
+        Autorização: a do ``update_prescription`` e, no favorito, só quem o salvou.
+        Erros: os de ``update_prescription``; NotFound para favorito de outro, arquivado ou inexistente;
+        InvalidInput({"items": ...}) quando a soma passa de 20 itens.
+        Efeitos: grava os itens no rascunho.
+        """
+        pad = _pad(actor, write=True)
+        favorite = _own_favorite(actor, pad, favorite_id)
+        row, _ = _own_draft(actor, prescription_id, expected_revision)
+        merged = favorite_rules.applied(row.items or [], favorite.items or [])
+        if not favorite_rules.fits(merged):
+            raise InvalidInput(
+                {"items": [gettext("Envie até %(count)s medicamentos.") % {"count": services.MAX_ITEMS}]}
+            )
+        return self.update_prescription(
+            actor=actor, prescription_id=row.pk, items=tuple(merged), expected_revision=expected_revision
+        )
