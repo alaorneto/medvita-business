@@ -122,15 +122,52 @@ def register_notifications() -> None:
     )
 
 
-# Why the author cannot sign the report yet (#160), as the panel says it.
-REPORT_STATES = {
-    "no_account": gettext_lazy("Ligue a sua conta de certificado em nuvem para assinar este laudo."),
+# Why the author cannot sign the record yet (#160, #97), as the panel says it; ``RECORD_STATES`` adds what
+# depends on the record (its PDF, its replacement).
+SIGNING_STATES = {
+    "no_account": gettext_lazy("Ligue a sua conta de certificado em nuvem para assinar."),
     "certificate_inactive": gettext_lazy("A sua conta de certificado em nuvem não está ativa. Autorize de novo."),
     "certificate_expired": gettext_lazy("O seu certificado venceu. Renove-o no provedor para assinar."),
     "certificate_not_yet_valid": gettext_lazy("O seu certificado ainda não começou a valer."),
     "authorization_required": gettext_lazy("Autorize uma sessão de assinatura no provedor para assinar."),
-    "no_pdf": gettext_lazy("Gere o PDF do laudo para assinar."),
-    "replaced": gettext_lazy("Este laudo foi substituído por uma retificação e não é mais assinado."),
+}
+RECORD_STATES = {
+    "report": {
+        **SIGNING_STATES,
+        "no_pdf": gettext_lazy("Gere o PDF do laudo para assinar."),
+        "replaced": gettext_lazy("Este laudo foi substituído por uma retificação e não é mais assinado."),
+        "already_signed": gettext_lazy("Você já assinou este laudo."),
+    },
+    "encounter": {
+        **SIGNING_STATES,
+        "no_pdf": gettext_lazy("Gere o PDF do atendimento para assinar."),
+        "already_signed": gettext_lazy("Você já assinou este atendimento."),
+    },
+    "document": {
+        **SIGNING_STATES,
+        "no_pdf": gettext_lazy("Gere o PDF do documento para assinar."),
+        "replaced": gettext_lazy("Este documento foi substituído e não é mais assinado."),
+        "already_signed": gettext_lazy("Você já assinou este documento."),
+    },
+}
+# What the panel of each record says to its author before the first signature, and where it downloads
+# the signed PDF and asks the signature (URL names, with the organization, the record and the PDF).
+RECORD_PANELS = {
+    "report": {
+        "unsigned": gettext_lazy("Este laudo ainda não foi assinado com certificado ICP-Brasil."),
+        "download": "med_records:report_pdf_download",
+        "sign": "med_signature:report_sign",
+    },
+    "encounter": {
+        "unsigned": gettext_lazy("Este atendimento ainda não foi assinado com certificado ICP-Brasil."),
+        "download": "med_records:encounter_pdf_download",
+        "sign": "med_signature:encounter_sign",
+    },
+    "document": {
+        "unsigned": gettext_lazy("Este documento ainda não foi assinado com certificado ICP-Brasil."),
+        "download": "med_records:document_pdf_download",
+        "sign": "med_signature:document_sign",
+    },
 }
 # Why a signature failed, as the panel says it.
 SIGNATURE_ERRORS = {
@@ -148,16 +185,13 @@ SIGNATURE_ERRORS = {
 SIGNATURE_STATUS = "med_signature.document_signature"
 
 
-def report_panel(*, actor: Any, report_id: Any, request: Any = None) -> dict[str, Any] | None:
-    """Panel of the issued exam report (#160): the author signs it; whoever reads it sees the signatures.
+def _panel(actor: Any, situation: Any) -> dict[str, Any] | None:
+    """What the panel of a sealed record shows (#160, #97): the author signs it; whoever reads it sees the signatures.
 
-    The report page already requires reading the clinical archive; the service reads the report
-    again through ``RecordsService``. Someone who is not the author sees the panel only when there is a
+    The record's page already requires reading the clinical archive; the service reads the record again
+    through ``RecordsService``. Someone who is not the author sees the panel only when there is a
     signature to show.
     """
-    from .service_api import SignatureService
-
-    situation = SignatureService().report_signing(actor=actor, report_id=report_id)
     if not situation.author and not situation.signatures:
         return None
     rows = [
@@ -172,9 +206,31 @@ def report_panel(*, actor: Any, report_id: Any, request: Any = None) -> dict[str
         "signing": situation,
         "rows": rows,
         "status_domain": SIGNATURE_STATUS,
-        "explanation": REPORT_STATES.get(situation.state, ""),
+        "explanation": RECORD_STATES[situation.kind].get(situation.state, ""),
         "account": situation.state in ("no_account", "certificate_inactive", "authorization_required"),
+        **RECORD_PANELS[situation.kind],
     }
+
+
+def report_panel(*, actor: Any, report_id: Any, request: Any = None) -> dict[str, Any] | None:
+    """Panel of the issued exam report (#160)."""
+    from .service_api import SignatureService
+
+    return _panel(actor, SignatureService().report_signing(actor=actor, report_id=report_id))
+
+
+def encounter_panel(*, actor: Any, encounter_id: Any, request: Any = None) -> dict[str, Any] | None:
+    """Panel of the signed encounter (#97)."""
+    from .service_api import SignatureService
+
+    return _panel(actor, SignatureService().encounter_signing(actor=actor, encounter_id=encounter_id))
+
+
+def document_panel(*, actor: Any, document_id: Any, request: Any = None) -> dict[str, Any] | None:
+    """Panel of the issued clinical document (#97)."""
+    from .service_api import SignatureService
+
+    return _panel(actor, SignatureService().document_signing(actor=actor, document_id=document_id))
 
 
 def contributions() -> tuple[Any, ...]:
@@ -199,7 +255,25 @@ def contributions() -> tuple[Any, ...]:
             label=gettext_lazy("Assinatura digital"),
             order=40,
             context=report_panel,
-            template="med_signature/_report_panel.html",
+            template="med_signature/_record_panel.html",
+        ),
+        SlotContribution(
+            slot="med_records.encounter_panels",
+            name="med_signature.encounter",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Assinatura digital"),
+            order=40,
+            context=encounter_panel,
+            template="med_signature/_record_panel.html",
+        ),
+        SlotContribution(
+            slot="med_records.document_panels",
+            name="med_signature.document",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Assinatura digital"),
+            order=40,
+            context=document_panel,
+            template="med_signature/_record_panel.html",
         ),
     )
 

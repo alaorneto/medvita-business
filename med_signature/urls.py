@@ -19,4 +19,7 @@ urlpatterns = [
     path("psc/return/", views.psc_return, name="psc_return"),
     # #160: the author signs an issued exam report from its panel on the Prontuário.
     path("reports/<uuid:report_id>/sign/", views.report_sign, name="report_sign"),
+    # #97: the author signs the signed encounter and the issued clinical document from their panels.
+    path("encounters/<uuid:encounter_id>/sign/", views.encounter_sign, name="encounter_sign"),
+    path("documents/<uuid:document_id>/sign/", views.document_sign, name="document_sign"),
 ]

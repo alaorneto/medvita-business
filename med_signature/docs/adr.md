@@ -178,7 +178,7 @@ Decisões do responsável em 15/12/2026 (#96) e do levantamento da política, re
 ### Decision
 
 - **O PDF assinado fica no núcleo**, como documento derivado do original: o mesmo registro, a mesma leitura, a etiqueta "Assinado digitalmente" e o link para o original (`DocumentService.derive`, alaorneto/skeleton#1394). O núcleo só aceita uma atualização incremental: o PDF assinado começa com os bytes selados do original.
-- **Qualquer documento do núcleo que o profissional lê** pode ser assinado com o certificado dele em nuvem (`sign_document`). O encaixe em cada tela fica para quando houver PDF dela (o laudo é a #160).
+- **Qualquer documento do núcleo que o profissional lê** pode ser assinado com o certificado dele em nuvem (`sign_document`). O encaixe em cada tela fica para quando houver PDF dela: o laudo é a #160; o atendimento e o documento emitido, a #97, com o PDF do Medvita Core v0.19.0 (alaorneto/medvita-core#402).
 - **O registro da assinatura** (`DocumentSignature`) guarda só identificadores, o SHA-256 do selo do original e o do PDF assinado, a situação e o motivo em código. Ele não guarda título, paciente nem conteúdo.
 - **A política AD-RB v1.3**, com o SHA-256 do arquivo dela (`23da544a…ace54dd`, igual ao da LPA e ao do arquivo baixado):
   - atributos assinados: só content-type, message-digest, signing-certificate-v2 e signature-policy-identifier. O `signingTime` fica fora, e nenhum atributo não assinado é exigido;
@@ -224,7 +224,7 @@ Decisão do responsável em 16/12/2026 (#98): fazer primeiro o caminho no núcle
 
 - O código digitado num campo do Validar: o QR code já leva o Validar até o link, e o código está na página impressa.
 - A revogação do link quando o documento é anulado, que depende de um evento do núcleo ou do Medvita Core.
-- A página para o atendimento e o documento emitido, que ainda não têm PDF (#97).
+- A assinatura automática na assinatura do atendimento ou na emissão do documento: o autor assina pelo painel (#97).
 
 ### Consequences
 

@@ -74,7 +74,13 @@ Uma falha definitiva deixa a assinatura `failed` com o código e desfaz o uso do
 - O laudo substituído por uma retificação não é mais assinado; as assinaturas que ele já tinha continuam no painel.
 - As assinaturas aparecem com a situação nos tons da base (Assinando, Assinado, Não assinado) e o motivo da falha. A assinatura feita leva ao PDF assinado pelo download do próprio Prontuário (`med_records:report_pdf_download`), que registra a impressão na trilha. Depois de uma falha, o autor assina de novo, com outra chave.
 
-O atendimento e o documento emitido ainda não têm PDF no Medvita Core (alaorneto/medvita-core#402); os painéis deles são a #97.
+**O atendimento e o documento assinados pelo painel (#97).** O atendimento assinado e o documento clínico emitido (receita, atestado, solicitação de exames, declaração, encaminhamento) têm PDF do núcleo desde o Medvita Core v0.19.0 (alaorneto/medvita-core#402). O mesmo painel "Assinatura digital" entra na página de cada um (encaixes `med_records.encounter_panels` e `med_records.document_panels`), com as mesmas regras do laudo (`encounter_signing` e `sign_encounter`, `document_signing` e `sign_clinical_document`):
+
+- O PDF assinado é o mais recente disponível do registro que ainda não é assinado (`RecordsService.encounter_pdfs` e `document_pdfs`). Sem ele, o painel pede "Gere o PDF do atendimento" ou "do documento", e a página tem o botão "Gerar PDF".
+- **Só o autor assina**; quem só lê o registro vê o painel quando há assinatura a mostrar, sem o botão. A Recepção não lê o registro, então não vê o painel nem assina.
+- O documento substituído não é mais assinado. O atendimento nunca é substituído: a correção é um adendo, um atendimento à parte.
+- A assinatura feita leva ao PDF assinado pelo download do Prontuário (`med_records:encounter_pdf_download` e `med_records:document_pdf_download`), que registra a impressão na trilha.
+- A assinatura não acontece sozinha na assinatura do atendimento nem na emissão do documento.
 
 **A verificação do documento assinado (#98).** A primeira assinatura de um documento acrescenta uma página ao fim do PDF, antes de assinar. Ela traz o QR code de um link público permanente do núcleo (escopo `verify`), quem assinou, quando, o endereço do link, um código de dez caracteres e o Validar do ITI. A assinatura cobre a página. Uma segunda assinatura sobre o PDF assinado é invisível e não cria outro link. As decisões estão em [adr.md](adr.md#3-a-página-de-verificação-do-documento-assinado-98).
 
@@ -121,7 +127,7 @@ Nada é apagado fisicamente.
 
 - `register_setup_step("med_signature.vault", ordem 70)`.
 - O encaixe `skeleton.user_menu`, com a "Assinatura digital" no menu da conta para quem lê o cofre.
-- O encaixe `med_records.report_panels`, com o painel "Assinatura digital" do laudo emitido (`med_signature.report`, #160), e o domínio de situações `med_signature.document_signature` do `status_badge`.
+- Os encaixes `med_records.report_panels`, `med_records.encounter_panels` e `med_records.document_panels`, com o painel "Assinatura digital" do laudo emitido (`med_signature.report`, #160), do atendimento assinado (`med_signature.encounter`, #97) e do documento emitido (`med_signature.document`, #97), e o domínio de situações `med_signature.document_signature` do `status_badge`.
 - Os jobs `med_signature.prepare_authorization`, `med_signature.exchange_authorization`, `med_signature.sign_document` (como o profissional) e `med_signature.sweep` (periódico, a cada hora).
 - O medidor `med_signature.signature` e o tipo de notificação `med_signature.certificate_expiring`.
 - No manifesto: o host `pscsafeweb.safewebpss.com.br`, os segredos da instância `safeid_client_id` e `safeid_client_secret`, a tela de administração "Assinatura digital" e o link público `verify` (permanente, com a query `_format` e `_secretCode`), atendido por `med_signature.verify` (#98).
@@ -162,5 +168,9 @@ Nada é apagado fisicamente.
   - O laudo substituído não oferece assinatura; o certificado vencido é recusado com a mensagem e a data; sem conta, sem sessão ou sem PDF, o painel diz o que fazer.
   - Depois de uma falha, o autor assina de novo.
   - O contrato do encaixe: os passos do `assert_slot_contract` um a um, menos o 4 (alaorneto/skeleton#1402).
+- **Atendimento e documento pelo painel (#97).**
+  - O autor assina pelo painel e baixa o PDF assinado, válido no pyHanko; pedir de novo enquanto assina devolve a mesma assinatura, e depois de assinado é recusado.
+  - Outro profissional vê a assinatura feita, sem o botão, e não assina (404 na ação, `Forbidden` no serviço); a Recepção recebe 404 e `NotFound`.
+  - Sem PDF, o painel pede o PDF do atendimento ou do documento; o documento substituído não oferece assinatura; o rascunho é `NotFound`.
 - **Varredura.** O token vencido é apagado, a autorização esquecida é encerrada e o aviso de vencimento sai uma vez por certificado.
 - O CI nunca chama um PSC: os testes usam um dublê de backend com uma AC de teste e o `outbound_double` do núcleo.

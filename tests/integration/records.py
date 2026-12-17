@@ -1,4 +1,6 @@
-"""The laudo of the Prontuário for the scenarios across apps: a report issued and its PDF rendered by the core.
+"""The sealed records of the Prontuário for the scenarios across apps, and their PDFs rendered by the core.
+
+The issued report (#160), the signed encounter and the issued clinical document (#97).
 
 Everything through the Medvita Core's services; the core renders the PDF with the double of its PDF
 engine (``skeleton.testing.documents``), so no WeasyPrint is needed.
@@ -99,3 +101,68 @@ def report_document(clinic: Any, side: Any = None, *, key: str = "laudo") -> Any
     """The PDF of an issued lab report of a new patient, rendered by the core: an ``available`` document of the core."""
     report = issued_report(clinic, side, key=key)
     return render_report_pdf(clinic, report.header.sysid, side, key=f"{key}-pdf")
+
+
+def _chart(clinic: Any, side: Any, author: Any, key: str) -> Any:
+    with clinic.as_user(side.reception, side.organization) as reception:
+        patient = PatientService().create(actor=reception, data=PatientInput(full_name=f"Paciente {key}"))
+    with clinic.as_user(author, side.organization) as doctor:
+        return RecordsService().open_chart(actor=doctor, patient_id=patient.sysid)
+
+
+def signed_encounter(clinic: Any, side: Any = None, *, key: str = "atendimento", author: Any = None) -> Any:
+    """A signed encounter of a new patient, by ``author`` (the side's doctor by default), without a PDF: the ``EncounterInfo``."""
+    side = side or clinic.a
+    author = author or side.doctor
+    records = RecordsService()
+    chart = _chart(clinic, side, author, key)
+    with clinic.as_user(author, side.organization) as doctor:
+        draft = records.start_encounter(actor=doctor, chart_id=chart.sysid, idempotency_key=key)
+        draft = records.save_section(
+            actor=doctor,
+            encounter_id=draft.header.sysid,
+            section_type="med_records.free_text",
+            data=(),
+            text="Dor lombar; orientações e retorno em 7 dias.",
+            expected_revision=draft.header.revision,
+        )
+        return records.sign_encounter(
+            actor=doctor, encounter_id=draft.header.sysid, expected_revision=draft.header.revision
+        )
+
+
+def issued_document(clinic: Any, side: Any = None, *, key: str = "receita", author: Any = None) -> Any:
+    """An issued simple prescription of a new patient, by ``author``, without a PDF: the ``DocumentInfo``."""
+    side = side or clinic.a
+    author = author or side.doctor
+    records = RecordsService()
+    chart = _chart(clinic, side, author, key)
+    with clinic.as_user(author, side.organization) as doctor:
+        draft = records.draft_document(
+            actor=doctor, chart_id=chart.sysid, kind="med_records.simple_prescription", idempotency_key=key
+        )
+        draft = records.update_document(
+            actor=doctor,
+            document_id=draft.header.sysid,
+            title="Receita simples",
+            body="Dipirona 500 mg, 1 comprimido de 6/6 h se dor.",
+            expected_revision=draft.header.revision,
+        )
+        return records.issue_document(
+            actor=doctor, document_id=draft.header.sysid, expected_revision=draft.header.revision
+        )
+
+
+def render_record_pdf(clinic: Any, kind: str, record_id: Any, side: Any = None, *, key: str = "pdf") -> Any:
+    """The PDF of a signed encounter or an issued document (``kind``), rendered with the double of the PDF engine."""
+    side = side or clinic.a
+    with clinic.as_user(side.doctor, side.organization) as actor:
+        if kind == "encounter":
+            pdf = RecordsService().issue_encounter_pdf(actor=actor, encounter_id=record_id, idempotency_key=key)
+        else:
+            pdf = RecordsService().issue_document_pdf(actor=actor, document_id=record_id, idempotency_key=key)
+    with pdf_engine_double() as engine:
+        run_pending_jobs()
+    assert len(engine.rendered) == 1
+    with clinic.as_user(side.doctor, side.organization) as actor:
+        return DocumentService().get(actor=actor, document_id=pdf.sysid)

@@ -49,7 +49,6 @@ CONFLICTS = {
     "stale_revision": gettext_lazy("O registro mudou desde que a página abriu. Atualize a página e tente de novo."),
     "account_exists": gettext_lazy("Você já tem uma conta ligada neste provedor."),
     "certificate_retired": gettext_lazy("Esta conta foi retirada."),
-    "already_signed": gettext_lazy("Você já assinou este laudo."),
 }
 STATUS = {
     # The five fixed tones of the base.
@@ -358,26 +357,56 @@ def psc_return(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     return redirect("med_signature:authorization", organization_id, item.sysid)
 
 
-# ------------------------------------------------------------------------------- the report (#160)
+# ----------------------------------------------------------------- the records of the Prontuário (#160, #97)
 
 
-@require_POST
-@clinic_page()
-def report_sign(request: HttpRequest, organization_id: UUID, report_id: UUID) -> HttpResponse:
-    """The author signs the issued exam report from its panel; the job does the rest."""
-    from .integration import REPORT_STATES
+def _sign_record(request: HttpRequest, kind: str, back: str, sign: Any) -> HttpResponse:
+    """The author signs a sealed record from its panel; the job does the rest."""
+    from .integration import RECORD_STATES
 
-    back = reverse("med_records:report", args=(organization_id, report_id))
     try:
         with transaction.atomic():
-            _service().sign_report(actor=request.user, report_id=report_id)
+            sign()
     except (NotFound, Forbidden):
         raise Http404 from None
     except Conflict as error:
-        text = REPORT_STATES.get(error.code) or CONFLICTS.get(error.code)
+        text = RECORD_STATES[kind].get(error.code) or CONFLICTS.get(error.code)
         messages.error(request, str(text) if text else _conflict(error))
         return HttpResponseRedirect(back)
     messages.success(
         request, gettext("Assinatura pedida. O PDF assinado aparece no painel quando o provedor responder.")
     )
     return HttpResponseRedirect(back)
+
+
+@require_POST
+@clinic_page()
+def report_sign(request: HttpRequest, organization_id: UUID, report_id: UUID) -> HttpResponse:
+    """The author signs the issued exam report from its panel (#160)."""
+    back = reverse("med_records:report", args=(organization_id, report_id))
+    return _sign_record(
+        request, "report", back, lambda: _service().sign_report(actor=request.user, report_id=report_id)
+    )
+
+
+@require_POST
+@clinic_page()
+def encounter_sign(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
+    """The author signs the signed encounter from its panel (#97)."""
+    back = reverse("med_records:encounter", args=(organization_id, encounter_id))
+    return _sign_record(
+        request, "encounter", back, lambda: _service().sign_encounter(actor=request.user, encounter_id=encounter_id)
+    )
+
+
+@require_POST
+@clinic_page()
+def document_sign(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
+    """The author signs the issued clinical document from its panel (#97)."""
+    back = reverse("med_records:document", args=(organization_id, document_id))
+    return _sign_record(
+        request,
+        "document",
+        back,
+        lambda: _service().sign_clinical_document(actor=request.user, document_id=document_id),
+    )

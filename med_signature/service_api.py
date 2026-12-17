@@ -68,7 +68,7 @@ __all__ = [
     "CertificateChain",
     "CertificateInfo",
     "DocumentSignatureInfo",
-    "ReportSigning",
+    "RecordSigning",
     "SignatureService",
     "SignedDigest",
     "VaultInfo",
@@ -132,18 +132,22 @@ class SignedDigest:
 
 
 @dataclass(frozen=True, slots=True)
-class ReportSigning:
-    """Where the signature of an issued exam report stands for the actor (#160): what its panel shows.
+class RecordSigning:
+    """Where the signature of a sealed record of the Prontuário stands for the actor: what its panel shows.
 
+    ``kind`` is ``report`` (the issued exam report, #160), ``encounter`` (the signed encounter, #97) or
+    ``document`` (the issued clinical document, #97); ``record_id`` is its ``sysid``.
     ``state`` says what the actor can do: ``signable`` (sign ``document_id`` with ``certificate_id``);
-    ``signing`` or ``signed`` (their signature is on its way or done); for the report's author,
+    ``signing`` or ``signed`` (their signature is on its way or done); for the record's author,
     why not yet: ``no_account``, ``certificate_inactive``, ``certificate_expired``,
     ``certificate_not_yet_valid``, ``authorization_required`` (no live session at the PSC) or ``no_pdf``
-    (no available PDF of the report to sign); ``replaced`` (corrected by ``replaced_by_code``); and
-    ``not_author`` for anyone else. ``signatures`` are those of the report's PDFs, most recent first.
+    (no available PDF of the record to sign); ``replaced`` (corrected by ``replaced_by_code``: a report
+    or a document); and ``not_author`` for anyone else. ``signatures`` are those of the record's PDFs,
+    most recent first.
     """
 
-    report_id: UUID
+    kind: str
+    record_id: UUID
     state: str
     author: bool
     replaced_by_code: str
@@ -452,6 +456,86 @@ def _record_usage(actor: Any, key: str, quantity: int) -> None:
 
 
 # ------------------------------------------------------------------------------------ service
+
+
+# The idempotency key of a signature asked from a record's panel: the record's kind, its PDF and the attempt.
+KEY_PREFIX = {"report": "laudo", "encounter": "atendimento", "document": "documento"}
+
+
+def _record(actor: Any, kind: str, record_id: Any) -> tuple[Any, bool, list[Any]]:
+    """The header of a sealed record of the Prontuário, whether it was replaced, and its PDFs (by ``RecordsService``).
+
+    A draft is ``NotFound``: it has nothing to sign.
+    """
+    from applications.med_records.service_api import RecordsService
+
+    records = RecordsService()
+    if kind == "report":
+        header = records.report(actor=actor, report_id=as_uuid(record_id, field="report_id")).header
+        sealed, replaced = header.issued, header.status == "replaced"
+        pdfs = records.report_pdfs(actor=actor, report_id=header.sysid) if sealed else ()
+    elif kind == "encounter":
+        header = records.encounter(actor=actor, encounter_id=as_uuid(record_id, field="encounter_id")).header
+        sealed, replaced = header.signed, False
+        pdfs = records.encounter_pdfs(actor=actor, encounter_id=header.sysid) if sealed else ()
+    else:
+        header = records.document(actor=actor, document_id=as_uuid(record_id, field="document_id")).header
+        sealed, replaced = header.issued, bool(header.replaced_by_code)
+        pdfs = records.document_pdfs(actor=actor, document_id=header.sysid) if sealed else ()
+    if not sealed:
+        raise NotFound()
+    return header, replaced, list(pdfs)
+
+
+def _record_signing(actor: Any, kind: str, record_id: Any) -> RecordSigning:
+    """Where the signature of a sealed record stands for the actor (#160, #97); see ``RecordSigning``."""
+    from django.db.models import Q
+
+    from skeleton.service_api.documents import DocumentService
+
+    header, replaced, items = _record(actor, kind, record_id)
+    documents = DocumentService()
+    pdfs = [documents.get(actor=actor, document_id=item.sysid) for item in items]
+    identifiers = [item.sysid for item in pdfs]
+    rows = list(
+        DocumentSignature.objects.filter(
+            Q(document_id__in=identifiers) | Q(signed_document_id__in=identifiers)
+        ).order_by("-requested_at", "sysid")
+    )
+    signatures = tuple(document_signature_info(row) for row in rows)
+    author = header.author_id == actor.pk
+    target = next(
+        (item for item in pdfs if item.derived_from is None and item.state == "available" and item.sha256), None
+    )
+
+    def answer(state: str, certificate: Certificate | None = None) -> RecordSigning:
+        return RecordSigning(
+            kind=kind,
+            record_id=header.sysid,
+            state=state,
+            author=author,
+            replaced_by_code=getattr(header, "replaced_by_code", ""),
+            certificate_id=certificate.sysid if certificate is not None else None,
+            certificate_not_after=certificate.not_after if certificate is not None else None,
+            document_id=target.sysid if target is not None and state == "signable" else None,
+            signatures=signatures,
+        )
+
+    own = [row for row in rows if row.requested_by == actor.pk]
+    if any(row.status == DocumentSignature.Status.SIGNED for row in own):
+        return answer("signed")
+    if any(row.status == DocumentSignature.Status.PENDING for row in own):
+        return answer("signing")
+    if replaced:
+        return answer("replaced")
+    if not author:
+        return answer("not_author")
+    certificate, problem = _signing_certificate(actor)
+    if problem:
+        return answer(problem, certificate)
+    if target is None:
+        return answer("no_pdf", certificate)
+    return answer("signable", certificate)
 
 
 class SignatureService(ServiceAPI):
@@ -968,7 +1052,7 @@ class SignatureService(ServiceAPI):
         return tuple(document_signature_info(row) for row in rows)
 
     @service_method(read_only=True, since="0.1.0")
-    def report_signing(self, *, actor: Any, report_id: UUID) -> ReportSigning:
+    def report_signing(self, *, actor: Any, report_id: UUID) -> RecordSigning:
         """Where the signature of an issued exam report of the Prontuário stands for the actor (#160).
 
         The report and its PDFs are read through ``RecordsService``; the PDF to sign is the most recent
@@ -977,59 +1061,32 @@ class SignatureService(ServiceAPI):
         Erros: NotFound para laudo inexistente, ilegível ou rascunho.
         Efeitos: nenhum além da leitura do laudo na trilha do prontuário, que a página do laudo já registra.
         """
-        from django.db.models import Q
+        return _record_signing(actor, "report", report_id)
 
-        from applications.med_records.service_api import RecordsService
-        from skeleton.service_api.documents import DocumentService
+    @service_method(read_only=True, since="0.1.0")
+    def encounter_signing(self, *, actor: Any, encounter_id: UUID) -> RecordSigning:
+        """Where the signature of a signed encounter of the Prontuário stands for the actor (#97).
 
-        records = RecordsService()
-        header = records.report(actor=actor, report_id=as_uuid(report_id, field="report_id")).header
-        if not header.issued:
-            raise NotFound()
-        documents = DocumentService()
-        pdfs = [
-            documents.get(actor=actor, document_id=item.sysid)
-            for item in records.report_pdfs(actor=actor, report_id=header.sysid)
-        ]
-        identifiers = [item.sysid for item in pdfs]
-        rows = list(
-            DocumentSignature.objects.filter(
-                Q(document_id__in=identifiers) | Q(signed_document_id__in=identifiers)
-            ).order_by("-requested_at", "sysid")
-        )
-        signatures = tuple(document_signature_info(row) for row in rows)
-        author = header.author_id == actor.pk
-        target = next(
-            (item for item in pdfs if item.derived_from is None and item.state == "available" and item.sha256), None
-        )
+        As ``report_signing``, for the encounter and its PDFs (``RecordsService.encounter_pdfs``): only
+        the encounter's author signs. An encounter is never replaced (a correction is an addendum).
+        Autorização: leitura do atendimento (``RecordsService.encounter``); a situação do cofre é só a do ator.
+        Erros: NotFound para atendimento inexistente, ilegível ou rascunho.
+        Efeitos: nenhum além da leitura do atendimento na trilha, que a página do atendimento já registra.
+        """
+        return _record_signing(actor, "encounter", encounter_id)
 
-        def answer(state: str, certificate: Certificate | None = None) -> ReportSigning:
-            return ReportSigning(
-                report_id=header.sysid,
-                state=state,
-                author=author,
-                replaced_by_code=header.replaced_by_code,
-                certificate_id=certificate.sysid if certificate is not None else None,
-                certificate_not_after=certificate.not_after if certificate is not None else None,
-                document_id=target.sysid if target is not None and state == "signable" else None,
-                signatures=signatures,
-            )
+    @service_method(read_only=True, since="0.1.0")
+    def document_signing(self, *, actor: Any, document_id: UUID) -> RecordSigning:
+        """Where the signature of an issued clinical document of the Prontuário stands for the actor (#97).
 
-        own = [row for row in rows if row.requested_by == actor.pk]
-        if any(row.status == DocumentSignature.Status.SIGNED for row in own):
-            return answer("signed")
-        if any(row.status == DocumentSignature.Status.PENDING for row in own):
-            return answer("signing")
-        if header.status == "replaced":
-            return answer("replaced")
-        if not author:
-            return answer("not_author")
-        certificate, problem = _signing_certificate(actor)
-        if problem:
-            return answer(problem, certificate)
-        if target is None:
-            return answer("no_pdf", certificate)
-        return answer("signable", certificate)
+        As ``report_signing``, for the document (prescription, certificate, request, statement) and its
+        PDFs (``RecordsService.document_pdfs``): only the document's author signs; a replaced document is
+        not signed any more.
+        Autorização: leitura do documento (``RecordsService.document``); a situação do cofre é só a do ator.
+        Erros: NotFound para documento inexistente, ilegível ou rascunho.
+        Efeitos: nenhum além da leitura do documento na trilha, que a página do documento já registra.
+        """
+        return _record_signing(actor, "document", document_id)
 
     @service_method(read_only=False, since="0.1.0")
     def sign_report(self, *, actor: Any, report_id: UUID) -> DocumentSignatureInfo:
@@ -1043,7 +1100,34 @@ class SignatureService(ServiceAPI):
         ``certificate_expired``, ``authorization_required``, ``no_pdf``…) ou ``already_signed``.
         Efeitos: os de ``sign_document``.
         """
-        situation = self.report_signing(actor=actor, report_id=report_id)
+        return self._sign_record(actor, self.report_signing(actor=actor, report_id=report_id))
+
+    @service_method(read_only=False, since="0.1.0")
+    def sign_encounter(self, *, actor: Any, encounter_id: UUID) -> DocumentSignatureInfo:
+        """Sign the PDF of a signed encounter with the author's certificate in the cloud (#97).
+
+        As ``sign_report``, with the PDF ``encounter_signing`` names.
+        Autorização: o autor do atendimento, que o lê e tem o próprio certificado em nuvem.
+        Erros: NotFound para atendimento ilegível; Forbidden("not_author"); Conflict com o ``state`` de
+        ``encounter_signing`` quando não dá para assinar ou ``already_signed``.
+        Efeitos: os de ``sign_document``.
+        """
+        return self._sign_record(actor, self.encounter_signing(actor=actor, encounter_id=encounter_id))
+
+    @service_method(read_only=False, since="0.1.0")
+    def sign_clinical_document(self, *, actor: Any, document_id: UUID) -> DocumentSignatureInfo:
+        """Sign the PDF of an issued clinical document with the author's certificate in the cloud (#97).
+
+        As ``sign_report``, with the PDF ``document_signing`` names (``document_id`` is the Prontuário's
+        document, not a document of the core: that one is ``sign_document``'s).
+        Autorização: o autor do documento, que o lê e tem o próprio certificado em nuvem.
+        Erros: NotFound para documento ilegível; Forbidden("not_author"); Conflict com o ``state`` de
+        ``document_signing`` quando não dá para assinar (``replaced``, ``no_pdf``…) ou ``already_signed``.
+        Efeitos: os de ``sign_document``.
+        """
+        return self._sign_record(actor, self.document_signing(actor=actor, document_id=document_id))
+
+    def _sign_record(self, actor: Any, situation: RecordSigning) -> DocumentSignatureInfo:
         if situation.state == "signing":
             mine = [item for item in situation.signatures if item.requested_by == actor.pk and item.status == "pending"]
             return mine[0]
@@ -1060,7 +1144,7 @@ class SignatureService(ServiceAPI):
             actor=actor,
             certificate_id=situation.certificate_id,
             document_id=situation.document_id,
-            idempotency_key=f"laudo-{situation.document_id}-{failed + 1}",
+            idempotency_key=f"{KEY_PREFIX[situation.kind]}-{situation.document_id}-{failed + 1}",
         )
 
 
