@@ -37,8 +37,9 @@ from skeleton.service_api import (
     service_method,
 )
 
+from . import favorites as favorite_rules
 from . import services
-from .models import ControlledSubstance, MedicationProduct, Prescription, PrescriptionPad
+from .models import ControlledSubstance, MedicationProduct, Prescription, PrescriptionFavorite, PrescriptionPad
 
 APP_LABEL = "med_prescription"
 PAD_TABLE = "med_prescription.prescriptionpad"
@@ -50,6 +51,7 @@ __all__ = [
     "DOCUMENT_KIND",
     "ControlledMatch",
     "DuplicateAlert",
+    "FavoriteInfo",
     "ItemControl",
     "MedicationOption",
     "PadInfo",
@@ -148,6 +150,16 @@ class DuplicateAlert:
     dose: str
     route: str
     frequency: str
+
+
+@dataclass(frozen=True)
+class FavoriteInfo:
+    """A favorite (one item) or protocol (several items) of the actor (#134): the items, no patient."""
+
+    sysid: UUID
+    name: str
+    items: tuple[PrescriptionItem, ...]
+    revision: int
 
 
 @dataclass(frozen=True)
@@ -303,7 +315,21 @@ def _own_draft(actor: Any, prescription_id: Any, expected_revision: Any) -> tupl
     return row, chart
 
 
-def _items(row: Prescription) -> tuple[PrescriptionItem, ...]:
+def _favorite_info(row: PrescriptionFavorite) -> FavoriteInfo:
+    return FavoriteInfo(row.pk, row.name, _items(row), row.revision)
+
+
+def _own_favorite(actor: Any, pad: PrescriptionPad, favorite_id: Any) -> PrescriptionFavorite:
+    """The actor's active favorite: anyone else's, or a retired one, is NotFound."""
+    row = PrescriptionFavorite.objects.filter(
+        pk=as_uuid(favorite_id, field="favorite_id"), pad=pad, owner=actor.pk, is_active=True
+    ).first()
+    if row is None:
+        raise NotFound()
+    return row
+
+
+def _items(row: Any) -> tuple[PrescriptionItem, ...]:
     return tuple(
         PrescriptionItem(
             medication=item.get("medication", ""),
@@ -1039,3 +1065,97 @@ class PrescriptionService(ServiceAPI):
             row.link_expires_at = None
             row.save(update_fields={"link_id", "link_expires_at"})
         return _info(actor, pad, row, chart)
+
+    # ------------------------------------------------------------------ favorites and protocols (#134)
+
+    @service_method(read_only=True, since="0.1.0")
+    def favorites(self, *, actor: Any) -> tuple[FavoriteInfo, ...]:
+        """The actor's own favorites and protocols, by name (#134); nobody else's.
+
+        Autorização: alteração no receituário (quem prescreve).
+        Erros: NotFound sem receituário legível; Forbidden para quem não prescreve.
+        Efeitos: nenhum.
+        """
+        pad = _pad(actor, write=True)
+        rows = PrescriptionFavorite.objects.filter(pad=pad, owner=actor.pk, is_active=True).order_by("name", "sysid")
+        return tuple(_favorite_info(row) for row in rows[: favorite_rules.MAX_FAVORITES])
+
+    @service_method(read_only=False, since="0.1.0")
+    def save_favorite(self, *, actor: Any, name: str, items: tuple[Any, ...], idempotency_key: str) -> FavoriteInfo:
+        """Save items as the actor's favorite (one item) or protocol (several) (#134): the items only.
+
+        ``items`` has the shape of ``update_prescription``; nothing of the patient, the chart or the
+        prescription they came from is kept.
+        Autorização: alteração no receituário (quem prescreve).
+        Erros: NotFound; Forbidden; InvalidInput com ``name``, ``items`` (sem item, ou mais de 20) ou
+        ``items.<n>.<campo>``, ou acima de 100 favoritos ativos.
+        Efeitos: grava o favorito. A mesma chave do mesmo ator devolve o mesmo favorito.
+        """
+        key = _key(idempotency_key)
+        pad = _pad(actor, write=True)
+        sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-prescription:favorite:{pad.pk}:{actor.pk}:{key}")
+        existing = PrescriptionFavorite.objects.filter(pk=sysid, owner=actor.pk).first()
+        if existing is not None:
+            return _favorite_info(existing)
+        clean, errors = services.clean_items([dict(item) if isinstance(item, dict) else item for item in items])
+        label, name_errors = favorite_rules.clean_name(name)
+        if name_errors:
+            errors["name"] = name_errors
+        if not clean and "items" not in errors:
+            errors["items"] = [gettext("Inclua ao menos um medicamento no favorito.")]
+        active = PrescriptionFavorite.objects.filter(pad=pad, owner=actor.pk, is_active=True).count()
+        if active >= favorite_rules.MAX_FAVORITES:
+            errors.setdefault("name", []).append(
+                gettext("Você já tem %(count)s favoritos: arquive um para salvar outro.")
+                % {"count": favorite_rules.MAX_FAVORITES}
+            )
+        if errors:
+            raise InvalidInput(errors)
+        row = PrescriptionFavorite(
+            sysid=sysid, organization_id=pad.organization_id, pad=pad, owner=actor.pk, name=label, items=clean
+        )
+        row.save()
+        return _favorite_info(row)
+
+    @service_method(read_only=False, since="0.1.0")
+    def retire_favorite(self, *, actor: Any, favorite_id: UUID, expected_revision: int) -> FavoriteInfo:
+        """Retire one of the actor's favorites (#134): it leaves the list and is kept, never deleted.
+
+        Autorização: alteração no receituário; só quem o salvou.
+        Erros: NotFound para favorito de outro, arquivado ou inexistente; Forbidden;
+        Conflict("stale_revision").
+        Efeitos: marca o favorito como arquivado.
+        """
+        revision = _revision(expected_revision)
+        pad = _pad(actor, write=True)
+        row = _own_favorite(actor, pad, favorite_id)
+        if row.revision != revision:
+            raise Conflict("stale_revision")
+        row.is_active = False
+        row.save(update_fields={"is_active"})
+        return _favorite_info(row)
+
+    @service_method(read_only=False, since="0.1.0")
+    def apply_favorite(
+        self, *, actor: Any, prescription_id: UUID, favorite_id: UUID, expected_revision: int
+    ) -> PrescriptionInfo:
+        """Add the items of one of the actor's favorites to the actor's draft, after its own (#134).
+
+        Um item igual, campo a campo, a um que o rascunho já tem não se repete. O médico confere e
+        ajusta a quantidade e a posologia antes de emitir.
+        Autorização: a do ``update_prescription`` e, no favorito, só quem o salvou.
+        Erros: os de ``update_prescription``; NotFound para favorito de outro, arquivado ou inexistente;
+        InvalidInput({"items": ...}) quando a soma passa de 20 itens.
+        Efeitos: grava os itens no rascunho.
+        """
+        pad = _pad(actor, write=True)
+        favorite = _own_favorite(actor, pad, favorite_id)
+        row, _ = _own_draft(actor, prescription_id, expected_revision)
+        merged = favorite_rules.applied(row.items or [], favorite.items or [])
+        if not favorite_rules.fits(merged):
+            raise InvalidInput(
+                {"items": [gettext("Envie até %(count)s medicamentos.") % {"count": services.MAX_ITEMS}]}
+            )
+        return self.update_prescription(
+            actor=actor, prescription_id=row.pk, items=tuple(merged), expected_revision=expected_revision
+        )

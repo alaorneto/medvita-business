@@ -20,6 +20,10 @@
 | `prescription_for_document(*, actor, document_id) -> PrescriptionInfo` | A receita emitida que o documento clínico leva, para o painel dele (#104) |
 | `share_prescription(*, actor, prescription_id) -> SharedLink` | Emite o link de 30 dias do paciente para o PDF (o assinado, quando há) e o envia por e-mail quando o Medvita Core deixa; revoga o anterior (#104) |
 | `revoke_link(*, actor, prescription_id) -> PrescriptionInfo` | Revoga o link do paciente (#104) |
+| `favorites(*, actor) -> tuple[FavoriteInfo, ...]` | Os favoritos e protocolos do próprio ator, por nome (#134) |
+| `save_favorite(*, actor, name, items, idempotency_key) -> FavoriteInfo` | Salva os itens como favorito (um item) ou protocolo (vários), sem dado do paciente (#134) |
+| `retire_favorite(*, actor, favorite_id, expected_revision) -> FavoriteInfo` | Arquiva um favorito do ator (#134) |
+| `apply_favorite(*, actor, prescription_id, favorite_id, expected_revision) -> PrescriptionInfo` | Soma os itens do favorito aos do rascunho, sem repetir (#134) |
 
 `DOCUMENT_KIND` (`"med_prescription.prescription"`) é o `kind` do documento clínico da receita, o que o `med_records.document_issued` publica.
 
@@ -33,6 +37,7 @@
 | `PrescriptionHeader` | `sysid`, `chart_id`, `status`, `kind` (o escolhido no rascunho; o emitido depois), `author_id`, `item_count`, `document_id`, `issued_at`, `created_at` |
 | `PrescriptionInfo` | `header`, `patient_id`, `items`, `writable`, `revision`, `kind` (o tipo com que sai), `controls`, `justification`, `duplicates` (só no rascunho de quem o altera), `sharing` (só na receita emitida com link) |
 | `SharingInfo` | `active`, `expires_at`, `sent_at`, `channel` (`email`, ou vazio quando o link foi entregue na página) |
+| `FavoriteInfo` | `sysid`, `name`, `items`, `revision` (#134) |
 | `SharedLink` | `url` (só nesta resposta; fora do `repr`), `expires_at`, `signed`, `sent`, `channel`, `reason` (o motivo de `contact_for` do Medvita Core, ou `channel_not_email`) |
 | `ItemControl` | `number`, `rule` (a mais estrita do item), `matches` |
 | `ControlledMatch` | `substance`, `list_code`, `rule`, `note` |

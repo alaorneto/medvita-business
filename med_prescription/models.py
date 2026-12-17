@@ -79,6 +79,26 @@ class PrescriptionPad(SecuredRecord):
         ordering = ("created_at", "sysid")
 
 
+class PrescriptionFavorite(OrganizationRecord):
+    """A doctor's favorite (one item) or protocol (several items) (#134), applied to a new prescription.
+
+    ``items`` has the shape of ``Prescription.items``, the prescribed medicines only: never a patient,
+    a chart or a prescription. ``owner`` is the doctor who saved it, the only one who reads it. It is
+    never deleted: retired, it leaves the list (``is_active``).
+    """
+
+    pad = models.ForeignKey(PrescriptionPad, on_delete=models.PROTECT, related_name="+")
+    owner = models.UUIDField()
+    name = models.CharField(max_length=120)
+    items = models.JSONField(default=list, blank=True)
+    is_active = models.BooleanField(default=True)
+    immutable_fields = ("pad_id", "owner")
+
+    class Meta(OrganizationRecord.Meta):
+        indexes = [models.Index(fields=("organization", "owner", "name"), name="med_rx_favorite_owner")]
+        ordering = ("name", "sysid")
+
+
 class Prescription(OrganizationRecord):
     """A structured prescription of one chart, by its author; issued, it is a clinical document of the chart (#100).
 

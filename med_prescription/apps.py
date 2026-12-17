@@ -21,7 +21,7 @@ class MedPrescriptionConfig(AppConfig):
         from skeleton.system.registry import TableSpec, register
 
         from .integration import register_all
-        from .models import ControlledSubstance, MedicationProduct, Prescription, PrescriptionPad
+        from .models import ControlledSubstance, MedicationProduct, Prescription, PrescriptionFavorite, PrescriptionPad
         from .reference_data import load_after_migrate
 
         register_app(AppManifest.from_json(Path(self.path) / "manifest.json", app_config=self))
@@ -94,6 +94,19 @@ class MedPrescriptionConfig(AppConfig):
                 ),
                 write_fields=(),
                 sensitive_fields=("items", "justification"),
+                expose_api=False,
+                access_parent="pad",
+            )
+        )
+        register(
+            TableSpec(
+                model=PrescriptionFavorite,
+                description=gettext_lazy(
+                    "Favoritos e protocolos de cada médico: só os itens prescritos, sem dado de paciente."
+                ),
+                label=gettext_lazy("Favoritos de prescrição"),
+                read_fields=("pad", "owner", "name", "items", "is_active"),
+                write_fields=(),
                 expose_api=False,
                 access_parent="pad",
             )

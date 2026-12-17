@@ -7,6 +7,7 @@ URL or a log; the URLs carry only ``sysid``s.
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 from uuid import UUID
 
@@ -161,6 +162,13 @@ def start(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpRe
     return HttpResponseRedirect(reverse("med_prescription:edit", args=(organization_id, info.header.sysid)))
 
 
+def _favorites(request: HttpRequest) -> tuple[Any, ...]:
+    try:
+        return _service().favorites(actor=request.user)
+    except (NotFound, Forbidden):
+        return ()
+
+
 def _page(request: HttpRequest, organization_id: UUID, info: Any, **extra: Any) -> dict[str, Any]:
     from applications.med_records.service_api import RecordsService
 
@@ -209,6 +217,7 @@ def _page(request: HttpRequest, organization_id: UUID, info: Any, **extra: Any) 
         "general_errors": general,
         "strip_allergies": allergies,
         "medications": medications,
+        "favorites": _favorites(request) if info.writable else (),
         "routes": services.ROUTES,
         "catalog_version": _service().catalog_version(actor=request.user),
         "status_domain": "med_prescription.prescription",
@@ -337,6 +346,44 @@ def edit(request: HttpRequest, organization_id: UUID, prescription_id: UUID) -> 
             messages.error(request, _conflict(error))
             return HttpResponseRedirect(request.path)
         return _review_page(request, organization_id, review)
+    if action == "apply_favorite":
+        try:
+            with transaction.atomic():
+                service.apply_favorite(
+                    actor=request.user,
+                    prescription_id=prescription_id,
+                    favorite_id=request.POST.get("favorite_id", ""),
+                    expected_revision=info.revision,
+                )
+        except (NotFound, Forbidden):
+            messages.error(request, gettext("Escolha um dos seus favoritos."))
+        except InvalidInput as error:
+            messages.error(request, _errors(error))
+        except Conflict as error:
+            messages.error(request, _conflict(error))
+        else:
+            messages.success(request, gettext("Favorito aplicado: confira a quantidade e a posologia."))
+        return HttpResponseRedirect(request.path)
+    if action == "save_favorite":
+        try:
+            with transaction.atomic():
+                saved = service.save_favorite(
+                    actor=request.user,
+                    name=request.POST.get("favorite_name", "")[:200],
+                    items=tuple(_item_dict(item) for item in info.items),
+                    idempotency_key=str(uuid.uuid4()),
+                )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as error:
+            messages.error(request, _errors(error))
+        else:
+            messages.success(
+                request,
+                gettext("Favorito “%(name)s” salvo com %(count)s item(ns).")
+                % {"name": saved.name, "count": len(saved.items)},
+            )
+        return HttpResponseRedirect(request.path)
     if action == "save":
         messages.success(request, gettext("Rascunho da receita salvo."))
         return HttpResponseRedirect(request.path)
@@ -457,3 +504,31 @@ def revoke_link(request: HttpRequest, organization_id: UUID, prescription_id: UU
         raise Http404 from None
     messages.success(request, gettext("Link revogado. Ele não entrega mais a receita."))
     return HttpResponseRedirect(reverse("med_records:document", args=(organization_id, info.header.document_id)))
+
+
+@clinic_page()
+def favorite_list(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The doctor's own favorites and protocols (#134); "Arquivar" takes one out of the list."""
+    service = _service()
+    if request.method == "POST":
+        try:
+            revision = int(request.POST.get("expected_revision", ""))
+        except ValueError:
+            revision = 0
+        try:
+            with transaction.atomic():
+                retired = service.retire_favorite(
+                    actor=request.user, favorite_id=request.POST.get("favorite_id", ""), expected_revision=revision
+                )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except (InvalidInput, Conflict):
+            messages.error(request, gettext("O favorito mudou desde que a página abriu. Tente de novo."))
+        else:
+            messages.success(request, gettext("Favorito “%(name)s” arquivado.") % {"name": retired.name})
+        return HttpResponseRedirect(request.path)
+    try:
+        rows = service.favorites(actor=request.user)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    return render(request, "med_prescription/favorites.html", {"organization_id": organization_id, "favorites": rows})

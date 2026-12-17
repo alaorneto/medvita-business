@@ -10,6 +10,7 @@ A receita estruturada do prontuário. O médico monta a receita com os medicamen
 
 - `MedicationProduct`: o catálogo de medicamentos, global, escrito só por `load_medications`. Um produto com registro ativo na Anvisa, por produto e princípio ativo, com a categoria regulatória, a classe terapêutica, as formas e a restrição de prescrição das apresentações. Um produto que sai do arquivo numa carga nova fica `listed=False`: some da busca e fica na tabela.
 - `ControlledSubstance`: as substâncias do Anexo I da Portaria SVS/MS 344/1998, global, escrita só por `load_controlled_substances`. Cada uma com a lista, os outros nomes, a regra (`special`, `limit`, `notification`, `proscribed` ou `common`) e a nota do adendo que a decide. Uma substância que sai numa RDC nova fica `listed=False`: deixa de decidir a receita e fica na tabela.
+- `PrescriptionFavorite`: um favorito (um item) ou protocolo (vários) de um médico (#134), derivado do receituário. Guarda o dono, o nome e os itens, no formato dos da receita. Não guarda paciente, prontuário nem receita. Arquivado, sai da lista e fica na tabela.
 - `PrescriptionPad`: contêiner, um por organização, criado pelo assistente. Quem o altera prescreve; quem o lê vê as receitas dos prontuários que lê.
 - `Prescription`: uma receita de um prontuário, derivada do receituário. Guarda o prontuário, o paciente, o autor, a situação (`draft` ou `issued`), o tipo (`common` ou `special`), a justificativa do art. 60 da Portaria 344 (dado de saúde, em `sensitive_fields`), os itens (`items`, dado de saúde em `sensitive_fields`) e o documento clínico que a leva. Emitida, guarda também o `sysid` do link do paciente (#104), a validade dele e a data e o canal do envio; nunca o link nem o endereço de e-mail.
 
@@ -58,6 +59,15 @@ O médico também pode marcar a receita de controle especial para um medicamento
 
 O emitente, o conselho e a data vêm do documento do Prontuário (art. 55, a, d), e a assinatura, do painel da Assinatura digital. A receita de controle especial não tem numeração oficial: só as notificações têm talonário numerado pela vigilância. O limite de 60 dias de tratamento e de 5 ampolas por substância (art. 59) é do médico, que escreve a quantidade e, acima dele, a justificativa; a app não o calcula. Com mais de 20.000 caracteres nas duas vias, a revisão pede para dividir a receita.
 
+**Favoritos e protocolos (#134).** Na página da receita em edição:
+
+- **Salvar:** "Salvar como favorito" grava os itens da receita com um nome. Um item é um favorito; vários, um protocolo.
+- **Aplicar:** "Aplicar" soma os itens do favorito depois dos da receita. Um item igual, campo a campo, a um que já está nela não se repete, e a soma vale até 20 itens. O médico confere a quantidade e a posologia antes de emitir.
+- **Posse:** o favorito é só de quem o salvou. Outro médico não o vê, não o aplica nem o arquiva; quem não prescreve não tem favoritos.
+- **Arquivar:** em "Meus favoritos". O favorito arquivado sai da lista e fica guardado, sem exclusão física.
+- **Limite:** até 100 favoritos ativos por médico.
+- **Conteúdo:** o favorito guarda só o que foi prescrito, sem dado do paciente. As regras da receita (listas de controle, alergias, duplicidade) valem na receita em que ele é aplicado.
+
 **Envio ao paciente e conferência pela farmácia (#104).** O painel "Envio ao paciente" (encaixe `med_records.document_panels`) aparece no documento de uma receita emitida. Quem prescreve no receituário usa "Enviar ao paciente":
 
 - **O PDF.** A app escolhe o PDF mais novo assinado com ICP-Brasil, o que o núcleo derivou do original (`derived_from`); sem ele, o PDF mais novo do documento. Sem PDF disponível, ela pede o PDF ao Prontuário e recusa o envio até o núcleo gerá-lo (`pdf_pending`). A página avisa quando o link entrega o PDF ainda sem assinatura.
@@ -88,7 +98,7 @@ A busca é sem acento nem caixa e aceita parte de palavra. A página mostra a ve
 
 **Dados pessoais e de saúde.** Os itens são dado de saúde: ficam no banco, só aparecem nas páginas de quem lê o prontuário e nunca vão para URL, log ou evento. A busca no catálogo vai por POST. Os URLs levam só `sysid`. A receita emitida é o documento do Prontuário, com a retenção do prontuário.
 
-**Fora do escopo.** Notificação de receita (talonário oficial em papel), antimicrobianos da RDC 471/2021, o envio pelo WhatsApp (depende de um ponto de extensão do Medvita Core), a dispensação registrada pela farmácia e favoritos (#134).
+**Fora do escopo.** Notificação de receita (talonário oficial em papel), antimicrobianos da RDC 471/2021, o envio pelo WhatsApp (depende de um ponto de extensão do Medvita Core), a dispensação registrada pela farmácia e o compartilhamento de favoritos entre médicos.
 
 ## Acceptance
 
@@ -103,5 +113,6 @@ A busca é sem acento nem caixa e aceita parte de palavra. A página mostra a ve
 - Um medicamento de lista controlada (C1, por exemplo) faz a receita sair como Receita de Controle Especial, mesmo com receita comum marcada, com as duas vias, o endereço do paciente e os blocos do comprador e do fornecedor.
 - Item de lista de notificação ou proscrita é recusado, como a quantidade sem extenso e o paciente sem endereço; mais de três substâncias da C1 pedem a justificativa do art. 60.
 - Item com limite de adendo (codeína, tramadol) pede a confirmação do limite antes da emissão.
+- O médico salva os itens de uma receita como favorito ou protocolo e os aplica numa receita nova. Outro médico não vê nem usa o favorito dele.
 - A receita emitida vai ao paciente por um link de 30 dias, por e-mail quando o canal e o consentimento de contato do Medvita Core deixam, e o paciente baixa o PDF, o assinado quando há. Link vencido, revogado ou substituído é recusado.
 - A alergia ativa citada aparece na revisão com o alerta do Prontuário, e a receita é emitida depois da confirmação. O item que já está nos medicamentos em uso mostra o aviso de duplicidade, que não impede a emissão.
