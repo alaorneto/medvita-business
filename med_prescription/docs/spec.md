@@ -11,7 +11,7 @@ A receita estruturada do prontuário. O médico monta a receita com os medicamen
 - `MedicationProduct`: o catálogo de medicamentos, global, escrito só por `load_medications`. Um produto com registro ativo na Anvisa, por produto e princípio ativo, com a categoria regulatória, a classe terapêutica, as formas e a restrição de prescrição das apresentações. Um produto que sai do arquivo numa carga nova fica `listed=False`: some da busca e fica na tabela.
 - `ControlledSubstance`: as substâncias do Anexo I da Portaria SVS/MS 344/1998, global, escrita só por `load_controlled_substances`. Cada uma com a lista, os outros nomes, a regra (`special`, `limit`, `notification`, `proscribed` ou `common`) e a nota do adendo que a decide. Uma substância que sai numa RDC nova fica `listed=False`: deixa de decidir a receita e fica na tabela.
 - `PrescriptionPad`: contêiner, um por organização, criado pelo assistente. Quem o altera prescreve; quem o lê vê as receitas dos prontuários que lê.
-- `Prescription`: uma receita de um prontuário, derivada do receituário. Guarda o prontuário, o paciente, o autor, a situação (`draft` ou `issued`), o tipo (`common` ou `special`), a justificativa do art. 60 da Portaria 344 (dado de saúde, em `sensitive_fields`), os itens (`items`, dado de saúde em `sensitive_fields`) e o documento clínico que a leva.
+- `Prescription`: uma receita de um prontuário, derivada do receituário. Guarda o prontuário, o paciente, o autor, a situação (`draft` ou `issued`), o tipo (`common` ou `special`), a justificativa do art. 60 da Portaria 344 (dado de saúde, em `sensitive_fields`), os itens (`items`, dado de saúde em `sensitive_fields`) e o documento clínico que a leva. Emitida, guarda também o `sysid` do link do paciente (#104), a validade dele e a data e o canal do envio; nunca o link nem o endereço de e-mail.
 
 **Acesso.** O receituário decide quem prescreve; o prontuário decide em qual paciente. O serviço pergunta ao `RecordsService` a cada chamada:
 
@@ -58,6 +58,14 @@ O médico também pode marcar a receita de controle especial para um medicamento
 
 O emitente, o conselho e a data vêm do documento do Prontuário (art. 55, a, d), e a assinatura, do painel da Assinatura digital. A receita de controle especial não tem numeração oficial: só as notificações têm talonário numerado pela vigilância. O limite de 60 dias de tratamento e de 5 ampolas por substância (art. 59) é do médico, que escreve a quantidade e, acima dele, a justificativa; a app não o calcula. Com mais de 20.000 caracteres nas duas vias, a revisão pede para dividir a receita.
 
+**Envio ao paciente e conferência pela farmácia (#104).** O painel "Envio ao paciente" (encaixe `med_records.document_panels`) aparece no documento de uma receita emitida. Quem prescreve no receituário usa "Enviar ao paciente":
+
+- **O PDF.** A app escolhe o PDF mais novo assinado com ICP-Brasil, o que o núcleo derivou do original (`derived_from`); sem ele, o PDF mais novo do documento. Sem PDF disponível, ela pede o PDF ao Prontuário e recusa o envio até o núcleo gerá-lo (`pdf_pending`). A página avisa quando o link entrega o PDF ainda sem assinatura.
+- **O link.** É um link público do núcleo (escopo `download`), com validade de 30 dias, a validade da receita de controle especial. O núcleo guarda só o digest do token e, a cada abertura, entrega o PDF conferido com o selo. A app confere também que a receita segue emitida e que o link é o último dela: link vencido, revogado ou substituído cai numa página neutra, sem paciente nem medicamento. Um link novo revoga o anterior; "Revogar o link" o desfaz na hora. O endereço é `/l/<organização>/<token>/`, sem dado pessoal.
+- **O envio.** Ele segue o canal e o consentimento de contato do Medvita Core: `contact_for` com a finalidade `med_patients.contact` decide se o paciente pode ser contatado, se é menor sem responsável e qual é o canal preferido. Com o e-mail como canal, o link vai pelo `MailService` do núcleo, num job com novas tentativas. O e-mail leva só o primeiro nome, o link e a validade, nunca medicamento ou diagnóstico. Com outro canal, ou sem consentimento, nada é enviado: a página mostra o link uma vez, sem cache, para quem prescreve entregá-lo, e diz o motivo.
+- **WhatsApp.** O envio pela Mensagens fica para quando o Medvita Core tiver um ponto de extensão de aviso ao paciente que a Prescrição use sem depender da Mensagens. Hoje, a Mensagens só envia os tipos dela.
+- **A farmácia** confere a assinatura pela página de verificação impressa no PDF assinado (#98) e pelo Validar do ITI. A dispensação não é registrada aqui.
+
 **Listas de controle.** O pacote traz `refdata/controlados_rdc_1036_2026.csv`, extraído do anexo da RDC 1.036/2026 (atualização 101 do Anexo I) por `tools/refdata_controlled.py`. A ferramenta lê o texto oficial e aplica os adendos, escritos nela com o número de cada um. As listas D1 e D2 ficam fora. A carga é igual à do catálogo, com `load_controlled_substances <arquivo.csv> --version RDC-<número>-<ano>`. A revisão do arquivo por farmacêutico ou médico, pedida pelo ADR, está registrada em `refdata/README.md`.
 
 **Catálogo.** O pacote traz `refdata/medicamentos_anvisa.csv`, convertido dos dados abertos da Anvisa por `tools/refdata_medications.py`; a origem, a data e o SHA-256 estão em `refdata/README.md`. Depois de cada `migrate`, a app carrega a versão do pacote quando ela ainda não está no banco; `MED_PRESCRIPTION_REFERENCE_DATA=off` desliga a carga. O operador carrega outro arquivo no mesmo formato com:
@@ -73,12 +81,14 @@ A busca é sem acento nem caixa e aceita parte de palavra. A página mostra a ve
 
 - `register_document_kind("med_prescription.prescription")`: o tipo do documento clínico da receita;
 - o painel "Prescrição" no encaixe `med_records.chart_overview`;
+- o painel "Envio ao paciente" no encaixe `med_records.document_panels` (#104);
+- o link público `med_prescription.download`, atendido por `sharing.download` (#104);
 - o passo "Prescrição" do assistente de configuração (`med_prescription.pad`, ordem 75);
 - os estados `med_prescription.prescription` (rascunho, emitida) para o `status_badge`.
 
 **Dados pessoais e de saúde.** Os itens são dado de saúde: ficam no banco, só aparecem nas páginas de quem lê o prontuário e nunca vão para URL, log ou evento. A busca no catálogo vai por POST. Os URLs levam só `sysid`. A receita emitida é o documento do Prontuário, com a retenção do prontuário.
 
-**Fora do escopo.** Notificação de receita (talonário oficial em papel), antimicrobianos da RDC 471/2021, alertas de duplicidade (#103), envio ao paciente e conferência pela farmácia (#104) e favoritos (#134).
+**Fora do escopo.** Notificação de receita (talonário oficial em papel), antimicrobianos da RDC 471/2021, o envio pelo WhatsApp (depende de um ponto de extensão do Medvita Core), a dispensação registrada pela farmácia e favoritos (#134).
 
 ## Acceptance
 
@@ -93,4 +103,5 @@ A busca é sem acento nem caixa e aceita parte de palavra. A página mostra a ve
 - Um medicamento de lista controlada (C1, por exemplo) faz a receita sair como Receita de Controle Especial, mesmo com receita comum marcada, com as duas vias, o endereço do paciente e os blocos do comprador e do fornecedor.
 - Item de lista de notificação ou proscrita é recusado, como a quantidade sem extenso e o paciente sem endereço; mais de três substâncias da C1 pedem a justificativa do art. 60.
 - Item com limite de adendo (codeína, tramadol) pede a confirmação do limite antes da emissão.
+- A receita emitida vai ao paciente por um link de 30 dias, por e-mail quando o canal e o consentimento de contato do Medvita Core deixam, e o paciente baixa o PDF, o assinado quando há. Link vencido, revogado ou substituído é recusado.
 - A alergia ativa citada aparece na revisão com o alerta do Prontuário, e a receita é emitida depois da confirmação. O item que já está nos medicamentos em uso mostra o aviso de duplicidade, que não impede a emissão.

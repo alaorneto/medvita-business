@@ -8,4 +8,6 @@ urlpatterns = [
     path("charts/<uuid:chart_id>/new/", views.start, name="start"),
     path("<uuid:prescription_id>/", views.edit, name="edit"),
     path("<uuid:prescription_id>/issue/", views.issue, name="issue"),
+    path("<uuid:prescription_id>/share/", views.share, name="share"),
+    path("<uuid:prescription_id>/revoke-link/", views.revoke_link, name="revoke_link"),
 ]

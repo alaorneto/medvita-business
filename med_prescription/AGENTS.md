@@ -6,7 +6,7 @@ Regras do repositório: [`../AGENTS.md`](../AGENTS.md), e por ele as do núcleo 
 
 A receita estruturada do prontuário: os itens, a busca no catálogo da Anvisa, a revisão com as alergias e a emissão como documento clínico do Prontuário, assinado pela Assinatura digital.
 
-**Não faz:** o documento em si (é do Prontuário), a assinatura (é da Assinatura digital), a notificação de receita (talonário oficial em papel) nem integração com o SNCR.
+**Não faz:** o documento em si (é do Prontuário), a assinatura (é da Assinatura digital), a notificação de receita (talonário oficial em papel), a integração com o SNCR, o envio pelo WhatsApp (sem ponto de extensão no Medvita Core) nem o registro da dispensação.
 
 ## Tabelas
 
@@ -21,6 +21,7 @@ A receita estruturada do prontuário: os itens, a busca no catálogo da Anvisa, 
 3. Os itens nunca vão para URL, log, evento ou nome de arquivo; a busca no catálogo vai por POST.
 4. Nenhum produto do catálogo nem substância controlada é apagado: o que sai do arquivo fica `listed=False`.
 5. As exceções dos adendos ficam em `tools/refdata_controlled.py`, com o número de cada adendo; mudar uma regra é mudar a ferramenta e gerar o CSV de novo, nunca editar o CSV à mão.
+6. O link do paciente (#104) existe só na resposta que o emitiu: a receita guarda o `sysid` do link do núcleo e a validade, nunca o token nem o endereço de e-mail; o e-mail não leva medicamento nem diagnóstico.
 
 ## Testes e especificação
 

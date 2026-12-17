@@ -27,7 +27,7 @@
       "med_prescription"
     ],
     "leaves": [
-      "0004_record_infrastructure"
+      "0006_record_infrastructure"
     ]
   },
   "name": "Prescrição",
@@ -65,6 +65,12 @@
     "documentation_root": "docs",
     "model_ui": [],
     "navigation": [],
+    "public_links": [
+      {
+        "label": "Baixar a receita",
+        "scope": "download"
+      }
+    ],
     "service_api": {
       "classes": [
         "PrescriptionService"

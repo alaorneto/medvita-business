@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from django.utils.translation import gettext
+from django.utils.translation import gettext, gettext_lazy
 
 MAX_ITEMS = 20
 # The item fields and their sizes; ``medication`` and ``dosage`` are required.
@@ -165,6 +165,27 @@ def matches(text: str, route: str, compiled: list[tuple[re.Pattern[str], Substan
             rule, note = "common", TOPICAL_NOTE
         found[key] = Match(substance.substance, substance.list_code, rule, note)
     return tuple(sorted(found.values(), key=lambda match: (-RULES.index(match.rule), match.list_code)))
+
+
+# The patient's link to the PDF (#104): as long as the validity of the special prescription (art. 52, §1º).
+LINK_DAYS = 30
+SHARE_SUBJECT = gettext_lazy("Sua receita")
+
+
+def share_text(first_name: str, url: str, until: str) -> str:
+    """The e-mail with the patient's link (#104): no medicine, no diagnosis, only the link and its validity."""
+    greeting = gettext("Olá, %(name)s.") % {"name": first_name} if first_name else gettext("Olá.")
+    return "\n\n".join(
+        (
+            greeting,
+            gettext("A sua receita está disponível neste link até %(until)s:") % {"until": until},
+            url,
+            gettext(
+                "O link é seu: não o encaminhe. Na farmácia, apresente o PDF; a assinatura digital é conferida pela "
+                "página de verificação impressa nele."
+            ),
+        )
+    )
 
 
 def cites(text: str, name: str) -> bool:

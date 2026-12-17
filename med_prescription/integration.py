@@ -47,6 +47,21 @@ def chart_panel(*, actor: Any, patient_id: Any, chart_id: Any, request: Any = No
     }
 
 
+def document_panel(*, actor: Any, document_id: Any, request: Any = None) -> dict[str, Any] | None:
+    """Panel of the issued clinical document that carries a prescription (#104): the patient's link."""
+    from skeleton.service_api import Forbidden, NotFound
+
+    from .service_api import PrescriptionService
+
+    service = PrescriptionService()
+    try:
+        info = service.prescription_for_document(actor=actor, document_id=document_id)
+        pad = service.pad(actor=actor)
+    except (NotFound, Forbidden):
+        return None
+    return {"prescription": info, "sharing": info.sharing, "can_share": pad.writable}
+
+
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
@@ -60,6 +75,15 @@ def contributions() -> tuple[Any, ...]:
             context=chart_panel,
             template="med_prescription/_chart_panel.html",
         ),
+        SlotContribution(
+            slot="med_records.document_panels",
+            name="med_prescription.document",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Envio ao paciente"),
+            order=50,
+            context=document_panel,
+            template="med_prescription/_document_panel.html",
+        ),
     )
 
 
@@ -67,11 +91,14 @@ def register_all() -> None:
     """Called in ``ready()``."""
     from applications.med_patients.service_api import SetupStep, register_setup_step
     from applications.med_records.service_api import DocumentKind, register_document_kind
+    from skeleton.service_api.public_links import register_public_link
     from skeleton.system.slots import contribute
     from skeleton.web.vocabulary import register_status
 
-    from .service_api import DOCUMENT_KIND
+    from . import sharing
+    from .service_api import DOCUMENT_KIND, QUALIFIED_LINK_SCOPE
 
+    register_public_link(QUALIFIED_LINK_SCOPE, sharing.download)
     register_document_kind(
         DocumentKind(
             DOCUMENT_KIND,

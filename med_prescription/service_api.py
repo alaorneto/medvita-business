@@ -20,7 +20,8 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import field as dataclass_field
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -57,7 +58,18 @@ __all__ = [
     "PrescriptionItem",
     "PrescriptionReview",
     "PrescriptionService",
+    "SharedLink",
+    "SharingInfo",
 ]
+
+# The public link of the patient (#104), declared in ``runtime.public_links``.
+LINK_SCOPE = "download"
+QUALIFIED_LINK_SCOPE = f"med_prescription.{LINK_SCOPE}"
+TABLE_KEY = "med_prescription.prescription"
+# The consent purpose of Medvita Core for notices to the patient, which decides the channel and the contact.
+CONTACT_PURPOSE = "med_patients.contact"
+# Why the link did not go by e-mail: the core's ``CONTACT_REASONS`` and this one.
+NOT_EMAIL = "channel_not_email"
 
 
 # --------------------------------------------------------------------------------------- DTOs
@@ -139,6 +151,36 @@ class DuplicateAlert:
 
 
 @dataclass(frozen=True)
+class SharingInfo:
+    """The patient's link of an issued prescription (#104), without the link itself.
+
+    ``active`` while the link has not expired; ``channel`` is ``email`` when it went by e-mail, "" when
+    it was only handed over in the page.
+    """
+
+    active: bool
+    expires_at: datetime | None
+    sent_at: datetime | None
+    channel: str
+
+
+@dataclass(frozen=True)
+class SharedLink:
+    """The link just issued (#104): ``url`` exists only in this answer (the core keeps only a digest).
+
+    ``signed`` says the link hands over the PDF signed with ICP-Brasil; ``sent`` that it went by
+    e-mail; ``reason`` why it did not (``med_patients.contact`` refused, or ``channel_not_email``).
+    """
+
+    url: str = dataclass_field(repr=False)
+    expires_at: datetime | None = None
+    signed: bool = False
+    sent: bool = False
+    channel: str = ""
+    reason: str = ""
+
+
+@dataclass(frozen=True)
 class PrescriptionHeader:
     """A prescription without its items: what the chart's panel lists. ``kind`` is the one chosen, or issued."""
 
@@ -173,6 +215,8 @@ class PrescriptionInfo:
     controls: tuple[ItemControl, ...]
     justification: str
     duplicates: tuple[DuplicateAlert, ...] = ()
+    # The patient's link (#104), for an issued prescription only.
+    sharing: SharingInfo | None = None
 
 
 @dataclass(frozen=True)
@@ -358,6 +402,49 @@ def _duplicates(actor: Any, row: Prescription) -> tuple[DuplicateAlert, ...]:
     return tuple(alerts)
 
 
+def _sharing(row: Prescription) -> SharingInfo | None:
+    if row.status != Prescription.Status.ISSUED or row.link_id is None:
+        return None
+    from django.utils import timezone
+
+    active = row.link_expires_at is not None and row.link_expires_at > timezone.now()
+    return SharingInfo(active, row.link_expires_at, row.sent_at, row.sent_channel)
+
+
+def _patient_pdf(actor: Any, row: Prescription) -> tuple[UUID, bool]:
+    """The PDF the patient gets: the newest signed one (a PDF the core derived), else the newest one.
+
+    Without an available PDF, it is queued and the share is refused until the core renders it.
+    """
+    from skeleton.service_api.documents import DocumentService
+
+    pdfs = [
+        pdf for pdf in _records().document_pdfs(actor=actor, document_id=row.document_id) if pdf.state == "available"
+    ]
+    if not pdfs:
+        if not any(
+            pdf.state == "pending" for pdf in _records().document_pdfs(actor=actor, document_id=row.document_id)
+        ):
+            _records().issue_document_pdf(
+                actor=actor, document_id=row.document_id, idempotency_key=f"med_prescription:{row.pk}"
+            )
+        raise Conflict("pdf_pending")
+    documents = DocumentService()
+    for pdf in pdfs:
+        if documents.get(actor=actor, document_id=pdf.sysid).derived_from is not None:
+            return pdf.sysid, True
+    return pdfs[0].sysid, False
+
+
+def _clinic_date(actor: Any, moment: datetime) -> str:
+    """The date in the clinic's zone (Medvita Core), not the active one: outside a page it is UTC."""
+    from zoneinfo import ZoneInfo
+
+    from applications.med_patients.service_api import clinic_timezone
+
+    return moment.astimezone(ZoneInfo(clinic_timezone(actor=actor).name)).strftime("%d/%m/%Y")
+
+
 def _kind(row: Prescription, controls: tuple[ItemControl, ...]) -> str:
     if row.status == Prescription.Status.ISSUED:
         return row.kind
@@ -381,6 +468,7 @@ def _info(actor: Any, pad: PrescriptionPad, row: Prescription, chart: Any) -> Pr
         controls=controls,
         justification=row.justification,
         duplicates=_duplicates(actor, row) if writable else (),
+        sharing=_sharing(row),
     )
 
 
@@ -841,4 +929,113 @@ class PrescriptionService(ServiceAPI):
         row.issued_at = issued.header.issued_at
         row.save(update_fields={"status", "kind", "issued_at"})
         pad, row, chart = _row(actor, row.pk)
+        return _info(actor, pad, row, chart)
+
+    @service_method(read_only=True, since="0.1.0")
+    def prescription_for_document(self, *, actor: Any, document_id: UUID) -> PrescriptionInfo:
+        """The issued prescription that an issued clinical document of the chart carries (#104), for its panel.
+
+        Autorização: leitura do receituário e do arquivo do prontuário.
+        Erros: NotFound para documento que não é de receita emitida, ilegível ou de outra organização.
+        Efeitos: nenhum.
+        """
+        pad = _pad(actor)
+        row = Prescription.objects.filter(
+            pad=pad, document_id=as_uuid(document_id, field="document_id"), status=Prescription.Status.ISSUED
+        ).first()
+        if row is None:
+            raise NotFound()
+        pad, row, chart = _row(actor, row.pk)
+        return _info(actor, pad, row, chart)
+
+    @service_method(read_only=False, since="0.1.0")
+    def share_prescription(self, *, actor: Any, prescription_id: UUID) -> SharedLink:
+        """Issue the patient's link to the PDF of the issued prescription and send it by e-mail when allowed (#104).
+
+        O link é um link público do núcleo, com validade de 30 dias, que entrega o PDF assinado com
+        ICP-Brasil quando há um (senão, o PDF do documento), conferido com o selo a cada abertura.
+        A cada abertura, a app confere também que a receita segue emitida e que o link é o último:
+        um link novo revoga o anterior. O e-mail vai pelo canal e pelo consentimento de contato do
+        Medvita Core (``contact_for`` com ``med_patients.contact``) e só quando o canal preferido é o
+        e-mail. Ele leva só o link e a validade, nunca medicamento ou diagnóstico. Sem envio, o link
+        aparece uma vez, para quem prescreve entregá-lo.
+        Autorização: alteração no receituário e leitura do arquivo do prontuário e do cadastro.
+        Erros: NotFound; Forbidden para quem não prescreve; Conflict("not_issued") para rascunho;
+        Conflict("pdf_pending") sem PDF disponível (o PDF é pedido ao núcleo);
+        Conflict("link_unavailable") sem endereço público da organização.
+        Efeitos: grava o link, anexa o PDF, revoga o link anterior, enfileira o e-mail e guarda a
+        validade, a data e o canal do envio na receita. O endereço nunca é guardado aqui.
+        """
+        from django.utils import timezone
+
+        from applications.med_patients.service_api import PatientService
+        from skeleton.service_api.mail import MailService
+        from skeleton.service_api.public_links import PublicLinkService
+
+        pad, row, _ = _row(actor, prescription_id)
+        if not _writes(actor, pad):
+            raise Forbidden(gettext("Você não prescreve nesta organização."))
+        if row.status != Prescription.Status.ISSUED or row.document_id is None:
+            raise Conflict("not_issued")
+        pdf_id, signed = _patient_pdf(actor, row)
+        links = PublicLinkService()
+        now = timezone.now()
+        link = links.issue(
+            actor=actor,
+            scope=LINK_SCOPE,
+            table_key=TABLE_KEY,
+            record_id=row.pk,
+            expires_at=now + timedelta(days=services.LINK_DAYS),
+        )
+        if not link.url:
+            raise Conflict("link_unavailable")
+        links.attach_document(actor=actor, link_id=link.sysid, document_id=pdf_id)
+        if row.link_id is not None:
+            try:
+                links.revoke(actor=actor, link_id=row.link_id)
+            except NotFound:
+                pass
+        contact = PatientService().contact_for(actor=actor, patient_id=row.patient_id, purpose=CONTACT_PURPOSE)
+        sent, reason = False, ""
+        if not contact.allowed:
+            reason = contact.reason
+        elif contact.channel != "email" or not contact.email:
+            reason = NOT_EMAIL
+        else:
+            MailService().send(
+                actor=actor,
+                to=contact.email,
+                subject=str(services.SHARE_SUBJECT),
+                text=services.share_text(contact.first_name, link.url, _clinic_date(actor, link.expires_at)),
+                idempotency_key=f"med_prescription:link:{link.sysid}",
+            )
+            sent = True
+        row.link_id = link.sysid
+        row.link_expires_at = link.expires_at
+        row.sent_at = now if sent else None
+        row.sent_channel = "email" if sent else ""
+        row.save(update_fields={"link_id", "link_expires_at", "sent_at", "sent_channel"})
+        return SharedLink(link.url, link.expires_at, signed, sent, row.sent_channel, reason)
+
+    @service_method(read_only=False, since="0.1.0")
+    def revoke_link(self, *, actor: Any, prescription_id: UUID) -> PrescriptionInfo:
+        """Revoke the patient's link of the prescription (#104): it stops handing over the PDF at once.
+
+        Autorização: alteração no receituário e leitura do arquivo do prontuário.
+        Erros: NotFound; Forbidden para quem não prescreve.
+        Efeitos: revoga o link no núcleo e o apaga da receita; sem link, nada muda.
+        """
+        from skeleton.service_api.public_links import PublicLinkService
+
+        pad, row, chart = _row(actor, prescription_id)
+        if not _writes(actor, pad):
+            raise Forbidden(gettext("Você não prescreve nesta organização."))
+        if row.link_id is not None:
+            try:
+                PublicLinkService().revoke(actor=actor, link_id=row.link_id)
+            except NotFound:
+                pass
+            row.link_id = None
+            row.link_expires_at = None
+            row.save(update_fields={"link_id", "link_expires_at"})
         return _info(actor, pad, row, chart)

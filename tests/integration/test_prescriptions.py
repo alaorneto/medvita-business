@@ -346,3 +346,151 @@ def test_without_allergy_the_review_page_has_no_alert(rx):
     review = client.post(edit, {"expected_revision": info.revision, "item_count": 1, **fields, "action": "review"})
     html = review.content.decode()
     assert review.status_code == 200 and "Aviso de alergia" not in html and "Medicamento já em uso" not in html
+
+
+# ------------------------------------------------------------------------------ patient's link (#104)
+
+PUBLIC_URL = "https://clinica.example.test"
+
+
+def emailed(clinic: Any, *, preference: str = "email", consent: bool = True) -> rx_scenario.Rx:
+    """The prescribing clinic with a patient who is reached by e-mail (Medvita Core's contact consent)."""
+    from applications.med_patients.service_api import PatientInput, PatientService
+
+    prescribing(clinic)
+    side = clinic.a
+    with clinic.as_user(side.reception, side.organization) as reception:
+        patient = PatientService().create(
+            actor=reception,
+            data=PatientInput(
+                full_name="Joana Receita",
+                email="joana@paciente.example.test",
+                phone="+5511987654321",
+                contact_preference=preference,
+                **rx_scenario.ADDRESS,
+            ),
+        )
+        if consent:
+            PatientService().grant_consent(
+                actor=reception,
+                patient_id=patient.sysid,
+                purpose="med_patients.contact",
+                collected_via="paper",
+                idempotency_key=f"grant-{patient.sysid}",
+            )
+    with clinic.as_user(side.doctor, side.organization) as doctor:
+        opened = RecordsService().open_chart(actor=doctor, patient_id=patient.sysid)
+    return rx_scenario.Rx(clinic=clinic, chart_id=opened.sysid, patient_id=patient.sysid)
+
+
+@pytest.fixture
+def public(settings):
+    settings.SKELETON_PUBLIC_URL = PUBLIC_URL
+
+
+def share(item, prescription) -> Any:
+    with item.doctor() as doctor:
+        return PrescriptionService().share_prescription(actor=doctor, prescription_id=prescription.header.sysid)
+
+
+def test_the_patient_gets_the_link_by_email_and_downloads_the_pdf(clinic, public, mailoutbox):
+    item = emailed(clinic)
+    prescription = issued(item, AMOXICILLIN)
+    with pytest.raises(Conflict) as pending:
+        share(item, prescription)
+    assert pending.value.code == "pdf_pending"
+    pdf = render_record_pdf(item.clinic, "document", prescription.header.document_id, key="med_prescription")
+    shared = share(item, prescription)
+    assert shared.sent and shared.channel == "email" and not shared.signed and shared.url.startswith(PUBLIC_URL)
+    assert "url=" not in repr(shared)
+    run_pending_jobs()
+    (mail,) = mailoutbox
+    assert mail.to == ["joana@paciente.example.test"] and mail.subject == "Sua receita"
+    assert shared.url in mail.body and "Joana" in mail.body and "Amoxicilina" not in mail.body
+    response = Client().get(shared.url.removeprefix(PUBLIC_URL))
+    assert response.status_code == 200 and response["Content-Type"] == "application/pdf"
+    with item.doctor() as doctor:
+        original = DocumentService().content(actor=doctor, document_id=pdf.sysid)
+        info = PrescriptionService().prescription(actor=doctor, prescription_id=prescription.header.sysid)
+    assert b"".join(response.streaming_content if response.streaming else [response.content]) == original
+    assert info.sharing.active and info.sharing.channel == "email" and info.sharing.sent_at is not None
+
+
+def test_an_expired_link_is_refused(clinic, public, monkeypatch):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    item = emailed(clinic)
+    prescription = issued(item, AMOXICILLIN)
+    render_record_pdf(item.clinic, "document", prescription.header.document_id)
+    shared = share(item, prescription)
+    assert shared.expires_at - timezone.now() > timedelta(days=29)
+    later = shared.expires_at + timedelta(minutes=1)
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    response = Client().get(shared.url.removeprefix(PUBLIC_URL))
+    assert response.get("Content-Type") != "application/pdf"
+    with item.doctor() as doctor:
+        info = PrescriptionService().prescription(actor=doctor, prescription_id=prescription.header.sysid)
+    assert not info.sharing.active
+
+
+def test_a_new_link_revokes_the_old_one_and_revoking_stops_the_download(clinic, public):
+    item = emailed(clinic)
+    prescription = issued(item, AMOXICILLIN)
+    render_record_pdf(item.clinic, "document", prescription.header.document_id)
+    first = share(item, prescription)
+    second = share(item, prescription)
+    assert first.url != second.url
+    assert Client().get(first.url.removeprefix(PUBLIC_URL)).get("Content-Type") != "application/pdf"
+    assert Client().get(second.url.removeprefix(PUBLIC_URL))["Content-Type"] == "application/pdf"
+    with item.doctor() as doctor:
+        PrescriptionService().revoke_link(actor=doctor, prescription_id=prescription.header.sysid)
+    assert Client().get(second.url.removeprefix(PUBLIC_URL)).get("Content-Type") != "application/pdf"
+
+
+def test_without_email_as_the_channel_the_link_is_shown_once_in_the_page(clinic, public, mailoutbox):
+    item = emailed(clinic, preference="whatsapp")
+    prescription = issued(item, AMOXICILLIN)
+    render_record_pdf(item.clinic, "document", prescription.header.document_id)
+    organization = item.side.organization.pk
+    client = client_for(item.side.doctor)
+    document = client.get(reverse("med_records:document", args=(organization, prescription.header.document_id)))
+    html = document.content.decode()
+    assert "Envio ao paciente" in html and "A receita ainda não foi enviada ao paciente." in html
+    response = client.post(reverse("med_prescription:share", args=(organization, prescription.header.sysid)))
+    page = response.content.decode()
+    assert response.status_code == 200 and "no-store" in response["Cache-Control"]
+    assert "O canal preferido do paciente não é o e-mail." in page and f'value="{PUBLIC_URL}/l/' in page
+    run_pending_jobs()
+    assert mailoutbox == []
+    again = client.get(reverse("med_records:document", args=(organization, prescription.header.document_id)))
+    assert "Entregue por quem prescreveu." in again.content.decode() and "/l/" not in again.content.decode()
+
+
+def test_without_contact_consent_nothing_goes_by_email(clinic, public, mailoutbox):
+    item = emailed(clinic, consent=False)
+    prescription = issued(item, AMOXICILLIN)
+    render_record_pdf(item.clinic, "document", prescription.header.document_id)
+    shared = share(item, prescription)
+    run_pending_jobs()
+    assert not shared.sent and shared.reason == "no_consent" and mailoutbox == []
+
+
+def test_the_signed_pdf_is_the_one_the_patient_gets(vault, settings, mailoutbox):
+    settings.SKELETON_PUBLIC_URL = PUBLIC_URL
+    item = prescribing(vault.clinic, registry=False)
+    linked = vault.link()
+    vault.authorize(linked.sysid)
+    prescription = issued(item, AMOXICILLIN)
+    document_id = prescription.header.document_id
+    render_record_pdf(item.clinic, "document", document_id)
+    client_for(item.side.doctor).post(reverse("med_signature:document_sign", args=(item.clinic.org_a.pk, document_id)))
+    run_pending_jobs()
+    shared = share(item, prescription)
+    with item.doctor() as doctor:
+        (signed,) = SignatureService().document_signing(actor=doctor, document_id=document_id).signatures
+        content = DocumentService().content(actor=doctor, document_id=signed.signed_document_id)
+    response = Client().get(shared.url.removeprefix(PUBLIC_URL))
+    assert shared.signed and response["Content-Type"] == "application/pdf"
+    assert b"".join(response.streaming_content if response.streaming else [response.content]) == content

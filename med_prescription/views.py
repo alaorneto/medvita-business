@@ -33,6 +33,19 @@ CONFLICTS = {
     "professional_required": gettext("Para emitir, cadastre a sua ficha de profissional com o conselho."),
     "limit_unconfirmed": gettext("Confirme que cada item com limite de adendo está dentro dele para emitir."),
     "already_set_up": gettext("A Prescrição já foi configurada nesta organização."),
+    "not_issued": gettext("Só a receita emitida vai ao paciente."),
+    "pdf_pending": gettext("O PDF da receita está sendo gerado. Envie de novo em instantes."),
+    "link_unavailable": gettext("A organização não tem endereço público para o link. Fale com o suporte."),
+}
+# Why the link did not go by e-mail (#104): the reasons of ``contact_for`` of Medvita Core, and the channel.
+NOT_SENT = {
+    "anonymized": gettext("O cadastro do paciente foi anonimizado."),
+    "deceased": gettext("O paciente consta como falecido no cadastro."),
+    "restricted": gettext("O tratamento dos dados do paciente está restrito."),
+    "no_consent": gettext("O paciente não consentiu com o contato da clínica."),
+    "guardian_required": gettext("O paciente é menor e não tem responsável legal com contato no cadastro."),
+    "no_channel": gettext("O cadastro do paciente não tem contato para o canal preferido."),
+    "channel_not_email": gettext("O canal preferido do paciente não é o e-mail."),
 }
 
 
@@ -393,4 +406,54 @@ def issue(request: HttpRequest, organization_id: UUID, prescription_id: UUID) ->
                 return _review_page(request, organization_id, review, status=409)
         return HttpResponseRedirect(reverse("med_prescription:edit", args=(organization_id, prescription_id)))
     messages.success(request, gettext("Receita emitida. Gere o PDF e assine com ICP-Brasil no painel do documento."))
+    return HttpResponseRedirect(reverse("med_records:document", args=(organization_id, info.header.document_id)))
+
+
+@require_POST
+@clinic_page()
+def share(request: HttpRequest, organization_id: UUID, prescription_id: UUID) -> HttpResponse:
+    """ "Enviar ao paciente" of the document panel (#104): the link goes by e-mail or is shown here, once."""
+    try:
+        with transaction.atomic():
+            info = _service().prescription(actor=request.user, prescription_id=prescription_id)
+            shared = _service().share_prescription(actor=request.user, prescription_id=prescription_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except Conflict as error:
+        messages.error(request, _conflict(error))
+        document_id = None
+        try:
+            document_id = (
+                _service().prescription(actor=request.user, prescription_id=prescription_id).header.document_id
+            )
+        except (NotFound, Forbidden):
+            pass
+        if document_id is None:
+            return HttpResponseRedirect(reverse("med_prescription:edit", args=(organization_id, prescription_id)))
+        return HttpResponseRedirect(reverse("med_records:document", args=(organization_id, document_id)))
+    response = render(
+        request,
+        "med_prescription/shared.html",
+        {
+            "organization_id": organization_id,
+            "info": info,
+            "shared": shared,
+            "not_sent": NOT_SENT.get(shared.reason, ""),
+        },
+    )
+    # The page carries the link: it is neither cached nor kept by the browser.
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@require_POST
+@clinic_page()
+def revoke_link(request: HttpRequest, organization_id: UUID, prescription_id: UUID) -> HttpResponse:
+    """ "Revogar o link" of the document panel (#104)."""
+    try:
+        with transaction.atomic():
+            info = _service().revoke_link(actor=request.user, prescription_id=prescription_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    messages.success(request, gettext("Link revogado. Ele não entrega mais a receita."))
     return HttpResponseRedirect(reverse("med_records:document", args=(organization_id, info.header.document_id)))

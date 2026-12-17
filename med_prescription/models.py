@@ -109,6 +109,13 @@ class Prescription(OrganizationRecord):
         "med_records.ClinicalDocument", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
     issued_at = models.DateTimeField(null=True, blank=True)
+    # The patient's link to the PDF (#104): a public link of the core, of which only its sysid is kept here
+    # (the token exists only in the answer that issued it). A new link revokes the previous one.
+    link_id = models.UUIDField(null=True, blank=True)
+    link_expires_at = models.DateTimeField(null=True, blank=True)
+    # When and by which channel the link went to the patient; empty when it was only handed over.
+    sent_at = models.DateTimeField(null=True, blank=True)
+    sent_channel = models.CharField(max_length=16, blank=True)
     immutable_fields = ("pad_id", "chart_id", "patient_id", "author")
 
     class Meta(OrganizationRecord.Meta):
