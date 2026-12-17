@@ -21,9 +21,9 @@ concurrency:
 env:
   # Tag da release do núcleo e do Medvita Core contra as quais as apps são escritas; são também as
   # referências do AGENTS.md e as versões mínimas dos manifestos.
-  SKELETON_REF: v0.27.0
+  SKELETON_REF: v0.33.0
   SKELETON_REPOSITORY: alaorneto/skeleton
-  MEDVITA_CORE_REF: v0.12.0
+  MEDVITA_CORE_REF: v0.19.0
   RUFF_VERSION: "0.17.4"
 
 jobs:
@@ -59,7 +59,11 @@ jobs:
             -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=4GB
             -c max_locks_per_transaction=2048
         ports: ["5432:5432"]
+        # O /dev/shm padrão do Docker (64 MB) não comporta recriar o schema a partir do modelo
+        # com o catálogo de exames do Medvita Core v0.15 (DiskFull ao redimensionar a memória
+        # compartilhada), e cada falha imprime o SQL inteiro no log.
         options: >-
+          --shm-size 1g
           --tmpfs /var/lib/postgresql/data:rw,size=6g
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 20
@@ -92,8 +96,15 @@ jobs:
             sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
           fi
           pg_dump --version
-      - name: Instalar o núcleo (wheel da release) e as ferramentas de teste
-        run: bash tools/install_core.sh pytest==9.2.0 pytest-django==4.14.0 pytest-xdist==3.8.0
+      - name: Instalar o núcleo (wheel da release), os wheels das apps e as ferramentas de teste
+        # Os wheels que cada app leva no pacote (python_dependencies), baixados do PyPI e conferidos
+        # pelo SHA-256 do manifesto: os testes rodam com os mesmos bytes que o pacote instala.
+        run: |
+          for root in med_*/; do
+            python tools/app_wheels.py fetch "${root}" --dest "${RUNNER_TEMP}/app-wheels"
+          done > "${RUNNER_TEMP}/app-wheels.txt"
+          mapfile -t wheels < "${RUNNER_TEMP}/app-wheels.txt"
+          bash tools/install_core.sh pytest==9.2.0 pytest-django==4.14.0 pytest-xdist==3.8.0 "${wheels[@]}"
       - name: Apps de desenvolvimento (Medvita Core, apps daqui e a app de referência)
         run: python tools/devenv.py --dotenv >> "${GITHUB_ENV}"
       - name: Provisionar os bancos de teste (um por worker)
@@ -133,14 +144,22 @@ jobs:
             file="${RUNNER_TEMP}/dist/${package}.skapp"
             mkdir -p "${RUNNER_TEMP}/dist"
             python -m skeleton.system.packages doctor "${root}" --git-ref HEAD --bundled-app calendar --bundled-app ledger
+            # Os wheels de python_dependencies, conferidos pelo SHA-256 do manifesto (tools/app_wheels.py).
+            wheels=()
+            while IFS= read -r wheel; do wheels+=(--wheel "${wheel}"); done \
+              < <(python tools/app_wheels.py fetch "${root}" --dest "${RUNNER_TEMP}/wheels/${package}")
             python -m skeleton.system.packages build --app-root "${root}" --git-ref HEAD --output "${file}" \
-              --private-key "${RUNNER_TEMP}/ci.pem"
+              --private-key "${RUNNER_TEMP}/ci.pem" "${wheels[@]}"
             python tools/check_package.py "${file}" "${package}"
             python -m skeleton.system.packages validate --trust-store "${RUNNER_TEMP}/trust.json" "${file}"
             python -m skeleton.system.packages inspect --trust-store "${RUNNER_TEMP}/trust.json" "${file}" > /dev/null
+            # Um pacote com wheels os extrai num destino separado do da app.
             python -m skeleton.system.packages extract --trust-store "${RUNNER_TEMP}/trust.json" \
-              --destination "${RUNNER_TEMP}/extracted/${package}" "${file}" > /dev/null
+              --destination "${RUNNER_TEMP}/extracted/${package}" \
+              --wheels-destination "${RUNNER_TEMP}/extracted-wheels/${package}" "${file}" > /dev/null
             find "${RUNNER_TEMP}/extracted/${package}" -name manifest.json | grep -q .
+            test "$(find "${RUNNER_TEMP}/extracted-wheels/${package}" -name '*.whl' 2> /dev/null | wc -l)" \
+              -eq "$(( ${#wheels[@]} / 2 ))"
             built=$((built + 1))
           done
           test "${built}" -gt 0

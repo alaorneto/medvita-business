@@ -1,0 +1,1 @@
+{% load i18n skeleton_format %}{% if row.item.not_after %}{{ row.item.not_after|moment }}{% if row.item.expired %} · {% translate "vencido" %}{% elif row.item.expiring %} · {% translate "vence em menos de 30 dias" %}{% endif %}{% else %}{% translate "Ainda não lido do provedor" %}{% endif %}

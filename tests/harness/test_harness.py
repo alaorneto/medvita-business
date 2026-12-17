@@ -24,6 +24,7 @@ def _load(name: str, path: Path) -> ModuleType:
 
 check_package = _load("business_check_package", ROOT / "tools" / "check_package.py")
 devenv = _load("business_devenv", ROOT / "tools" / "devenv.py")
+app_wheels = _load("business_app_wheels", ROOT / "tools" / "app_wheels.py")
 harness = _load("business_conftest", ROOT / "conftest.py")
 
 
@@ -82,6 +83,121 @@ def test_a_package_without_license_fails() -> None:
 
 def test_the_repository_apps_include_the_reference_app() -> None:
     assert "med_business_example" in check_package.repository_apps()
+
+
+# Wheels das apps (#168)
+
+
+def _wheel_app(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(app_wheels, "ROOT", root)
+    (root / "med_x").mkdir()
+    manifest = {"files": [{"path": "LICENSE", "role": "doc", "sha256": "0" * 64, "size": 1}], "python_dependencies": []}
+    (root / "med_x" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return root / "med_x" / "manifest.json"
+
+
+def _wheel_file(directory: Path, name: str, data: bytes = b"wheel") -> Path:
+    directory.mkdir(exist_ok=True)
+    (directory / name).write_bytes(data)
+    return directory / name
+
+
+def test_pin_writes_the_wheels_and_keeps_the_other_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    manifest = _wheel_app(tmp_path, monkeypatch)
+    wheels = tmp_path / "wheels"
+    paths = [
+        _wheel_file(wheels, "uritools-7.0.3-py3-none-any.whl"),
+        _wheel_file(wheels, "Asn1crypto-1.5.1-py2.py3-none-any.whl", b"x"),
+    ]
+    app_wheels.pin("med_x", paths)
+    written = json.loads(manifest.read_text(encoding="utf-8"))
+    assert [item["name"] for item in written["python_dependencies"]] == ["asn1crypto", "uritools"]
+    assert written["python_dependencies"][1]["sha256"] == app_wheels.sha256(b"wheel")
+    assert [item["path"] for item in written["files"]] == [
+        "LICENSE",
+        "wheels/Asn1crypto-1.5.1-py2.py3-none-any.whl",
+        "wheels/uritools-7.0.3-py3-none-any.whl",
+    ]
+    assert b"\r\n" not in manifest.read_bytes()
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["lxml-6.2.1-cp314-cp314-manylinux_2_28_x86_64.whl"],
+        ["attrs-26.1.0-py3-none-any.whl", "attrs-26.0.0-py3-none-any.whl"],
+    ],
+    ids=["native", "repeated"],
+)
+def test_pin_refuses_a_native_or_repeated_wheel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, names: list[str]
+) -> None:
+    manifest = _wheel_app(tmp_path, monkeypatch)
+    before = manifest.read_bytes()
+    with pytest.raises(app_wheels.WheelError):
+        app_wheels.pin("med_x", [_wheel_file(tmp_path / "wheels", name) for name in names])
+    assert manifest.read_bytes() == before
+
+
+def _pinned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: bytes = b"wheel") -> None:
+    _wheel_app(tmp_path, monkeypatch)
+    app_wheels.pin("med_x", [_wheel_file(tmp_path / "source", "attrs-26.1.0-py3-none-any.whl", data)])
+
+
+def _pypi(monkeypatch: pytest.MonkeyPatch, digest: str, url: str, data: bytes) -> list[str]:
+    calls = []
+
+    def get(address: str) -> bytes:
+        calls.append(address)
+        if address.startswith("https://pypi.org/"):
+            entry = {"filename": "attrs-26.1.0-py3-none-any.whl", "url": url, "digests": {"sha256": digest}}
+            return json.dumps({"urls": [entry]}).encode()
+        return data
+
+    monkeypatch.setattr(app_wheels, "_get", get)
+    return calls
+
+
+def test_fetch_downloads_and_checks_the_declared_wheel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _pinned(tmp_path, monkeypatch)
+    calls = _pypi(monkeypatch, app_wheels.sha256(b"wheel"), "https://files.pythonhosted.org/a.whl", b"wheel")
+    [path] = app_wheels.fetch("med_x", tmp_path / "out")
+    assert path.read_bytes() == b"wheel"
+    assert calls == ["https://pypi.org/pypi/attrs/26.1.0/json", "https://files.pythonhosted.org/a.whl"]
+    calls.clear()
+    assert app_wheels.fetch("med_x", tmp_path / "out") == [path]
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("digest", "url", "data"),
+    [
+        ("0" * 64, "https://files.pythonhosted.org/a.whl", b"wheel"),
+        (None, "https://example.com/a.whl", b"wheel"),
+        (None, "https://files.pythonhosted.org/a.whl", b"other"),
+    ],
+    ids=["pypi-digest", "host", "downloaded-bytes"],
+)
+def test_fetch_refuses_a_wheel_that_does_not_match(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, digest: str | None, url: str, data: bytes
+) -> None:
+    _pinned(tmp_path, monkeypatch)
+    _pypi(monkeypatch, digest or app_wheels.sha256(b"wheel"), url, data)
+    with pytest.raises(app_wheels.WheelError):
+        app_wheels.fetch("med_x", tmp_path / "out")
+    assert not (tmp_path / "out" / "attrs-26.1.0-py3-none-any.whl").exists()
+
+
+def test_fetch_refuses_a_changed_file_in_the_destination(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _pinned(tmp_path, monkeypatch)
+    _wheel_file(tmp_path / "out", "attrs-26.1.0-py3-none-any.whl", b"tampered")
+    with pytest.raises(app_wheels.WheelError, match="SHA-256"):
+        app_wheels.fetch("med_x", tmp_path / "out")
+
+
+def test_an_app_outside_the_repository_is_refused() -> None:
+    with pytest.raises(app_wheels.WheelError):
+        app_wheels.manifest_path("../outside")
 
 
 # Ordem das apps

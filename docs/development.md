@@ -14,15 +14,25 @@ medvita-business/     <- raiz do repositório git; não é pacote Python
 
 Duas coisas vêm de fora, nunca por cópia de código:
 
-- **O núcleo (Skeleton)** entra no virtualenv pelos wheels anexados à release `SKELETON_REF` de `.github/workflows/ci.yml` (hoje `v0.27.0`): o do núcleo e o da biblioteca de protocolo (`skeleton-protocol`, fora do PyPI), conferidos contra o `SHA256SUMS` da release.
-- **As apps do Medvita Core** (Pacientes, Agenda médica, Prontuário, Financeiro) vêm de um checkout da tag `MEDVITA_CORE_REF` do mesmo arquivo (hoje `v0.12.0`) e entram como apps de desenvolvimento, como no CI.
+- **O núcleo (Skeleton)** entra no virtualenv pelos wheels anexados à release `SKELETON_REF` de `.github/workflows/ci.yml` (hoje `v0.33.0`): o do núcleo e o da biblioteca de protocolo (`skeleton-protocol`, fora do PyPI), conferidos contra o `SHA256SUMS` da release.
+- **As apps do Medvita Core** (Pacientes, Agenda médica, Prontuário, Financeiro) vêm de um checkout da tag `MEDVITA_CORE_REF` do mesmo arquivo (hoje `v0.19.0`) e entram como apps de desenvolvimento, como no CI.
+- **As bibliotecas que uma app leva no pacote** (`python_dependencies` do `manifest.json`, hoje só o pyHanko da Assinatura digital) vêm do PyPI pelo `tools/app_wheels.py`, que baixa cada wheel pelo nome exato do arquivo e confere o SHA-256 do manifesto: os testes rodam com os mesmos bytes do pacote.
 
 ```bash
 uv venv --python 3.14 .venv
 . .venv/Scripts/activate        # no Linux e no macOS: . .venv/bin/activate
 bash tools/install_core.sh pytest==9.2.0 pytest-django==4.14.0 pytest-xdist==3.8.0 ruff==0.17.4
-git clone --depth 1 --branch v0.12.0 https://github.com/alaorneto/medvita-core var/medvita-core
+git clone --depth 1 --branch v0.19.0 https://github.com/alaorneto/medvita-core var/medvita-core
 ```
+
+Depois, os wheels das apps (de novo sempre que um `manifest.json` mudar a lista):
+
+```bash
+for root in med_*/; do python tools/app_wheels.py fetch "$root" --dest var/app-wheels; done > var/app-wheels.txt
+python -m pip install $(cat var/app-wheels.txt)
+```
+
+Para trocar a versão de uma dessas bibliotecas, baixe os wheels novos (só puros, `py3-none-any`: o que é nativo vem do núcleo) e grave-os no manifesto com `python tools/app_wheels.py pin <app> <wheels>`. Ele reescreve `python_dependencies` e as entradas `wheels/` de `files`, que o núcleo confere no manifesto de origem. Os wheels nunca entram no repositório.
 
 `tools/install_core.sh` lê `SKELETON_REF` do `ci.yml` quando a variável não está definida. Sem `uv`, `python -m venv .venv` serve. Para pôr o Medvita Core em outro lugar, defina `MEDVITA_CORE_PATH`.
 
@@ -108,8 +118,8 @@ O `build` do pacote precisa de um sistema de arquivos POSIX (`os.O_NOFOLLOW`); n
 | Job | O que faz |
 |---|---|
 | `lint` | `ruff check .` e `ruff format --check .` |
-| `test` (Python 3.12 e 3.14) | PostgreSQL 16 descartável, o núcleo pelos wheels da release, o Medvita Core pelo checkout da tag em `var/medvita-core`, os bancos por worker, `tools/system_checks.py`, `makemigrations --check` e a suíte com `pytest -n 4` |
-| `packages` | Para cada app daqui e a de referência, a partir da árvore commitada: `doctor`, `build` com uma chave descartável do job, `tools/check_package.py`, `validate`, `inspect` e `extract` |
+| `test` (Python 3.12 e 3.14) | PostgreSQL 16 descartável, o núcleo pelos wheels da release, o Medvita Core pelo checkout da tag em `var/medvita-core`, os wheels de `python_dependencies` das apps (`tools/app_wheels.py`), os bancos por worker, `tools/system_checks.py`, `makemigrations --check` e a suíte com `pytest -n 4` |
+| `packages` | Para cada app daqui e a de referência, a partir da árvore commitada: `doctor`, `build` com uma chave descartável do job e os wheels de `python_dependencies` conferidos pelo SHA-256, `tools/check_package.py`, `validate`, `inspect` e `extract` |
 | `CI` | O agregador que o ruleset da `main` exige: falha se qualquer job acima falhar |
 
 O CI nunca chama serviço externo real: as integrações usam um dublê do backend da app (`AGENTS.md`).

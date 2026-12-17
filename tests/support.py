@@ -142,6 +142,25 @@ class Clinic:
             row.enabled = False
             row.save(update_fields={"enabled"})
 
+    def shared_person(self, key: str, *group_keys: str) -> Any:
+        """A new person, member of A and of B, in the same groups of both (``group_keys``).
+
+        The core's slot kit (``assert_slot_contract``) asks for one person who sees a contribution in
+        A and, with a subject of B, in B: the people of each side belong to one organization only.
+        """
+        from skeleton.access.models import AccessGroup
+        from skeleton.access.services import add_group_member
+        from skeleton.testing.people import add_member, make_person
+
+        person = make_person(email=f"{key}@both.example.test", password=PASSWORD)
+        for side in (self.a, self.b):
+            membership = add_member(organization=side.organization, user=person)
+            with self.as_user(side.admin, side.organization) as admin:
+                for group_key in group_keys:
+                    group = AccessGroup.objects.get(pk=side.groups[group_key])
+                    add_group_member(user=admin, data={"group": group, "membership": membership})
+        return person
+
     def add_member(self, side: Side, email: str, *group_keys: str) -> Any:
         """A new person of ``side``'s organization, verified, in the groups of ``group_keys``; returns the user."""
         from skeleton.access.models import AccessGroup, Role

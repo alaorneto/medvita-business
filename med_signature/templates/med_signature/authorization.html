@@ -1,0 +1,6 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Autorização no provedor" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<meta http-equiv="refresh" content="{{ refresh }}">{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Autorização no provedor" %}</h1><p class="page-description" role="status">{% if item.status == "exchanging" %}{% translate "Concluindo a autorização com o provedor…" %}{% else %}{% translate "Preparando o endereço do provedor…" %}{% endif %}</p></div></div>
+<p><a class="btn btn-secondary" href="{{ back }}">{% translate "Voltar" %}</a></p>
+{% endblock %}

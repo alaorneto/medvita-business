@@ -1,0 +1,14 @@
+{% extends "account/base_entrance.html" %}{% load i18n %}{% block head_title %}{{ title }}{% endblock %}
+{% block content %}{% if state == "signed" %}<div class="mb-6"><span class="mb-4 grid size-12 place-items-center rounded-base bg-success-soft text-fg-success">{% include "skeleton/web/components/icon.html" with name="check-circle" %}</span><h1>{% translate "Documento assinado digitalmente" %}</h1><p class="mt-1.5 text-sm/6 text-body">{% translate "A assinatura usa certificado ICP-Brasil, no padrão PAdES (política AD-RB)." %}</p></div>
+<dl class="grid gap-3 text-sm/6">
+<div><dt class="font-medium text-heading">{% translate "Assinado por" %}</dt><dd class="text-body">{{ signer }}</dd></div>
+<div><dt class="font-medium text-heading">{% translate "Assinado em" %}</dt><dd class="text-body">{{ signed_at|date:"d/m/Y H:i" }}</dd></div>
+<div><dt class="font-medium text-heading">{% translate "Emissor do certificado" %}</dt><dd class="text-body">{{ issuer }}</dd></div>
+<div><dt class="font-medium text-heading">{% translate "Validade do certificado" %}</dt><dd class="text-body">{% blocktranslate with start=not_before|date:"d/m/Y" end=not_after|date:"d/m/Y" %}De {{ start }} a {{ end }}{% endblocktranslate %}</dd></div>
+</dl>
+<p class="mt-6"><a class="btn btn-primary w-full" href="{{ download_url }}" rel="noreferrer">{% translate "Abrir o PDF assinado" %}</a></p>
+<p class="mt-3 text-sm/6 text-body">{% translate "O resultado oficial é o do Validar do ITI: envie a ele o PDF assinado." %} <a href="{{ validar_url }}" rel="noreferrer">{% translate "Abrir o Validar" %}</a></p>
+{% elif state == "unknown" %}<span class="mb-4 grid size-12 place-items-center rounded-base bg-warning-soft text-fg-warning">{% include "skeleton/web/components/icon.html" with name="warning" %}</span><h1>{% translate "Documento não encontrado" %}</h1><p class="mt-1.5 text-sm/6 text-body">{% translate "Não há documento assinado neste endereço." %}</p>
+{% else %}<div class="mb-6"><span class="mb-4 grid size-12 place-items-center rounded-base bg-brand-softer text-fg-brand">{% include "skeleton/web/components/icon.html" with name="shield" %}</span><h1>{{ title }}</h1><p class="mt-1.5 text-sm/6 text-body">{% translate "Informe o código impresso na página de verificação do documento." %}</p></div>
+<form method="get">{% if state == "refused" %}<p class="mb-3 text-sm/6 text-fg-danger" role="alert" id="code-error">{% translate "Código incorreto. Confira o código impresso no documento." %}</p>{% endif %}<label class="mb-2 block text-sm font-medium text-heading" for="code">{% translate "Código de verificação" %}</label><input id="code" name="_secretCode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="64" required{% if state == "refused" %} aria-invalid="true" aria-describedby="code-error"{% endif %}><button type="submit" class="btn btn-primary mt-4 w-full">{% translate "Conferir" %}</button></form>
+{% endif %}{% endblock %}
