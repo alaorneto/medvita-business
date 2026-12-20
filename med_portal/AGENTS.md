@@ -1,0 +1,33 @@
+# med_portal: Portal do paciente
+
+Regras do repositório: [`../AGENTS.md`](../AGENTS.md), e por ele as do núcleo e do Medvita Core. Este arquivo só traz o que é próprio desta app.
+
+## Propósito e limites
+
+O acesso do paciente, ou do representante legal, ao portal da clínica: o convite pelo e-mail do cadastro, a ligação com o paciente e as páginas do portal.
+
+**Não faz:**
+
+- convite por telefone (#191) e inscrição sem convite (#192);
+- acompanhante que não é representante legal (#193);
+- aviso fora do e-mail do núcleo (#194).
+
+As páginas de agendamento, pré-consulta, documentos, pagamento, receita e termos vêm nas issues do epic #44.
+
+## Tabelas
+
+- **Contêiner:** `Portal`.
+- **Derivadas:** `PortalLink`.
+- **Dados pessoais:** nenhum na ligação. O e-mail é do cadastro e do convite do núcleo.
+
+## Invariantes
+
+1. O convite vai só para o e-mail do cadastro (o do paciente ou o de um representante legal), nunca para um endereço da requisição.
+2. Todo método do portal (`allow_external`) parte das ligações ativas do acesso da pessoa (`PortalService.my_patients`, o resolver de `register_portal_patients`) e nunca aceita o `sysid` de um paciente sem conferir a ligação.
+3. Uma ligação viva (convidado ou com acesso) por paciente e destinatário (restrição do banco); revogar não apaga.
+4. O e-mail, o token do convite e o dado do paciente nunca vão para log, evento, erro ou URL.
+
+## Testes e especificação
+
+- Testes: `python -m pytest med_portal/tests -q -n auto` a partir da raiz, com o ambiente de `docs/development.md`. O aceite passa pela rota do núcleo (`/portal/invite/<org>/<token>/`) com o token do e-mail de teste.
+- Especificação em `docs/spec.md`, decisões em `docs/adr.md` e contrato em `docs/service-api.md`.
