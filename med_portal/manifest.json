@@ -9,7 +9,7 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.22.0,<0.23.0"
+    "io.medvita.patients": ">=0.23.0,<0.24.0"
   },
   "description": "Portal do paciente: o paciente, ou o representante legal, entra no portal da clínica por convite ao e-mail do cadastro e vê só o que é dele.",
   "files": [],
