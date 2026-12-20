@@ -33,6 +33,7 @@ from skeleton.service_api import (
     InvalidInput,
     NotFound,
     ServiceAPI,
+    Unavailable,
     as_uuid,
     service_method,
 )
@@ -70,8 +71,8 @@ QUALIFIED_LINK_SCOPE = f"med_prescription.{LINK_SCOPE}"
 TABLE_KEY = "med_prescription.prescription"
 # The consent purpose of Medvita Core for notices to the patient, which decides the channel and the contact.
 CONTACT_PURPOSE = "med_patients.contact"
-# Why the link did not go by e-mail: the core's ``CONTACT_REASONS`` and this one.
-NOT_EMAIL = "channel_not_email"
+# Why the link did not go: the core's ``NOTICE_REASONS`` and this one, a send the provider refused now.
+SEND_FAILED = "send_failed"
 
 
 # --------------------------------------------------------------------------------------- DTOs
@@ -180,8 +181,9 @@ class SharingInfo:
 class SharedLink:
     """The link just issued (#104): ``url`` exists only in this answer (the core keeps only a digest).
 
-    ``signed`` says the link hands over the PDF signed with ICP-Brasil; ``sent`` that it went by
-    e-mail; ``reason`` why it did not (``med_patients.contact`` refused, or ``channel_not_email``).
+    ``signed`` says the link hands over the PDF signed with ICP-Brasil; ``sent`` that it went to the
+    patient, by ``channel``; ``reason`` why it did not (a code of ``NOTICE_REASONS`` of Medvita Core,
+    or ``send_failed``).
     """
 
     url: str = dataclass_field(repr=False)
@@ -976,26 +978,27 @@ class PrescriptionService(ServiceAPI):
 
     @service_method(read_only=False, since="0.1.0")
     def share_prescription(self, *, actor: Any, prescription_id: UUID) -> SharedLink:
-        """Issue the patient's link to the PDF of the issued prescription and send it by e-mail when allowed (#104).
+        """Issue the patient's link to the PDF of the issued prescription and send it when allowed (#104, #183).
 
         O link é um link público do núcleo, com validade de 30 dias, que entrega o PDF assinado com
         ICP-Brasil quando há um (senão, o PDF do documento), conferido com o selo a cada abertura.
         A cada abertura, a app confere também que a receita segue emitida e que o link é o último:
-        um link novo revoga o anterior. O e-mail vai pelo canal e pelo consentimento de contato do
-        Medvita Core (``contact_for`` com ``med_patients.contact``) e só quando o canal preferido é o
-        e-mail. Ele leva só o link e a validade, nunca medicamento ou diagnóstico. Sem envio, o link
-        aparece uma vez, para quem prescreve entregá-lo.
+        um link novo revoga o anterior. O aviso vai pelo ``send_notice`` do Medvita Core, com
+        ``med_patients.contact``: pelo canal preferido do paciente, conferidos o contato e o
+        consentimento, e por quem entrega naquele canal (o e-mail do núcleo, o WhatsApp da
+        Mensagens). Ele leva só o primeiro nome, o link e a validade, nunca medicamento ou
+        diagnóstico. Sem envio, o link aparece uma vez, para quem prescreve entregá-lo.
         Autorização: alteração no receituário e leitura do arquivo do prontuário e do cadastro.
         Erros: NotFound; Forbidden para quem não prescreve; Conflict("not_issued") para rascunho;
         Conflict("pdf_pending") sem PDF disponível (o PDF é pedido ao núcleo);
         Conflict("link_unavailable") sem endereço público da organização.
-        Efeitos: grava o link, anexa o PDF, revoga o link anterior, enfileira o e-mail e guarda a
-        validade, a data e o canal do envio na receita. O endereço nunca é guardado aqui.
+        Efeitos: grava o link, anexa o PDF, revoga o link anterior, pede o aviso ao Medvita Core e
+        guarda a validade, a data e o canal do envio na receita. O contato nunca chega aqui além do
+        primeiro nome.
         """
         from django.utils import timezone
 
         from applications.med_patients.service_api import PatientService
-        from skeleton.service_api.mail import MailService
         from skeleton.service_api.public_links import PublicLinkService
 
         pad, row, _ = _row(actor, prescription_id)
@@ -1021,25 +1024,27 @@ class PrescriptionService(ServiceAPI):
                 links.revoke(actor=actor, link_id=row.link_id)
             except NotFound:
                 pass
-        contact = PatientService().contact_for(actor=actor, patient_id=row.patient_id, purpose=CONTACT_PURPOSE)
-        sent, reason = False, ""
-        if not contact.allowed:
-            reason = contact.reason
-        elif contact.channel != "email" or not contact.email:
-            reason = NOT_EMAIL
-        else:
-            MailService().send(
-                actor=actor,
-                to=contact.email,
-                subject=str(services.SHARE_SUBJECT),
-                text=services.share_text(contact.first_name, link.url, _clinic_date(actor, link.expires_at)),
-                idempotency_key=f"med_prescription:link:{link.sysid}",
-            )
-            sent = True
+        patients = PatientService()
+        # Only the first name, for the greeting: the channel and the address stay with Medvita Core.
+        contact = patients.contact_for(actor=actor, patient_id=row.patient_id, purpose=CONTACT_PURPOSE)
+        sent, reason = False, contact.reason
+        if contact.allowed:
+            try:
+                result = patients.send_notice(
+                    actor=actor,
+                    patient_id=row.patient_id,
+                    purpose=CONTACT_PURPOSE,
+                    text=services.share_text(contact.first_name, link.url, _clinic_date(actor, link.expires_at)),
+                    idempotency_key=f"med_prescription:link:{link.sysid}",
+                )
+            except Unavailable:
+                reason = SEND_FAILED
+            else:
+                sent, reason = result.queued, result.reason
         row.link_id = link.sysid
         row.link_expires_at = link.expires_at
         row.sent_at = now if sent else None
-        row.sent_channel = "email" if sent else ""
+        row.sent_channel = contact.channel if sent else ""
         row.save(update_fields={"link_id", "link_expires_at", "sent_at", "sent_channel"})
         return SharedLink(link.url, link.expires_at, signed, sent, row.sent_channel, reason)
 

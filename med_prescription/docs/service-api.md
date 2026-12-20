@@ -38,7 +38,7 @@
 | `PrescriptionInfo` | `header`, `patient_id`, `items`, `writable`, `revision`, `kind` (o tipo com que sai), `controls`, `justification`, `duplicates` (só no rascunho de quem o altera), `sharing` (só na receita emitida com link) |
 | `SharingInfo` | `active`, `expires_at`, `sent_at`, `channel` (`email`, ou vazio quando o link foi entregue na página) |
 | `FavoriteInfo` | `sysid`, `name`, `items`, `revision` (#134) |
-| `SharedLink` | `url` (só nesta resposta; fora do `repr`), `expires_at`, `signed`, `sent`, `channel`, `reason` (o motivo de `contact_for` do Medvita Core, ou `channel_not_email`) |
+| `SharedLink` | `url` (só nesta resposta; fora do `repr`), `expires_at`, `signed`, `sent`, `channel`, `reason` (o motivo de `send_notice` do Medvita Core, de `NOTICE_REASONS`, ou `send_failed`) |
 | `ItemControl` | `number`, `rule` (a mais estrita do item), `matches` |
 | `ControlledMatch` | `substance`, `list_code`, `rule`, `note` |
 | `DuplicateAlert` | `number`, `medication_id`, `name`, `dose`, `route`, `frequency`: o item que cita um medicamento em uso do prontuário (#103), só informativo |

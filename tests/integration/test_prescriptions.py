@@ -405,7 +405,8 @@ def test_the_patient_gets_the_link_by_email_and_downloads_the_pdf(clinic, public
     assert "url=" not in repr(shared)
     run_pending_jobs()
     (mail,) = mailoutbox
-    assert mail.to == ["joana@paciente.example.test"] and mail.subject == "Sua receita"
+    # The e-mail goes by Medvita Core's notice (#183), with its subject.
+    assert mail.to == ["joana@paciente.example.test"] and mail.subject == "Aviso da clínica"
     assert shared.url in mail.body and "Joana" in mail.body and "Amoxicilina" not in mail.body
     response = Client().get(shared.url.removeprefix(PUBLIC_URL))
     assert response.status_code == 200 and response["Content-Type"] == "application/pdf"
@@ -449,7 +450,7 @@ def test_a_new_link_revokes_the_old_one_and_revoking_stops_the_download(clinic, 
     assert Client().get(second.url.removeprefix(PUBLIC_URL)).get("Content-Type") != "application/pdf"
 
 
-def test_without_email_as_the_channel_the_link_is_shown_once_in_the_page(clinic, public, mailoutbox):
+def test_without_a_sender_for_the_channel_the_link_is_shown_once_in_the_page(clinic, public, mailoutbox):
     item = emailed(clinic, preference="whatsapp")
     prescription = issued(item, AMOXICILLIN)
     render_record_pdf(item.clinic, "document", prescription.header.document_id)
@@ -461,7 +462,8 @@ def test_without_email_as_the_channel_the_link_is_shown_once_in_the_page(clinic,
     response = client.post(reverse("med_prescription:share", args=(organization, prescription.header.sysid)))
     page = response.content.decode()
     assert response.status_code == 200 and "no-store" in response["Cache-Control"]
-    assert "O canal preferido do paciente não é o e-mail." in page and f'value="{PUBLIC_URL}/l/' in page
+    assert "A clínica não tem envio automático pelo canal preferido do paciente." in page
+    assert f'value="{PUBLIC_URL}/l/' in page
     run_pending_jobs()
     assert mailoutbox == []
     again = client.get(reverse("med_records:document", args=(organization, prescription.header.document_id)))
@@ -475,6 +477,36 @@ def test_without_contact_consent_nothing_goes_by_email(clinic, public, mailoutbo
     shared = share(item, prescription)
     run_pending_jobs()
     assert not shared.sent and shared.reason == "no_consent" and mailoutbox == []
+
+
+def test_with_messages_the_link_goes_by_whatsapp_without_the_prescription_knowing(clinic, public, settings):
+    """#183 and #184: Medvita Core hands the notice to the Messages app, which the prescription never imports."""
+    from cryptography.fernet import Fernet
+
+    from applications.med_messages import backends
+    from applications.med_messages.service_api import MessagesService
+    from applications.med_messages.tests.scenario import FakeBackend
+
+    settings.APP_SECRET_ENCRYPTION_KEYS = [Fernet.generate_key().decode()]
+    item = emailed(clinic, preference="whatsapp")
+    clinic.activate("med_messages")
+    with clinic.as_user(item.side.admin, item.side.organization) as admin:
+        MessagesService().setup(actor=admin, idempotency_key="center")
+    prescription = issued(item, AMOXICILLIN)
+    render_record_pdf(item.clinic, "document", prescription.header.document_id)
+    with backends.override("whatsapp", FakeBackend()) as whatsapp:
+        shared = share(item, prescription)
+        run_pending_jobs()
+    assert shared.sent and shared.channel == "whatsapp" and shared.reason == ""
+    (sent,) = whatsapp.sent
+    assert sent.to.endswith("11987654321") and sent.template == "medvita_aviso_clinica"
+    (text,) = sent.variables
+    assert shared.url in text and "Joana" in text and "Amoxicilina" not in text and "\n" not in text
+    organization = item.side.organization.pk
+    page = client_for(item.side.doctor).get(
+        reverse("med_records:document", args=(organization, prescription.header.document_id))
+    )
+    assert "Enviado por WhatsApp em" in page.content.decode()
 
 
 def test_the_signed_pdf_is_the_one_the_patient_gets(vault, settings, mailoutbox):
