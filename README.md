@@ -6,16 +6,17 @@ Medvita Business é o pacote da suíte Medvita que reúne tudo o que vai além d
 
 ## Apps planejadas
 
-Receita Saúde e Mensagens já existem; as demais nascem no epic de cada uma (veja as issues `epic`). A tabela segue a ordem do roteiro em `docs/roadmap.md`: fase 1 (consultório) até Portal do paciente, fase 2 (clínica) até Indicadores, fase 3 (ampliação) no fim.
+Receita Saúde, Mensagens e Pré-consulta já existem; as demais nascem no epic de cada uma (veja as issues `epic`). A tabela segue a ordem do roteiro em `docs/roadmap.md`: fase 1 (consultório) até Portal do paciente, fase 2 (clínica) até Indicadores, fase 3 (ampliação) no fim.
 
 | Pacote e label | `app_id` | Nome exibido | Para quê |
 |---|---|---|---|
 | `med_health_receipt` | `io.medvita.health_receipt` | Receita Saúde | Recibo do Receita Saúde emitido para cada consulta paga por pessoa física |
 | `med_messages` | `io.medvita.messages` | Mensagens | Lembrete, confirmação, aviso de retorno, campanhas e caixa de entrada por WhatsApp, SMS e e-mail |
+| `med_intake` | `io.medvita.intake` | Pré-consulta | Formulário por link, revisão do cadastro pela recepção e importação no rascunho pelo profissional |
 | `med_signature` | `io.medvita.signature` | Assinatura digital | Cofre de certificados e assinatura ICP-Brasil sobre o selo dos registros |
 | `med_prescription` | `io.medvita.prescription` | Prescrição | Receita eletrônica, inclusive de controle especial, com favoritos e protocolos |
 | `med_online_payments` | `io.medvita.online_payments` | Pagamento online | Link de Pix e cartão, TEF, conciliação bancária e régua de cobrança |
-| `med_portal` | `io.medvita.portal` | Portal do paciente | Agendamento online, pré-consulta, documentos, recibos, renovação de receita e termos |
+| `med_portal` | `io.medvita.portal` | Portal do paciente | Agendamento online, pedidos de pré-consulta pendentes, documentos, recibos, renovação de receita e termos |
 | `med_nfse` | `io.medvita.nfse` | NFS-e | Nota fiscal de serviço eletrônica no padrão nacional |
 | `med_payout` | `io.medvita.payout` | Repasse | Repasse ao profissional por regra, com fechamento por período |
 | `med_insurance` | `io.medvita.insurance` | Convênios | Guias e lotes TISS, glosas e conciliação com as operadoras |

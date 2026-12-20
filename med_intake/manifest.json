@@ -1,0 +1,124 @@
+{
+  "app_config": "applications.med_intake.apps.MedIntakeConfig",
+  "app_id": "io.medvita.intake",
+  "app_label": "med_intake",
+  "compatibility": {
+    "django": ">=6.1,<6.2",
+    "python": ">=3.12,<3.15",
+    "skeleton": ">=0.34.0,<0.35.0"
+  },
+  "conflicts": {},
+  "dependencies": {
+    "io.medvita.patients": ">=0.21.0,<0.22.0",
+    "io.medvita.records": ">=0.21.0,<0.22.0",
+    "io.medvita.scheduling": ">=0.21.0,<0.22.0"
+  },
+  "description": "Formulários de pré-consulta da clínica, respondidos pelo paciente antes da consulta e revisados pela equipe antes de entrar no cadastro e no prontuário.",
+  "files": [],
+  "kind": "app",
+  "lifecycle": {
+    "backup": true,
+    "data_retention": "retain",
+    "maintenance": true
+  },
+  "manifest_version": 2,
+  "migrations": {
+    "from_versions": ">=0.0.0",
+    "labels": [
+      "med_intake"
+    ],
+    "leaves": [
+      "0008_record_infrastructure"
+    ]
+  },
+  "name": "Pré-consulta",
+  "package_name": "med_intake",
+  "publisher": "katua-tech",
+  "python_dependencies": [],
+  "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_patients.reception",
+        "table_permissions": [
+          {
+            "table_key": "med_intake.intakecenter",
+            "actions": [
+              "read"
+            ]
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.physician",
+        "table_permissions": [
+          {
+            "table_key": "med_intake.intakecenter",
+            "actions": [
+              "read"
+            ]
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.health_professional",
+        "table_permissions": [
+          {
+            "table_key": "med_intake.intakecenter",
+            "actions": [
+              "read"
+            ]
+          }
+        ]
+      }
+    ],
+    "administration": {
+      "configuration_sections": [],
+      "screens": [
+        {
+          "id": "settings",
+          "kind": "custom",
+          "label": "Pré-consulta",
+          "order": 30,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_intake:settings"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
+    },
+    "configuration_fields": [],
+    "default_enabled": false,
+    "documentation_root": "docs",
+    "model_ui": [],
+    "navigation": [
+      {
+        "action": "read",
+        "label": "Pré-consulta",
+        "subject": "Atendimento",
+        "table_key": "med_intake.intakecenter",
+        "url_name": "med_intake:pending"
+      }
+    ],
+    "public_links": [
+      {
+        "scope": "answer",
+        "label": "Responder a pré-consulta"
+      }
+    ],
+    "service_api": {
+      "classes": [
+        "IntakeService"
+      ],
+      "module": "applications.med_intake.service_api"
+    },
+    "urls": "applications.med_intake.urls"
+  },
+  "version": "0.3.0"
+}

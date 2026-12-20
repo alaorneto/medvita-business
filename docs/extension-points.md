@@ -39,11 +39,12 @@ O contrato de cada superfície se fecha na `docs/spec.md` e na `docs/service-api
 | App | Para quem vem por cima | Epic |
 |---|---|---|
 | Receita Saúde (`med_health_receipt`) | Situação do recibo fiscal de um pagamento, pelo serviço; trava de retenção pelo prazo fiscal | #75 |
-| Mensagens (`med_messages`) | Envio de mensagem a um paciente por finalidade e modelo, pelo serviço, respeitando o canal e o consentimento de contato do Core; provedor do WhatsApp para os avisos que outras apps pedem pelo `send_notice` do Medvita Core (`register_notice_sender`, #184); eventos de entrega e, na central, de mensagem recebida | #85, #120 |
+| Mensagens (`med_messages`) | Envio por finalidade e modelo, com o canal e o consentimento do Core. O provedor do WhatsApp atende aos avisos pedidos por `send_notice` (`register_notice_sender`, #184). As apps podem usar `register_link_message` e `MessagesService.send_link` para enviar links com o modelo da clínica (#176). Eventos de entrega e, na central, de mensagem recebida | #85, #120, #170 |
 | Assinatura digital (`med_signature`) | Assinatura ICP-Brasil de um documento selado (`seal_digest`), pelo serviço, com o certificado do profissional no cofre da app; evento de documento assinado; página pública de verificação | #93 |
 | Prescrição (`med_prescription`) | Receita estruturada emitida como documento do prontuário (`kind` `med_prescription.prescription`, publicado pelo `med_records.document_issued` do Core); busca no catálogo da Anvisa pelo serviço; envio ao paciente por link público do núcleo e pelo `send_notice` do Medvita Core, no canal preferido (#104, #183) | #99 |
 | Pagamento online (`med_online_payments`) | Link de pagamento de uma conta do Financeiro, pelo serviço; o pagamento confirmado entra no Core como `payment_registered` | #112 |
-| Portal do paciente (`med_portal`) | Identidade do paciente externo (`register_portal_patients` do Core); encaixes no portal para outras apps (teleconsulta, renovação de receita, termos, pagamento) | #44 |
+| Portal do paciente (`med_portal`) | Identidade do paciente externo (`register_portal_patients` do Core); encaixes no portal para outras apps (teleconsulta, renovação de receita, termos, pagamento, pré-consultas pendentes) | #44 |
+| Pré-consulta (`med_intake`) | Evento `med_intake.form_answered` (pedido, consulta e paciente pelo `sysid`; nunca resposta nem nome do formulário); pedidos pendentes de um paciente pelo serviço, para o Portal; ação e painel na consulta, ação no rascunho do atendimento, aviso e aba na página do paciente pelos encaixes do Core | #170 |
 | NFS-e (`med_nfse`) | Situação da nota de um pagamento, pelo serviço; trava de retenção pelo prazo fiscal | #9 |
 | Equipamentos (`med_equipment`) | Equipamentos em uso no atendimento pelo `register_consumable_provider` do Core; eventos `med_equipment.equipment_used` (equipamento, atendimento, profissional, sem paciente) e `med_equipment.cost_recorded` (equipamento, origem da conta, categoria, valor); contas a pagar pelo `register_bill_origin` do Core; quadro de manutenções vencidas no painel | #150 |
 | Repasse e rateio (`med_payout`) | Demonstrativo do profissional; contas a pagar pelo `register_bill_origin` do Core; consome os eventos da app Equipamentos, sem importá-la, para o rateio por equipamento | #54 |
@@ -57,3 +58,7 @@ O contrato de cada superfície se fecha na `docs/spec.md` e na `docs/service-api
 | Assistente (`med_assistant`) | Rascunho de seções para o médico revisar; nada é gravado no prontuário sem a assinatura do médico | #50 |
 
 Toda superfície nova de uma app daqui entra nesta tabela no PR que a cria. O `service_api.py`, o manifesto e as migrations de cada app já são superfícies públicas em `[[versioning.public_surfaces]]` de `.github/dev-workflow.toml`: remover um deles pede versão *major* (*minor* em 0.x).
+
+### Mensagens opcionais
+
+A integração da Pré-consulta usa o catálogo público `service_registry()` e a declaração `link_messages` da classe de serviço. O catálogo resolve as classes depois da inicialização. Somente com Mensagens ativa a Pré-consulta pede o envio. O contrato dos tipos, dos modelos e das tentativas fica em `med_messages/docs/service-api.md`.

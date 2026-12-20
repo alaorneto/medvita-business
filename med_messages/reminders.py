@@ -261,7 +261,7 @@ def _stale(row: Message, notice: Any, now: Any) -> str:
     return ""
 
 
-def send(message_id: UUID) -> str:
+def send(message_id: UUID, *, link_values: dict[str, str] | None = None) -> str:
     """Send one queued reminder or waitlist offer, deciding again: its subject and the patient's consent.
 
     Returns the situation of the message afterwards. A transient error of the provider tries again
@@ -277,7 +277,7 @@ def send(message_id: UUID) -> str:
     if row is None or row.status != Message.Status.QUEUED or row.template is None:
         return row.status if row is not None else ""
     try:
-        return _send(row)
+        return _send(row, link_values=link_values)
     finally:
         if row.notice_text and row.status != Message.Status.QUEUED:
             row.notice_text = ""
@@ -289,11 +289,13 @@ def _revealed(value: Any) -> str:
     return value.reveal() if value and not isinstance(value, str) else ""
 
 
-def _send(row: Message) -> str:
+def _send(row: Message, *, link_values: dict[str, str] | None = None) -> str:
     now = timezone.now()
     if row.send_at is not None and row.send_at - EARLY > now:
         return row.status
-    if row.kind == RETURN:
+    if link_values is not None:
+        notice, values, stale = None, link_values, ""
+    elif row.kind == RETURN:
         from .returns import standing
 
         notice, values, stale = standing(row)
@@ -333,7 +335,7 @@ def _send(row: Message) -> str:
             _close(row, Message.Status.BLOCKED, "quota_exceeded", counted=False)
             return row.status
     link_field = "descadastro" if row.kind == CAMPAIGN else "link"
-    if link_field in services.template_fields(row.template.body):
+    if link_values is None and link_field in services.template_fields(row.template.body):
         values[link_field] = _answer_link(row, notice)
         if not values[link_field]:
             row.attempts += 1
@@ -352,7 +354,7 @@ def _send(row: Message) -> str:
             template=row.template.whatsapp_template,
             variables=variables,
             text=text,
-            subject=_subject(row, notice),
+            subject=row.template.name if link_values is not None else _subject(row, notice),
         )
     )
     row.attempts += 1
@@ -362,6 +364,9 @@ def _send(row: Message) -> str:
         return row.status
     row.last_error = result.error if result.error in services.REASONS else "provider_error"
     if row.last_error in services.TRANSIENT_ERRORS and row.attempts < services.MAX_ATTEMPTS:
+        if link_values is not None:
+            # Roll back consumption and let the source job issue a fresh URL on retry.
+            raise Conflict("retry_link")
         row.save(update_fields={"attempts", "last_error"})
         _enqueue(row, attempt=row.attempts, run_after=now + services.retry_delay(row.attempts))
         return row.status

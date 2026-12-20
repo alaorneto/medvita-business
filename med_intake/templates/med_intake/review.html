@@ -1,0 +1,39 @@
+{% extends "skeleton/web/base.html" %}
+{% load i18n skeleton_format %}
+{% block title %}{% translate "Pré-consulta" %} · {{ site_name }}{% endblock %}
+{% block content %}
+{% if patient_header %}
+{% translate "Respostas clínicas da pré-consulta" as header_description %}
+{% include "med_patients/_patient_header.html" with header_description=header_description %}
+{% if encounter_id %}<a href="{% url 'med_records:encounter_edit' organization_id encounter_id %}">{% translate "Voltar ao atendimento" %}</a>{% endif %}
+{% else %}
+<div class="page-header"><h1>{% translate "Pré-consulta" %}</h1></div>
+{% endif %}
+{% if queue %}
+<section class="card"><h2>{% translate "Cadastros a revisar" %}</h2>
+{% for row in pending %}<p><a href="{% url 'med_intake:registration' organization_id row.sysid %}">{{ row.patient_name }} · {{ row.form_name }} · {{ row.answered_at|moment }}</a></p>
+{% empty %}<p>{% translate "Nenhum cadastro a revisar." %}</p>{% endfor %}</section>
+{% elif review %}
+<form method="post">{% csrf_token %}
+<h2>{{ review.patient_name }}</h2>
+<input type="hidden" name="expected_revision" value="{{ review.revision }}">
+<input type="hidden" name="coverage" value="{{ review.coverage_token }}">
+<div class="table-scroll table-stack"><table class="table"><thead><tr><th>{% translate "Campo" %}</th><th>{% translate "Atual" %}</th><th>{% translate "Informado" %}</th><th>{% translate "Aplicar" %}</th></tr></thead>
+<tbody>{% for field in review.fields %}<tr><th scope="row">{{ field.label }}</th><td data-label="{% translate "Atual" %}">{{ field.current|default:"—" }}</td><td data-label="{% translate "Informado" %}">{{ field.informed|default:"—" }}</td>
+<td data-label="{% translate "Aplicar" %}">{% if field.changed %}<label><input type="checkbox" name="selected" value="{{ field.code }}"> {% translate "Alterado" %}<span class="sr-only"> {{ field.label }}</span></label>{% endif %}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhuma alteração.") icon="documents"|concept_icon %}{% endfor %}</tbody></table></div>
+<div class="form-actions"><button class="btn btn-primary" name="op" value="apply">{% translate "Aplicar selecionados" %}</button>
+<button class="btn btn-secondary" name="op" value="dismiss">{% translate "Dispensar" %}</button></div></form>
+{% else %}
+{% for answer in answers %}
+<form method="post" class="card">{% csrf_token %}
+<h2>{{ answer.title }} · {{ answer.answered_at|moment }}</h2><div class="whitespace-pre-wrap">{{ answer.text }}</div>
+{% if encounter_id %}
+{% if answer.imported %}<p>{% translate "Já importada neste atendimento." %}</p>{% else %}
+<input type="hidden" name="answer" value="{{ answer.request_id }}">
+{% if answer.items %}<fieldset><legend>{% translate "Adicionar às listas do prontuário" %}</legend>
+{% for item in answer.items %}<label class="block"><input type="checkbox" name="selected" value="{{ item.key }}"> {{ item.description }} {% if item.duplicate %}({% translate "Já consta na lista" %}){% endif %}</label>{% endfor %}</fieldset>{% endif %}
+<button class="btn btn-primary">{% translate "Levar ao atendimento" %}</button>
+{% endif %}{% endif %}</form>
+{% empty %}<p>{% translate "Nenhuma resposta clínica." %}</p>{% endfor %}
+{% endif %}
+{% endblock %}
