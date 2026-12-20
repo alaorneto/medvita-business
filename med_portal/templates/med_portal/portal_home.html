@@ -1,7 +1,8 @@
-{% extends "skeleton/portal/base.html" %}{% load i18n %}
+{% extends "skeleton/portal/base.html" %}{% load i18n skeleton_slots %}
 {% block title %}{% translate "Portal do paciente" %} · {% firstof organization_brand.display_name site_name %}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Portal do paciente" %}</p><h1>{% firstof organization_brand.display_name _("Portal do paciente") %}</h1><p class="page-description">{% translate "Os pacientes que a clínica ligou ao seu acesso." %}</p></div></div>
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Portal do paciente" %}</p><h1>{% firstof organization_brand.display_name _("Portal do paciente") %}</h1><p class="page-description">{% translate "Os pacientes que a clínica ligou ao seu acesso." %}</p></div>{% if can_book or has_receipts %}<div class="flex shrink-0 gap-2">{% if has_receipts %}<a class="btn btn-secondary" href="{% url 'med_portal_portal:receipts' organization_id %}">{% translate "Recibos" %}</a>{% endif %}{% if can_book %}<a class="btn btn-primary" href="{% url 'med_portal_portal:booking' organization_id %}">{% translate "Marcar consulta" %}</a>{% endif %}</div>{% endif %}</div>
 {% if patients %}<ul class="grid gap-3 sm:grid-cols-2">{% for patient in patients %}<li class="card"><p class="cell-primary">{{ patient.display_name }}</p><p class="cell-secondary">{% translate "Código" %} {{ patient.code }}{% if patient.birth_date %} · {% blocktranslate with day=patient.birth_date|date:"d/m/Y" %}nascimento em {{ day }}{% endblocktranslate %}{% endif %}</p></li>{% endfor %}</ul>
 {% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum paciente ligado ao seu acesso.") hint=_("Peça à clínica um novo convite.") %}{% endif %}
+{% if patients %}<div class="mt-6">{% render_slot "med_portal.home_panels" organization_id=organization_id %}</div>{% endif %}
 {% endblock %}

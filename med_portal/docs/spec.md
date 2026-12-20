@@ -4,11 +4,12 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
 
 ## Contract
 
-**Dependências.** Pacientes (o cadastro, os responsáveis, `register_portal_patients` e `portal_patients`, o passo do assistente e o painel da página do paciente), pelo `service_api`. O acesso externo, o convite e o portal são do núcleo (`ExternalAccessService`, `docs/portal.md` do Skeleton).
+**Dependências.** Pacientes (o cadastro, os responsáveis, `register_portal_patients` e `portal_patients`, as finalidades e o consentimento no portal, o passo do assistente e o painel da página do paciente), Agenda (a marcação online) e Financeiro (os recibos), pelo `service_api`. O acesso externo, o convite e o portal são do núcleo (`ExternalAccessService`, `docs/portal.md` do Skeleton).
 
 **Tabelas.**
 
 - `Portal`: contêiner, um por organização.
+- `PortalTerm`, `PortalTermVersion` e `PortalTermAcceptance` (#132): o termo de uma finalidade de consentimento, as versões do texto, que nunca mudam, e a evidência de cada aceite, derivados do portal.
 - `PortalLink`: a ligação de um paciente com a pessoa do portal, derivada do portal.
   - **O que guarda:** o paciente, a quem foi o convite (o paciente ou um responsável), o convite do núcleo e a validade dele, o acesso admitido e as datas.
   - **Sem dado pessoal:** nem o e-mail, que é do cadastro e do convite do núcleo.
@@ -41,6 +42,20 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
 
 **Página do portal.** `/portal/<organização>/apps/med_portal/` lista os pacientes da pessoa: nome, código e data de nascimento, por `PortalService.my_patients` (`allow_external`).
 
+**Painéis da página inicial (#47).** Depois dos pacientes, a página desenha o encaixe `med_portal.home_panels` (contrato em [service-api.md](service-api.md#encaixe-oferecido)). Cada app mostra ali o que a pessoa tem a fazer, sem dependência entre as apps. A Pré-consulta lista os formulários pendentes, e a resposta é na página dela (`/portal/<organização>/apps/med_intake/<pedido>/`).
+
+**Recibos (#48).** "Recibos" (`recibos/`) lista os recibos dos pacientes da pessoa, do mais recente ao mais antigo, até 50, por `FinanceService.portal_receipts`. Cada um abre a segunda via (`recibos/<recibo>/`), relida a cada pedido por `portal_receipt`, para imprimir ou salvar em PDF pelo navegador; o anulado vem marcado. Recibo de outro paciente responde como inexistente.
+
+**Termos e consentimentos (#132).**
+
+1. Em Configuração › Termos do portal, quem altera o portal escreve um termo para uma finalidade de consentimento do cadastro (uma por finalidade), com título e texto. O termo nasce na versão 1.
+2. Mudar o texto publica uma versão nova, e o portal pede o aceite de novo. O mesmo texto não muda a versão. Desativar o termo faz o portal parar de pedi-lo, e os aceites ficam.
+3. No portal, o painel "Termos para aceitar" da página inicial lista, para cada paciente da pessoa, os termos ativos ainda não aceitos na versão atual. A página do termo mostra o texto e pede "Li o termo e aceito".
+4. O aceite grava a evidência e o consentimento no cadastro:
+   - **a evidência:** a versão, o paciente, o acesso externo e a conta de quem aceitou (o paciente ou o representante legal), a hora e o resumo SHA-256 do texto;
+   - **o consentimento:** `PatientService.grant_consent_in_portal`, com `collected_via="portal"`, o número da versão e, na nota, o registro da evidência. A versão nova revoga o consentimento da versão anterior.
+5. A página aberta antes de uma versão nova recusa o aceite (`term_changed`): ninguém aceita um texto que não viu.
+
 **Situações da ligação.** Convidado, Convite vencido (convidado fora da validade), Com acesso e Revogado, nos cinco tons da base.
 
 ## Acceptance
@@ -52,3 +67,6 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
 - Convite usado, vencido ou de ligação revogada é recusado.
 - Revogar a ligação tira o paciente do portal na requisição seguinte.
 - Quem só lê o portal não convida nem revoga; o método do portal passa no `assert_external_contract` do núcleo.
+- A pessoa vê e abre só os recibos dos pacientes ligados; o recibo de outro paciente e o membro da clínica recebem 404.
+- A página inicial mostra os painéis das apps ativas, e a pré-consulta pendente do paciente ligado aparece nela.
+- O aceite de um termo grava a versão, a hora, o acesso e o resumo do texto, e cria o consentimento no cadastro; termo alterado pede novo aceite, e o aceite de uma página antiga é recusado.

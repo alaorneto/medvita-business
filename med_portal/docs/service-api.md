@@ -13,10 +13,16 @@
 | `invite(*, actor, patient_id, recipient, idempotency_key) -> LinkInfo` | Convida o paciente (`"patient"`) ou um representante legal (o `sysid` dele) pelo e-mail do cadastro |
 | `revoke(*, actor, link_id, expected_revision) -> LinkInfo` | Revoga a ligação, o convite aberto e, sem outra ligação ativa, o acesso |
 | `my_patients(*, actor) -> tuple[PortalPatient, ...]` | No portal (`allow_external`): os pacientes da pessoa |
+| `terms(*, actor) -> tuple[TermInfo, ...]` | Os termos do portal, com o texto da versão atual (#132) |
+| `create_term(*, actor, purpose, title, body, idempotency_key) -> TermInfo` | Um termo para uma finalidade de consentimento; um por finalidade (`term_exists`) |
+| `publish_term_version(*, actor, term_id, title, body, expected_revision) -> TermInfo` | Versão nova do texto; o mesmo texto não muda a versão |
+| `set_term_active(*, actor, term_id, is_active, expected_revision) -> TermInfo` | Desativa ou reativa o termo |
+| `terms_to_accept(*, actor) -> tuple[PendingTerm, ...]` | No portal (`allow_external`): os termos ativos que cada paciente da pessoa não aceitou na versão atual |
+| `accept_term(*, actor, term_id, patient_id, version) -> TermAcceptance` | No portal (`allow_external`): aceita a versão lida; grava a evidência e o consentimento; versão mudada é `term_changed` |
 
 ## DTOs
 
-`PortalInfo`, `LinkInfo` e `PortalPatient`, congelados, com datas em UTC.
+`PortalInfo`, `LinkInfo`, `PortalPatient`, `TermInfo`, `PendingTerm` e `TermAcceptance`, congelados, com datas em UTC.
 
 - `LinkInfo.recipient_name` é o nome do cadastro para a página da clínica, e `expired` diz se o convite passou da validade.
 - `PortalPatient` traz só código, nome de exibição e data de nascimento.
@@ -32,9 +38,19 @@
   - `register_portal_patients("med_portal.links")`;
   - `register_setup_step("med_portal.portal", order 49)`.
 - **Encaixe:** `med_patients.summary` (`med_portal.access_panel`).
+- **Consentimento:** `PatientService.consent_purposes` e, no portal, `grant_consent_in_portal` (#132).
+- **Medvita Core no portal (`allow_external`):** `SchedulingService.public_schedules`, `public_slots` e `book_external` (#46); `FinanceService.portal_receipts` e `portal_receipt` (#48); `clinic_timezone` dá as horas no relógio da clínica.
+
+## Encaixe oferecido
+
+| Encaixe | Tipo | Audiência | Sujeito | Limite | Onde aparece |
+|---|---|---|---|---|---|
+| `med_portal.home_panels` | `panel` | `external` | `organization_id` | 8 | Página inicial do portal, depois dos pacientes, só para quem tem paciente ligado |
+
+Uma app preenche o encaixe pelo nome, sem importar o Portal nem declará-lo em `dependencies` (`contribute(SlotContribution(slot="med_portal.home_panels", ...))`). O `context(*, request, actor, organization_id)` roda no contexto externo e lê só pelo serviço da própria app, com métodos `allow_external` autorizados pela ligação do portal (`PatientService.portal_patients`). `None` esconde o painel. O próprio Portal contribui "Termos para aceitar" (`med_portal.terms`, #132), e a Pré-consulta, "Pré-consultas pendentes" (`med_intake.pending`, #47).
 
 A app ainda não publica eventos nem oferece registries.
 
 ## Histórico de versões
 
-- 0.4.0: primeira versão (epic #44).
+- 0.4.0: primeira versão (epic #44): convite e ligação (#45), marcação online (#46), o encaixe `med_portal.home_panels` (#47), a segunda via dos recibos (#48) e os termos aceitos no portal (#132).

@@ -1,0 +1,6 @@
+{% extends "skeleton/portal/base.html" %}{% load i18n %}
+{% block title %}{% translate "Pré-consulta" %} · {% firstof organization_brand.display_name site_name %}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Portal do paciente" %}</p><h1>{% translate "Pré-consulta" %}</h1>{% if date %}<p class="page-description">{% blocktranslate %}Consulta de {{ date }} às {{ time }}.{% endblocktranslate %}</p>{% endif %}</div></div>
+<div class="card max-w-2xl">{% include "med_intake/_answer_steps.html" %}</div>
+{% endblock %}

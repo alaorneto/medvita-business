@@ -7,6 +7,8 @@ from uuid import UUID
 
 from django.utils.translation import gettext, gettext_lazy
 
+from skeleton.system.slots import Slot
+
 APP_LABEL = "med_portal"
 # The states of a link in the base's five tones; "expired" is an invitation past its validity.
 LINK_STATUS = "med_portal.link"
@@ -68,10 +70,27 @@ def _key(link: Any) -> str:
     return "patient" if link.guardian_id is None else str(link.guardian_id)
 
 
+def terms_panel(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
+    """Panel "Termos para aceitar" of the portal's home (#132): the terms a patient of the person has not accepted."""
+    from .service_api import PortalService
+
+    rows = PortalService().terms_to_accept(actor=actor)
+    return {"terms": rows} if rows else None
+
+
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
     return (
+        SlotContribution(
+            slot="med_portal.home_panels",
+            name="med_portal.terms",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Termos para aceitar"),
+            order=10,
+            context=terms_panel,
+            template="med_portal/portal_terms_panel.html",
+        ),
         SlotContribution(
             slot="med_patients.summary",
             name="med_portal.access_panel",
@@ -84,11 +103,28 @@ def contributions() -> tuple[Any, ...]:
     )
 
 
+# The panels of the portal's home (#47): each app adds what the person has to do or see there (a form to
+# answer, a document, a payment), by the slot's name only, with no dependency on this app nor this one on it.
+HOME_PANELS = "med_portal.home_panels"
+HOME_SLOT = Slot(
+    name=HOME_PANELS,
+    owner_app=APP_LABEL,
+    kind="panel",
+    subject=("organization_id",),
+    label=gettext_lazy("Painéis do portal"),
+    description=gettext_lazy(
+        "Quadros na página inicial do portal do paciente, depois dos pacientes: o que a pessoa tem a fazer ou ver."
+    ),
+    audience="external",
+    limit=8,
+)
+
+
 def register_all() -> None:
     """Called in ``ready()``: the admission, the resolver, the states, the setup step and the panel."""
     from applications.med_patients.service_api import SetupStep, register_portal_patients, register_setup_step
     from skeleton.service_api.external import register_external_admission
-    from skeleton.system.slots import contribute
+    from skeleton.system.slots import contribute, declare_slot
     from skeleton.web.vocabulary import register_status
 
     from .service_api import admit, portal_patient_ids
@@ -109,3 +145,4 @@ def register_all() -> None:
     )
     for contribution in contributions():
         contribute(contribution)
+    declare_slot(HOME_SLOT)

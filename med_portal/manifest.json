@@ -9,9 +9,11 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.23.0,<0.24.0"
+    "io.medvita.finance": ">=0.23.0,<0.24.0",
+    "io.medvita.patients": ">=0.23.0,<0.24.0",
+    "io.medvita.scheduling": ">=0.23.0,<0.24.0"
   },
-  "description": "Portal do paciente: o paciente, ou o representante legal, entra no portal da clínica por convite ao e-mail do cadastro e vê só o que é dele.",
+  "description": "Portal do paciente: o paciente, ou o representante legal, entra no portal da clínica por convite ao e-mail do cadastro e vê só o que é dele: marca consultas nas agendas publicadas, responde as pré-consultas pendentes e tira a segunda via dos recibos.",
   "files": [],
   "kind": "app",
   "lifecycle": {
@@ -26,7 +28,7 @@
       "med_portal"
     ],
     "leaves": [
-      "0002_record_infrastructure"
+      "0004_record_infrastructure"
     ]
   },
   "name": "Portal do paciente",
@@ -61,8 +63,25 @@
     ],
     "administration": {
       "configuration_sections": [],
-      "screens": [],
-      "sections": []
+      "screens": [
+        {
+          "id": "terms",
+          "kind": "custom",
+          "label": "Termos do portal",
+          "order": 40,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_portal:terms"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
     },
     "configuration_fields": [],
     "default_enabled": false,

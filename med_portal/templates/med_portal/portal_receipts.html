@@ -1,0 +1,7 @@
+{% extends "skeleton/portal/base.html" %}{% load i18n med_portal_format skeleton_format %}
+{% block title %}{% translate "Recibos" %} · {% firstof organization_brand.display_name site_name %}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Portal do paciente" %}</p><h1>{% translate "Recibos" %}</h1><p class="page-description">{% translate "Os recibos dos pagamentos dos seus pacientes, do mais recente ao mais antigo. Abra um para imprimir ou salvar a segunda via." %}</p></div><div class="flex shrink-0 gap-2"><a class="btn btn-secondary" href="{% url 'med_portal_portal:home' organization_id %}">{% translate "Voltar" %}</a></div></div>
+{% if receipts %}<ul class="card divide-y divide-line">{% for item in receipts %}<li class="flex flex-wrap items-center justify-between gap-3 py-3"><div class="min-w-0"><p class="cell-primary">{% translate "Recibo" %} {{ item.number }} · {{ item.amount|reais }}{% if item.voided %} · {{ "cancelled"|status_badge:_("Anulado") }}{% endif %}</p><p class="cell-secondary">{{ item.patient_name }} · {{ item.issued_at|date:"d/m/Y" }}</p></div><a class="btn btn-secondary btn-sm" href="{% url 'med_portal_portal:receipt' organization_id item.sysid %}">{% translate "Abrir" %}<span class="sr-only"> {% translate "recibo" %} {{ item.number }}</span></a></li>{% endfor %}</ul>
+{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum recibo dos seus pacientes.") %}{% endif %}
+{% endblock %}

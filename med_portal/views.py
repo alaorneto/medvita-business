@@ -29,6 +29,7 @@ def conflict_text(error: Conflict) -> str:
         "stale_revision": gettext("O registro mudou desde que a página abriu. Atualize a página e tente de novo."),
         "already_set_up": gettext("O Portal do paciente já foi configurado nesta organização."),
         "already_active": gettext("Este destinatário já tem acesso ao portal."),
+        "term_exists": gettext("Esta finalidade já tem um termo. Abra o termo para mudar o texto."),
         "not_live": gettext("Esta ligação já foi revogada."),
         "external_disabled": gettext(
             "O portal da organização está desligado. Peça a quem gerencia pessoas externas que o ligue em "
@@ -136,3 +137,106 @@ def revoke(request: HttpRequest, organization_id: UUID, link_id: UUID) -> HttpRe
             raise Http404 from None
     messages.success(request, gettext("Acesso ao portal revogado para este paciente."))
     return redirect("med_patients:detail", organization_id, link.patient_id)
+
+
+@clinic_page()
+def terms(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Configuração › Termos do portal (#132): the terms and a new one."""
+    service = PortalService()
+    try:
+        portal = service.portal(actor=request.user)
+        rows = service.terms(actor=request.user)
+    except NotFound:
+        return render(request, "med_portal/terms.html", {"organization_id": organization_id, "not_set_up": True})
+    taken = {row.purpose for row in rows}
+    purposes = [item for item in PatientService().consent_purposes(actor=request.user) if item.code not in taken]
+    form = forms.TermForm(request.POST or None, purposes=purposes) if portal.writable else None
+    status = 200
+    if request.method == "POST":
+        if form is None:
+            raise Http404
+        status = 400
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    service.create_term(
+                        actor=request.user,
+                        purpose=form.cleaned_data["purpose"],
+                        title=form.cleaned_data["title"],
+                        body=form.cleaned_data["body"],
+                        idempotency_key=f"page-term-{request.POST.get('nonce', '')[:40]}",
+                    )
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                form.add_error(None, _errors(error))
+            except Conflict as error:
+                form.add_error(None, conflict_text(error))
+            else:
+                messages.success(request, gettext("Termo publicado no portal."))
+                return redirect("med_portal:terms", organization_id)
+    from uuid import uuid4
+
+    context = {
+        "organization_id": organization_id,
+        "terms": rows,
+        "form": form,
+        "has_purposes": bool(purposes),
+        "nonce": request.POST.get("nonce") or uuid4().hex,
+    }
+    return render(request, "med_portal/terms.html", context, status=status)
+
+
+@clinic_page()
+def term(request: HttpRequest, organization_id: UUID, term_id: UUID) -> HttpResponse:
+    """A term: a new version of the text, or turn it off and on."""
+    service = PortalService()
+    try:
+        portal = service.portal(actor=request.user)
+        found = next((row for row in service.terms(actor=request.user) if row.sysid == term_id), None)
+    except NotFound:
+        raise Http404 from None
+    if found is None:
+        raise Http404
+    form = forms.TermForm(
+        request.POST if request.method == "POST" and "toggle" not in request.POST else None,
+        editing=True,
+        initial={"title": found.title, "body": found.body},
+    )
+    status = 200
+    if request.method == "POST":
+        if not portal.writable:
+            raise Http404
+        status = 400
+        try:
+            with transaction.atomic():
+                if "toggle" in request.POST:
+                    service.set_term_active(
+                        actor=request.user,
+                        term_id=term_id,
+                        is_active=not found.is_active,
+                        expected_revision=_revision(request),
+                    )
+                    messages.success(request, gettext("Situação do termo alterada."))
+                    return redirect("med_portal:term", organization_id, term_id)
+                if form.is_valid():
+                    changed = service.publish_term_version(
+                        actor=request.user,
+                        term_id=term_id,
+                        title=form.cleaned_data["title"],
+                        body=form.cleaned_data["body"],
+                        expected_revision=_revision(request),
+                    )
+                    if changed.version == found.version:
+                        messages.info(request, gettext("O texto não mudou; a versão continua a mesma."))
+                    else:
+                        messages.success(request, gettext("Versão nova publicada; o portal pede o aceite de novo."))
+                    return redirect("med_portal:term", organization_id, term_id)
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as error:
+            form.add_error(None, _errors(error))
+        except Conflict as error:
+            form.add_error(None, conflict_text(error))
+    context = {"organization_id": organization_id, "term": found, "form": form, "writable": portal.writable}
+    return render(request, "med_portal/term.html", context, status=status)

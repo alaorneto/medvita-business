@@ -12,13 +12,13 @@ O acesso do paciente, ou do representante legal, ao portal da clínica: o convit
 - acompanhante que não é representante legal (#193);
 - aviso fora do e-mail do núcleo (#194).
 
-As páginas de agendamento, pré-consulta, documentos, pagamento, receita e termos vêm nas issues do epic #44.
+As páginas de pagamento, receita, documentos e acompanhante vêm nas issues do epic #44; as outras apps entram na página inicial pelo encaixe `med_portal.home_panels`.
 
 ## Tabelas
 
 - **Contêiner:** `Portal`.
-- **Derivadas:** `PortalLink`.
-- **Dados pessoais:** nenhum na ligação. O e-mail é do cadastro e do convite do núcleo.
+- **Derivadas:** `PortalLink`; `PortalTerm`, `PortalTermVersion` e `PortalTermAcceptance` (#132).
+- **Dados pessoais:** nenhum na ligação. O e-mail é do cadastro e do convite do núcleo. A evidência do aceite guarda só identificadores (paciente, acesso e conta) e a hora.
 
 ## Invariantes
 
@@ -26,6 +26,7 @@ As páginas de agendamento, pré-consulta, documentos, pagamento, receita e term
 2. Todo método do portal (`allow_external`) parte das ligações ativas do acesso da pessoa (`PortalService.my_patients`, o resolver de `register_portal_patients`) e nunca aceita o `sysid` de um paciente sem conferir a ligação.
 3. Uma ligação viva (convidado ou com acesso) por paciente e destinatário (restrição do banco); revogar não apaga.
 4. O e-mail, o token do convite e o dado do paciente nunca vão para log, evento, erro ou URL.
+5. A versão de um termo e a evidência de um aceite nunca mudam; o aceite é da versão que a pessoa leu.
 
 ## Testes e especificação
 

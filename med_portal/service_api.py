@@ -32,13 +32,15 @@ from skeleton.service_api import (
     service_method,
 )
 
-from .models import Portal, PortalLink
+from .models import Portal, PortalLink, PortalTerm, PortalTermAcceptance, PortalTermVersion
 
 APP_LABEL = "med_portal"
 PORTAL_TABLE = "med_portal.portal"
 LIVE = (PortalLink.Status.INVITED, PortalLink.Status.ACTIVE)
 
-__all__ = ["LinkInfo", "PortalInfo", "PortalPatient", "PortalService"]
+__all__ = ["LinkInfo", "PendingTerm", "PortalInfo", "PortalPatient", "PortalService", "TermAcceptance", "TermInfo"]
+# The longest text of a term the clinic writes (a page of a consent form, with room to spare).
+TERM_BODY_LIMIT = 20000
 
 
 # --------------------------------------------------------------------------------------- DTOs
@@ -81,6 +83,46 @@ class PortalPatient:
     code: str
     display_name: str
     birth_date: date | None
+
+
+@dataclass(frozen=True, slots=True)
+class TermInfo:
+    """A term of the portal (#132) with the text of its current version; ``purpose_label`` is the registry's."""
+
+    sysid: UUID
+    purpose: str
+    purpose_label: str
+    title: str
+    body: str
+    version: int
+    is_active: bool
+    published_at: datetime
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class PendingTerm:
+    """A term a patient of the person has not accepted in its current version (#132)."""
+
+    term_id: UUID
+    patient_id: UUID
+    patient_name: str
+    title: str
+    version: int
+    body: str
+
+
+@dataclass(frozen=True, slots=True)
+class TermAcceptance:
+    """The evidence of an acceptance (#132): the version, the patient, when, and the consent of the registry."""
+
+    sysid: UUID
+    term_id: UUID
+    version: int
+    patient_id: UUID
+    accepted_at: datetime
+    digest: str
+    consent_id: UUID
 
 
 def portal_info(row: Portal, *, writable: bool) -> PortalInfo:
@@ -183,6 +225,56 @@ def _invitation_email(actor: Any, patient: Any, recipient: str) -> tuple[str, UU
             raise InvalidInput({"recipient": [gettext("O responsável não tem e-mail no cadastro. Complete-o antes.")]})
         return guardian.email, guardian_id
     raise InvalidInput({"recipient": [gettext("Responsável desconhecido.")]})
+
+
+def _digest(title: str, body: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(f"{title}\n\n{body}".encode()).hexdigest()
+
+
+def _term_text(title: object, body: object) -> tuple[str, str]:
+    errors: dict[str, list[str]] = {}
+    title = title.strip() if isinstance(title, str) else ""
+    body = body.replace("\r\n", "\n").strip() if isinstance(body, str) else ""
+    if not 1 <= len(title) <= 160:
+        errors["title"] = [gettext("Informe o título, com até 160 caracteres.")]
+    if not 1 <= len(body) <= TERM_BODY_LIMIT:
+        errors["body"] = [gettext("Escreva o texto do termo, com até 20.000 caracteres.")]
+    if errors:
+        raise InvalidInput(errors)
+    return title, body
+
+
+def _purposes(actor: Any) -> dict[str, str]:
+    from applications.med_patients.service_api import PatientService
+
+    return {item.code: str(item.label) for item in PatientService().consent_purposes(actor=actor)}
+
+
+def _current(term: PortalTerm) -> PortalTermVersion:
+    return PortalTermVersion.objects.get(term=term, number=term.current_version)
+
+
+def term_info(term: PortalTerm, labels: dict[str, str]) -> TermInfo:
+    version = _current(term)
+    return TermInfo(
+        term.pk,
+        term.purpose,
+        labels.get(term.purpose, term.purpose),
+        version.title,
+        version.body,
+        version.number,
+        term.is_active,
+        as_utc(version.created_at),
+        term.revision,
+    )
+
+
+def _terms(actor: Any, portal: Portal) -> Any:
+    from skeleton.access.policies import authorized_queryset
+
+    return authorized_queryset(PortalTerm, user=actor, action="read").filter(portal=portal)
 
 
 # ------------------------------------------------------------------------------------ admission
@@ -423,6 +515,188 @@ class PortalService(ServiceAPI):
         row.save(update_fields={"status", "revoked_at"})
         return link_info(row, _names(actor, patient).get(row.recipient_key, ""))
 
+    # ---------------------------------------------------------------- terms (#132)
+
+    @service_method(read_only=True, since="0.4.0")
+    def terms(self, *, actor: Any) -> tuple[TermInfo, ...]:
+        """The terms of the portal, by title, each with the text of its current version.
+
+        Autorização: leitura do portal.
+        Erros: NotFound sem portal legível.
+        Efeitos: nenhum.
+        """
+        portal = _portal(actor)
+        labels = _purposes(actor)
+        return tuple(term_info(row, labels) for row in _terms(actor, portal).order_by("title", "sysid"))
+
+    @service_method(read_only=False, since="0.4.0")
+    def create_term(self, *, actor: Any, purpose: str, title: str, body: str, idempotency_key: str) -> TermInfo:
+        """A term the portal asks the patient to accept, for one consent purpose of the registry; version 1.
+
+        Autorização: alteração no portal.
+        Erros: NotFound sem portal; Forbidden para quem só lê; InvalidInput para finalidade, título, texto
+        ou chave; Conflict("term_exists") quando a finalidade já tem termo.
+        Efeitos: grava o termo e a versão 1. A mesma chave devolve o mesmo termo.
+        """
+        portal = _portal(actor, write=True)
+        key = _key(idempotency_key)
+        labels = _purposes(actor)
+        if not isinstance(purpose, str) or purpose not in labels:
+            raise InvalidInput({"purpose": [gettext("Escolha uma finalidade de consentimento do cadastro.")]})
+        title, body = _term_text(title, body)
+        sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-portal:term:{portal.pk}:{key}")
+        existing = PortalTerm.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return term_info(existing, labels)
+        if PortalTerm.objects.filter(purpose=purpose).exists():
+            raise Conflict("term_exists")
+        term = PortalTerm(
+            sysid=sysid, organization_id=portal.organization_id, portal=portal, purpose=purpose, title=title
+        )
+        term.save()
+        PortalTermVersion(
+            organization_id=portal.organization_id,
+            term=term,
+            number=1,
+            title=title,
+            body=body,
+            digest=_digest(title, body),
+        ).save()
+        return term_info(term, labels)
+
+    @service_method(read_only=False, since="0.4.0")
+    def publish_term_version(
+        self, *, actor: Any, term_id: UUID, title: str, body: str, expected_revision: int
+    ) -> TermInfo:
+        """A new version of the term's text: every patient is asked to accept it again in the portal.
+
+        The same text as the current version changes nothing.
+        Autorização: alteração no portal.
+        Erros: NotFound para termo inexistente ou ilegível; Forbidden para quem só lê; InvalidInput para
+        título ou texto; Conflict("stale_revision").
+        Efeitos: grava a versão nova e a torna a atual.
+        """
+        portal = _portal(actor, write=True)
+        term = _terms(actor, portal).select_for_update().filter(pk=as_uuid(term_id, field="term_id")).first()
+        if term is None:
+            raise NotFound()
+        _check_revision(term, expected_revision)
+        title, body = _term_text(title, body)
+        labels = _purposes(actor)
+        if _current(term).digest == _digest(title, body):
+            return term_info(term, labels)
+        number = term.current_version + 1
+        PortalTermVersion(
+            organization_id=term.organization_id,
+            term=term,
+            number=number,
+            title=title,
+            body=body,
+            digest=_digest(title, body),
+        ).save()
+        term.current_version, term.title = number, title
+        term.save()
+        return term_info(term, labels)
+
+    @service_method(read_only=False, since="0.4.0")
+    def set_term_active(self, *, actor: Any, term_id: UUID, is_active: bool, expected_revision: int) -> TermInfo:
+        """Turn a term off (the portal stops asking for it) or on again; the acceptances stay.
+
+        Autorização: alteração no portal.
+        Erros: NotFound; Forbidden para quem só lê; InvalidInput; Conflict("stale_revision").
+        Efeitos: muda a situação do termo.
+        """
+        portal = _portal(actor, write=True)
+        term = _terms(actor, portal).select_for_update().filter(pk=as_uuid(term_id, field="term_id")).first()
+        if term is None:
+            raise NotFound()
+        if type(is_active) is not bool:
+            raise InvalidInput({"is_active": [gettext("Informe se o termo fica ativo.")]})
+        _check_revision(term, expected_revision)
+        if term.is_active != is_active:
+            term.is_active = is_active
+            term.save()
+        return term_info(term, _purposes(actor))
+
+    @service_method(read_only=True, since="0.4.0", allow_external=True)
+    def terms_to_accept(self, *, actor: Any) -> tuple[PendingTerm, ...]:
+        """The active terms each patient of the person has not accepted in the current version.
+
+        Autorização: só no portal, pela ligação desta app.
+        Erros: Forbidden fora do portal; NotFound sem acesso externo ativo.
+        Efeitos: nenhum.
+        """
+        from applications.med_patients.service_api import PatientService
+
+        patients = PatientService().portal_patients(actor=actor)
+        if not patients:
+            return ()
+        terms = list(PortalTerm.objects.filter(is_active=True).order_by("title", "sysid"))
+        versions = {(row.term_id, row.number): row for row in PortalTermVersion.objects.filter(term__in=terms)}
+        accepted = set(
+            PortalTermAcceptance.objects.filter(
+                patient_id__in=[item.sysid for item in patients],
+                version__in=[versions[(t.pk, t.current_version)] for t in terms],
+            ).values_list("version__term_id", "patient_id")
+        )
+        return tuple(
+            PendingTerm(term.pk, patient.sysid, patient.display_name, version.title, version.number, version.body)
+            for patient in patients
+            for term in terms
+            if (term.pk, patient.sysid) not in accepted
+            for version in (versions[(term.pk, term.current_version)],)
+        )
+
+    @service_method(read_only=False, since="0.4.0", allow_external=True)
+    def accept_term(self, *, actor: Any, term_id: UUID, patient_id: UUID, version: int) -> TermAcceptance:
+        """Accept, for a patient of the person, the version of the term the page showed; the registry records the consent.
+
+        ``version`` is the one the person read: a term changed since then is refused, so nobody
+        accepts a text they did not see. Accepting again returns the same evidence.
+        Autorização: só no portal, pela ligação desta app.
+        Erros: Forbidden fora do portal; NotFound para termo inativo, inexistente ou paciente não ligado;
+        Conflict("term_changed"); os conflitos do cadastro ("anonymized", "processing_restricted").
+        Efeitos: grava a evidência do aceite e o consentimento do cadastro (``collected_via="portal"``).
+        """
+        from applications.med_patients.service_api import PatientService
+        from skeleton.service_api.external import ExternalAccessService
+
+        pk = as_uuid(patient_id, field="patient_id")
+        if pk not in {item.sysid for item in PatientService().portal_patients(actor=actor)}:
+            raise NotFound()
+        term = (
+            PortalTerm.objects.select_for_update().filter(pk=as_uuid(term_id, field="term_id"), is_active=True).first()
+        )
+        if term is None:
+            raise NotFound()
+        if type(version) is not int or version != term.current_version:
+            raise Conflict("term_changed")
+        current = _current(term)
+        existing = PortalTermAcceptance.objects.filter(version=current, patient_id=pk).first()
+        if existing is not None:
+            return _acceptance(existing, term)
+        access = ExternalAccessService().me(actor=actor)
+        row = PortalTermAcceptance(
+            organization_id=term.organization_id,
+            version=current,
+            patient_id=pk,
+            access_id=access.sysid,
+            user_id=actor.pk,
+            digest=current.digest,
+            accepted_at=timezone.now(),
+            consent_id=uuid.uuid4(),
+        )
+        consent = PatientService().grant_consent_in_portal(
+            actor=actor,
+            patient_id=pk,
+            purpose=term.purpose,
+            term_version=str(current.number),
+            evidence_note=gettext("Aceite no Portal do paciente, registro %(record)s.") % {"record": row.sysid},
+        )
+        row.consent_id = consent.sysid
+        row.save()
+        return _acceptance(row, term)
+
     # ---------------------------------------------------------------- inside the portal
 
     @service_method(read_only=True, since="0.4.0", allow_external=True)
@@ -439,3 +713,9 @@ class PortalService(ServiceAPI):
             PortalPatient(row.sysid, row.code, row.display_name, row.birth_date)
             for row in PatientService().portal_patients(actor=actor)
         )
+
+
+def _acceptance(row: PortalTermAcceptance, term: PortalTerm) -> TermAcceptance:
+    return TermAcceptance(
+        row.pk, term.pk, row.version.number, row.patient_id, as_utc(row.accepted_at), row.digest, row.consent_id
+    )

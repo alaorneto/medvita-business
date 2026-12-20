@@ -77,3 +77,65 @@ class PortalLink(OrganizationRecord):
         ]
         indexes = [models.Index(fields=("organization", "access_id", "status"), name="med_portal_link_access")]
         ordering = ("created_at", "sysid")
+
+
+class PortalTerm(OrganizationRecord):
+    """A term the clinic asks the patient to accept in the portal (#132), for one consent purpose of the registry.
+
+    The text lives in its versions; ``current_version`` is the one the portal shows. A new version
+    asks every patient to accept again. A term is turned off, never deleted.
+    """
+
+    portal = models.ForeignKey(Portal, on_delete=models.PROTECT, related_name="+")
+    purpose = models.CharField(max_length=80)
+    title = models.CharField(max_length=160)
+    current_version = models.PositiveIntegerField(default=1)
+    is_active = models.BooleanField(default=True)
+    immutable_fields = ("portal_id", "purpose")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(fields=("organization", "purpose"), name="med_portal_one_term_per_purpose"),
+        ]
+        ordering = ("title", "sysid")
+
+
+class PortalTermVersion(OrganizationRecord):
+    """One version of a term's text: it never changes; ``digest`` is the SHA-256 of the title and the text."""
+
+    term = models.ForeignKey(PortalTerm, on_delete=models.PROTECT, related_name="+")
+    number = models.PositiveIntegerField()
+    title = models.CharField(max_length=160)
+    body = models.TextField()
+    digest = models.CharField(max_length=64)
+    immutable_fields = ("term_id", "number", "title", "body", "digest")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(fields=("term", "number"), name="med_portal_term_version_number"),
+        ]
+        ordering = ("term", "number")
+
+
+class PortalTermAcceptance(OrganizationRecord):
+    """The evidence of one acceptance in the portal (#132): which version, for which patient, by whom and when.
+
+    ``access_id`` and ``user_id`` are the core's external access and account of the person who
+    accepted (the patient or a legal representative); ``digest`` repeats the version's, so the
+    evidence names the exact text. ``consent_id`` is the consent the registry recorded. It never changes.
+    """
+
+    version = models.ForeignKey(PortalTermVersion, on_delete=models.PROTECT, related_name="+")
+    patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
+    access_id = models.UUIDField()
+    user_id = models.UUIDField()
+    digest = models.CharField(max_length=64)
+    accepted_at = models.DateTimeField()
+    consent_id = models.UUIDField()
+    immutable_fields = ("version_id", "patient_id", "access_id", "user_id", "digest", "accepted_at", "consent_id")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(fields=("version", "patient"), name="med_portal_one_acceptance"),
+        ]
+        ordering = ("accepted_at", "sysid")

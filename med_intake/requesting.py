@@ -146,6 +146,14 @@ def on_appointment_cancelled(envelope: Any) -> None:
     cancel_for_appointment(envelope.record_sysid)
 
 
+def on_form_answered(envelope: Any) -> None:
+    """``med_intake.form_answered``: the link of a request answered in the portal (#47) is revoked here, in system context."""
+    row = IntakeRequest.objects.select_for_update().filter(pk=envelope.record_sysid).first()
+    if row is not None and row.link_id is not None:
+        revoke(row)
+        row.save()
+
+
 def on_appointment_rescheduled(envelope: Any) -> None:
     """``med_scheduling.appointment_rescheduled``: the link keeps working until the new start."""
     move_deadline(envelope.record_sysid)

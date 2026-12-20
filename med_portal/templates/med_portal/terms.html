@@ -1,0 +1,14 @@
+{% extends "med_patients/settings_base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Termos do portal" %} · {% translate "Configuração" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Configuração" %}</p><h1>{% translate "Termos do portal" %}</h1><p class="page-description">{% translate "Os termos e consentimentos que o paciente lê e aceita no portal. O aceite fica registrado no cadastro do paciente, com a versão do texto, a data e a hora." %}</p></div></div>
+{% if not_set_up %}<section class="card max-w-3xl"><p>{% translate "O Portal do paciente ainda não foi configurado nesta organização." %}</p></section>
+{% else %}
+<section class="mb-8" aria-labelledby="terms-heading"><h2 id="terms-heading" class="mb-2">{% translate "Termos" %}</h2>
+<div class="table-scroll table-stack"><table><caption class="sr-only">{% translate "Termos do portal" %}</caption>
+<thead><tr><th scope="col">{% translate "Termo" %}</th><th scope="col" class="col-num">{% translate "Versão" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col">{% translate "Ação" %}</th></tr></thead>
+<tbody>{% for row in terms %}<tr><td data-label="{% translate "Termo" %}"><span class="cell-primary">{{ row.title }}</span><span class="cell-secondary">{{ row.purpose_label }}</span></td><td class="col-num" data-label="{% translate "Versão" %}">{{ row.version }}</td><td data-label="{% translate "Situação" %}">{% if row.is_active %}{{ "active"|status_badge }}{% else %}{{ "inactive"|status_badge }}{% endif %}</td><td data-label="{% translate "Ação" %}"><a class="btn btn-secondary" href="{% url 'med_portal:term' organization_id row.sysid %}">{% translate "Abrir" %}<span class="sr-only"> {{ row.title }}</span></a></td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum termo.") %}{% endfor %}</tbody></table></div></section>
+{% if form and has_purposes %}<section aria-labelledby="new-term-heading"><h2 id="new-term-heading" class="mb-2">{% translate "Novo termo" %}</h2>
+<form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="nonce" value="{{ nonce }}">{% include "skeleton/web/components/form-errors.html" %}{% include "med_portal/_fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Publicar no portal" %}</button></div></form></section>{% endif %}
+{% endif %}
+{% endblock %}

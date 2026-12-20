@@ -118,6 +118,7 @@
       ],
       "module": "applications.med_intake.service_api"
     },
+    "portal_urls": "applications.med_intake.portal_urls",
     "urls": "applications.med_intake.urls"
   },
   "version": "0.3.0"
