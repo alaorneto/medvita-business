@@ -1,0 +1,6 @@
+{% load i18n %}<h2 class="mt-4 mb-2">{% translate "Como ligar a conta do Mercado Pago" %}</h2>
+<ol class="list-decimal ps-5 space-y-1">
+<li>{% translate "No painel do Mercado Pago da clínica, em Suas integrações, crie uma aplicação de pagamentos online com Checkout Pro." %}</li>
+<li>{% translate "Em Webhooks, no modo de produção, salve este endereço com o evento Pagamentos:" %} <code translate="no" class="break-all">{{ webhook_url }}</code></li>
+<li>{% translate "Grave em Configurações › Aplicativos › Pagamento online o access token de produção da aplicação e a assinatura secreta do webhook. Os dois ficam cifrados e nunca aparecem de novo." %}</li>
+</ol>

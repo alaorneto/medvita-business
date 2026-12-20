@@ -165,6 +165,10 @@ path = "med_prescription/manifest.json"
 search = '"version": "{current}"'
 
 [[versioning.files]]
+path = "med_online_payments/manifest.json"
+search = '"version": "{current}"'
+
+[[versioning.files]]
 path = "med_intake/manifest.json"
 search = '"version": "{current}"'
 

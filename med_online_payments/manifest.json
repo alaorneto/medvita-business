@@ -1,0 +1,121 @@
+{
+  "app_config": "applications.med_online_payments.apps.MedOnlinePaymentsConfig",
+  "app_id": "io.medvita.online_payments",
+  "app_label": "med_online_payments",
+  "compatibility": {
+    "django": ">=6.1,<6.2",
+    "python": ">=3.12,<3.15",
+    "skeleton": ">=0.34.0,<0.35.0"
+  },
+  "conflicts": {},
+  "dependencies": {
+    "io.medvita.finance": ">=0.22.0,<0.23.0",
+    "io.medvita.patients": ">=0.22.0,<0.23.0"
+  },
+  "description": "Link de pagamento da conta por Pix ou cartão na conta da própria clínica no Mercado Pago, registrado no caixa quando o provedor confirma.",
+  "files": [],
+  "kind": "app",
+  "lifecycle": {
+    "backup": true,
+    "data_retention": "retain",
+    "maintenance": true
+  },
+  "manifest_version": 2,
+  "migrations": {
+    "from_versions": ">=0.0.0",
+    "labels": [
+      "med_online_payments"
+    ],
+    "leaves": [
+      "0002_record_infrastructure"
+    ]
+  },
+  "name": "Pagamento online",
+  "package_name": "med_online_payments",
+  "publisher": "katua-tech",
+  "python_dependencies": [],
+  "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_finance.finance",
+        "table_permissions": [
+          {
+            "table_key": "med_online_payments.paymentaccount",
+            "actions": [
+              "read",
+              "update"
+            ]
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.reception",
+        "table_permissions": [
+          {
+            "table_key": "med_online_payments.paymentaccount",
+            "actions": [
+              "read",
+              "update"
+            ]
+          }
+        ]
+      }
+    ],
+    "administration": {
+      "configuration_sections": [],
+      "screens": [
+        {
+          "id": "settings",
+          "kind": "custom",
+          "label": "Pagamento online",
+          "order": 30,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_online_payments:settings"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
+    },
+    "configuration_fields": [],
+    "default_enabled": false,
+    "documentation_root": "docs",
+    "inbound_webhooks": [
+      {
+        "code": "mercadopago",
+        "label": "Pagamentos do Mercado Pago"
+      }
+    ],
+    "model_ui": [],
+    "navigation": [],
+    "outbound_hosts": [
+      "api.mercadopago.com"
+    ],
+    "secret_fields": [
+      {
+        "name": "mercadopago_access_token",
+        "label": "Access token do Mercado Pago",
+        "help_text": "O access token de produção da aplicação da clínica no Mercado Pago (Suas integrações › Credenciais de produção). Fica cifrado e nunca aparece de novo."
+      },
+      {
+        "name": "mercadopago_webhook_secret",
+        "label": "Assinatura secreta do webhook do Mercado Pago",
+        "help_text": "A assinatura secreta que o Mercado Pago mostra ao salvar o webhook da aplicação da clínica. Fica cifrada e nunca aparece de novo."
+      }
+    ],
+    "service_api": {
+      "classes": [
+        "OnlinePaymentsService"
+      ],
+      "module": "applications.med_online_payments.service_api"
+    },
+    "urls": "applications.med_online_payments.urls"
+  },
+  "version": "0.3.0"
+}

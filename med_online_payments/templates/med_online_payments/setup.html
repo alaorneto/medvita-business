@@ -1,0 +1,7 @@
+{% extends "med_patients/setup_step.html" %}{% load i18n %}{% block title %}{% translate "Pagamento online" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
+{% block heading %}{% translate "Pagamento online" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "Liga a conta da clínica no Mercado Pago: a recepção gera, na página da conta, o link de Pix ou cartão, e o pagamento entra no caixa quando o Mercado Pago confirma." %}</p>{% endblock %}
+{% block body %}{% if done %}<section class="card max-w-3xl mb-6"><p>{% translate "O Pagamento online está configurado." %}</p>{% include "med_online_payments/_connect.html" %}</section>
+{% else %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "med_online_payments/_fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
+{% include "med_patients/_setup_actions.html" %}
+{% endblock %}
