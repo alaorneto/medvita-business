@@ -2,6 +2,21 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.3.0](https://github.com/alaorneto/medvita-business/compare/v0.2.0...v0.3.0) — 2026-12-20
+
+### ⚠ Mudanças incompatíveis
+
+- move to Skeleton v0.34 and Medvita Core v0.21, notify the patient on the preferred channel (PR [#186](https://github.com/alaorneto/medvita-business/pull/186)) — `!` em e20f6d9: move to Skeleton v0.34.0 and Medvita Core v0.21.0; BREAKING CHANGE em e20f6d9: the Business apps no longer install next to Skeleton; `!` em título do PR: move to Skeleton v0.34 and Medvita Core v0.21, notify the patient on the preferred channel; label `breaking-change`; As apps passam a exigir o núcleo >=0.34 e o Medvita Core >=0.21, e o banco passa a precisar do pg_trgm no public: quem está nas versões anteriores precisa atualizar antes. Traz também funcionalidades novas, sem quebrar as chamadas existentes: os avisos de outras apps pelo WhatsApp na Mensagens (tipo med_messages.notice e register_notice_sender) e o link da receita pelo canal preferido. O motivo de não envio channel_not_email de SharedLink.reason dá lugar a no_sender e send_failed.
+
+### Funcionalidades
+
+- Entregar pelo WhatsApp os avisos que outras apps pedem ao Medvita Core ([#184](https://github.com/alaorneto/medvita-business/issues/184)) — PR [#186](https://github.com/alaorneto/medvita-business/pull/186)
+- Enviar o link da receita pelo canal preferido do paciente ([#183](https://github.com/alaorneto/medvita-business/issues/183)) — PR [#186](https://github.com/alaorneto/medvita-business/pull/186)
+
+### Manutenção
+
+- Subir o núcleo para a v0.34.0 e o Medvita Core para a v0.21.0 ([#182](https://github.com/alaorneto/medvita-business/issues/182)) — PR [#186](https://github.com/alaorneto/medvita-business/pull/186)
+
 ## [0.2.0](https://github.com/alaorneto/medvita-business/compare/v0.1.0...v0.2.0) — 2026-12-17
 
 ### ⚠ Mudanças incompatíveis
