@@ -2,7 +2,7 @@
 
 ## 1. A identidade do paciente no portal (#45)
 
-Situação: **proposta** em 20/12/2026, para a aceitação do responsável pelo produto antes do código.
+Situação: **aceita** pelo responsável pelo produto em 20/12/2026.
 
 ### Context
 
@@ -55,10 +55,10 @@ O paciente não é membro da organização, e o Portal do paciente (#44) é o pr
 - **O que #45 mostra:** a página do portal lista os pacientes da pessoa (nome, código e data de nascimento, por `portal_patients`). As outras páginas vêm nas issues próprias, sempre por métodos `allow_external` que partem do resolver.
 - **Base legal (LGPD):** execução de contrato (art. 7º, V) para o acesso; os dados de saúde que as próximas issues mostrarem seguem a base da app dona deles. A ligação guarda só identificadores e datas, e o e-mail fica no cadastro e no convite do núcleo. A ligação revogada é guardada como histórico, com o prazo do prontuário enquanto o paciente tiver um.
 - **Fora:**
-  - convite por telefone: pede verificação por SMS ou WhatsApp no aceite do núcleo; é uma issue no Skeleton, quando for prioridade;
-  - autoinscrição: o núcleo não oferece;
-  - responsável sem a marca de representante legal;
-  - aviso ao paciente fora do e-mail do núcleo.
+  - convite por telefone: pede verificação do número no aceite do núcleo (alaorneto/skeleton#1422), e a app o usa em #191;
+  - autoinscrição: o núcleo não oferece (alaorneto/skeleton#1423); a app a usa em #192;
+  - responsável sem a marca de representante legal: só com a autorização do paciente, em #193;
+  - aviso ao paciente fora do e-mail do núcleo: as novidades do portal pelo `send_notice` do Medvita Core, em #194.
 
 ### Consequences
 
