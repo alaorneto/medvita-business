@@ -14,15 +14,15 @@ medvita-business/     <- raiz do repositório git; não é pacote Python
 
 Duas coisas vêm de fora, nunca por cópia de código:
 
-- **O núcleo (Skeleton)** entra no virtualenv pelos wheels anexados à release `SKELETON_REF` de `.github/workflows/ci.yml` (hoje `v0.33.0`): o do núcleo e o da biblioteca de protocolo (`skeleton-protocol`, fora do PyPI), conferidos contra o `SHA256SUMS` da release.
-- **As apps do Medvita Core** (Pacientes, Agenda médica, Prontuário, Financeiro) vêm de um checkout da tag `MEDVITA_CORE_REF` do mesmo arquivo (hoje `v0.19.0`) e entram como apps de desenvolvimento, como no CI.
+- **O núcleo (Skeleton)** entra no virtualenv pelos wheels anexados à release `SKELETON_REF` de `.github/workflows/ci.yml` (hoje `v0.34.0`): o do núcleo e o da biblioteca de protocolo (`skeleton-protocol`, fora do PyPI), conferidos contra o `SHA256SUMS` da release.
+- **As apps do Medvita Core** (Pacientes, Agenda médica, Prontuário, Financeiro) vêm de um checkout da tag `MEDVITA_CORE_REF` do mesmo arquivo (hoje `v0.21.0`) e entram como apps de desenvolvimento, como no CI.
 - **As bibliotecas que uma app leva no pacote** (`python_dependencies` do `manifest.json`, hoje só o pyHanko da Assinatura digital) vêm do PyPI pelo `tools/app_wheels.py`, que baixa cada wheel pelo nome exato do arquivo e confere o SHA-256 do manifesto: os testes rodam com os mesmos bytes do pacote.
 
 ```bash
 uv venv --python 3.14 .venv
 . .venv/Scripts/activate        # no Linux e no macOS: . .venv/bin/activate
 bash tools/install_core.sh pytest==9.2.0 pytest-django==4.14.0 pytest-xdist==3.8.0 ruff==0.17.4
-git clone --depth 1 --branch v0.19.0 https://github.com/alaorneto/medvita-core var/medvita-core
+git clone --depth 1 --branch v0.21.0 https://github.com/alaorneto/medvita-core var/medvita-core
 ```
 
 Depois, os wheels das apps (de novo sempre que um `manifest.json` mudar a lista):
@@ -70,7 +70,9 @@ SKELETON_TEST_OWNER_PASSWORD=<senha do owner> SKELETON_TEST_RUNTIME_PASSWORD=<se
 python -m skeleton.testing.database provision --database med_skeleton_test --workers 4
 ```
 
-Sem PostgreSQL instalado, `python tools/dev_postgres.py start --workers 4`, na pasta de um clone do Skeleton, sobe um servidor descartável (sem Docker) com `local_skeleton_test` e um banco por worker; `python tools/dev_postgres.py env` mostra as URLs a copiar para o `.env`.
+Desde o Skeleton 0.34 o bootstrap instala a extensão `pg_trgm` no schema `public`: o servidor precisa dos módulos contrib, e um banco de teste provisionado antes precisa ser provisionado de novo.
+
+Sem PostgreSQL instalado, `python tools/dev_postgres.py start --workers 4`, na pasta de um clone do Skeleton, sobe um servidor descartável (sem Docker) com `local_skeleton_test` e um banco por worker; `python tools/dev_postgres.py env` mostra as URLs a copiar para o `.env`. Se o PostgreSQL embutido vier sem `pg_trgm`, defina `SKELETON_TEST_POSTGRES_BIN` com o diretório de binários de uma instalação completa antes de criar o servidor.
 
 A fixture `skeleton_db` escolhe o banco do worker (`<base>_gwN_skeleton_test`), migra o schema uma vez por execução (o primeiro worker migra e os outros leem o `pg_dump` dele) e, antes de cada teste, o recria a partir desse `pg_dump`. Sem `pg_dump`, ou com `MED_TEST_SCHEMA_TEMPLATE=0`, cada teste migra do zero. A fixture `clinic` monta duas organizações (A e B) com os perfis da suíte e as quatro apps do Medvita Core ativas; `clinic.activate("<label>")` ativa uma app daqui nas duas.
 

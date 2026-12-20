@@ -4,7 +4,8 @@
 - ``pyHanko`` and what the core does not install go in the app's package as exact pure wheels (#168);
   ``lxml``, ``certifi`` and ``idna``, which pyHanko asks for, come from the core like ``cryptography``.
 - ``qrcode``, with which pyHanko draws the QR code of the verification (#178, #98), comes from the core
-  too: ``django-skeleton`` requires ``django-allauth[mfa]``, and its ``mfa`` extra requires ``qrcode``.
+  too: ``django-skeleton`` requires it since v0.34.0, for the apps' QR code of a link
+  (alaorneto/skeleton#1410), and also through ``django-allauth[mfa]``, whose ``mfa`` extra requires it.
 """
 
 from __future__ import annotations
@@ -119,9 +120,9 @@ def test_without_the_core_bringing_it_the_qrcode_test_fails(monkeypatch):
     requires = importlib.metadata.requires
 
     def without_qrcode(name):
-        # A core whose login no longer brings qrcode (allauth without it): pyHanko still asks for it.
+        # A core that no longer brings qrcode, by itself or by its login (allauth): pyHanko still asks for it.
         items = requires(name) or []
-        if canonicalize_name(name) != "django-allauth":
+        if canonicalize_name(name) not in ("django-skeleton", "django-allauth"):
             return items
         return [item for item in items if Requirement(item).name != "qrcode"]
 
