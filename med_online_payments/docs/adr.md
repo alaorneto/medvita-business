@@ -167,7 +167,7 @@ São issues no Medvita Core, antes de #114 e #117:
 
 ## 2. Credenciais da própria aplicação da clínica, sem OAuth (#114)
 
-Situação: **proposta** em 20/12/2026, emenda da decisão 1 na parte "Credenciais"; espera a confirmação do responsável pelo produto no PR do epic #112.
+Situação: **aceita** pelo responsável pelo produto em 20/12/2026. Emenda a decisão 1 na parte "Credenciais".
 
 ### Context
 
