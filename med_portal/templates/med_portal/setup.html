@@ -1,0 +1,7 @@
+{% extends "med_patients/setup_step.html" %}{% load i18n %}{% block title %}{% translate "Portal do paciente" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
+{% block heading %}{% translate "Portal do paciente" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "O paciente entra no portal da clínica por convite, enviado ao e-mail do cadastro, e vê só o que é dele. A recepção convida na página do paciente." %}</p>{% endblock %}
+{% block body %}{% if done %}<section class="card max-w-3xl mb-6"><p>{% translate "O Portal do paciente está configurado." %}</p><p class="cell-secondary mt-2">{% translate "O portal da organização precisa estar ligado em Administração › Pessoas externas, por quem gerencia pessoas externas." %}</p></section>
+{% else %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "med_portal/_fields.html" %}<p class="cell-secondary mt-2">{% translate "Depois, ligue o portal da organização em Administração › Pessoas externas." %}</p><div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
+{% include "med_patients/_setup_actions.html" %}
+{% endblock %}

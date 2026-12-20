@@ -1,0 +1,7 @@
+{% extends "skeleton/portal/base.html" %}{% load i18n %}
+{% block title %}{% translate "Portal do paciente" %} · {% firstof organization_brand.display_name site_name %}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Portal do paciente" %}</p><h1>{% firstof organization_brand.display_name _("Portal do paciente") %}</h1><p class="page-description">{% translate "Os pacientes que a clínica ligou ao seu acesso." %}</p></div></div>
+{% if patients %}<ul class="grid gap-3 sm:grid-cols-2">{% for patient in patients %}<li class="card"><p class="cell-primary">{{ patient.display_name }}</p><p class="cell-secondary">{% translate "Código" %} {{ patient.code }}{% if patient.birth_date %} · {% blocktranslate with day=patient.birth_date|date:"d/m/Y" %}nascimento em {{ day }}{% endblocktranslate %}{% endif %}</p></li>{% endfor %}</ul>
+{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum paciente ligado ao seu acesso.") hint=_("Peça à clínica um novo convite.") %}{% endif %}
+{% endblock %}
