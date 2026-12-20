@@ -179,26 +179,6 @@ class Clinic:
                 add_group_member(user=admin, data={"group": group, "membership": membership})
         return user
 
-    def shared_person(self, key: str, groups: tuple[str, ...]) -> Any:
-        """A new person, member of A and of B, in the same profile groups of both (``groups`` by key).
-
-        For the tests of a slot contribution: one person who sees it in A and, with a subject of B,
-        in B (the people of each side belong to one organization only). The same as Medvita Core's.
-        """
-        from skeleton.access.models import AccessGroup
-        from skeleton.access.services import add_group_member
-        from skeleton.testing.people import add_member, make_person
-        from skeleton.testing.service_api import acting_as
-
-        person = make_person(email=f"{key}@both.example.test")
-        for side in (self.a, self.b):
-            membership = add_member(organization=side.organization, user=person)
-            with acting_as(side.admin, side.organization, source="fixture:clinic-groups") as admin:
-                for group_key in groups:
-                    group = AccessGroup.objects.get(pk=side.groups[group_key])
-                    add_group_member(user=admin, data={"group": group, "membership": membership})
-        return person
-
 
 def _identity(email: str) -> Any:
     from allauth.account.models import EmailAddress

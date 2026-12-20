@@ -28,6 +28,8 @@ from .service_api import IntakeService, QuestionInput
 
 READER_PROFILES = ("med_patients.reception", "med_patients.physician", "med_patients.health_professional")
 CONFLICTS = {
+    "processing_restricted": gettext_lazy("O tratamento dos dados deste paciente está restrito. O cadastro não muda."),
+    "anonymized": gettext_lazy("Paciente anonimizado. O cadastro é somente leitura."),
     "stale_revision": gettext_lazy("O formulário mudou desde que a página abriu. Atualize a página e tente de novo."),
     "form_exists": gettext_lazy("Já existe um formulário com este nome."),
     "nothing_to_publish": gettext_lazy("Nada mudou desde a última versão publicada."),
@@ -729,4 +731,94 @@ def send(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> H
             "token": str(uuid.uuid4()),
         },
         status=status,
+    )
+
+
+@never_cache
+@require_GET
+@clinic_page()
+def pending(request, organization_id, patient_id=None):
+    try:
+        rows = _service().pending(actor=request.user, patient_id=patient_id)
+    except (Forbidden, NotFound):
+        raise Http404 from None
+    return render(
+        request, "med_intake/review.html", {"organization_id": organization_id, "pending": rows, "queue": True}
+    )
+
+
+@never_cache
+@clinic_page()
+def registration(request, organization_id, request_id):
+    try:
+        if request.method == "POST":
+            op = request.POST.get("op")
+            selected = tuple(request.POST.getlist("selected"))
+            if op not in ("apply", "dismiss") or (op == "apply" and not selected):
+                raise InvalidInput({"selected": [gettext("Escolha o que aplicar ou dispense a revisão.")]})
+            _service().review_registration(
+                actor=request.user,
+                request_id=request_id,
+                expected_revision=_revision(request),
+                coverage_token=request.POST.get("coverage", ""),
+                selected=selected if op == "apply" else (),
+            )
+            messages.success(request, gettext("Cadastro revisado."))
+            return redirect("med_intake:pending", organization_id)
+        review = _service().registration(actor=request.user, request_id=request_id)
+    except (Forbidden, NotFound):
+        raise Http404 from None
+    except (InvalidInput, Conflict) as exc:
+        if isinstance(exc, Conflict) and exc.code == "stale_revision":
+            messages.error(
+                request, gettext("O cadastro mudou desde que a página abriu. Confira os dados antes de aplicar.")
+            )
+        else:
+            messages.error(request, _errors(exc) if isinstance(exc, InvalidInput) else _conflict(exc))
+        return redirect("med_intake:pending", organization_id)
+    return render(request, "med_intake/review.html", {"organization_id": organization_id, "review": review})
+
+
+@never_cache
+@clinic_page()
+def clinical(request, organization_id, patient_id, chart_id=None, encounter_id=None):
+    try:
+        if request.method == "POST" and encounter_id:
+            _service().import_answer(
+                actor=request.user,
+                encounter_id=encounter_id,
+                request_id=request.POST.get("answer"),
+                selected=tuple(request.POST.getlist("selected")),
+            )
+            return redirect("med_records:encounter_edit", organization_id, encounter_id)
+        from django.urls import NoReverseMatch, reverse
+
+        patients = PatientService()
+        header = patients.header(actor=request.user, patient_id=patient_id)
+        tabs = []
+        for tab in patients.page_tabs(actor=request.user, patient_id=patient_id):
+            try:
+                url = reverse(tab.url_name, args=(organization_id, patient_id))
+            except NoReverseMatch:
+                continue
+            tabs.append(
+                {"url": url, "current": tab.url_name == "med_intake:clinical", "icon": tab.icon, "label": tab.label}
+            )
+        answers = _service().clinical_answers(actor=request.user, patient_id=patient_id, encounter_id=encounter_id)
+    except (Forbidden, NotFound):
+        raise Http404 from None
+    except (InvalidInput, Conflict) as exc:
+        messages.error(request, _errors(exc) if isinstance(exc, InvalidInput) else _conflict(exc))
+        return redirect("med_intake:clinical", organization_id, patient_id)
+    return render(
+        request,
+        "med_intake/review.html",
+        {
+            "organization_id": organization_id,
+            "answers": answers,
+            "encounter_id": encounter_id,
+            "patient": header,
+            "patient_header": header,
+            "tabs": tabs,
+        },
     )

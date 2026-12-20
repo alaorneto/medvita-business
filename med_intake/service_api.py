@@ -30,7 +30,7 @@ from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound, Se
 
 from . import definition as spec
 from . import requesting, services
-from .models import AppointmentTypeForm, IntakeCenter, IntakeForm, IntakeFormVersion, IntakeRequest
+from .models import AppointmentTypeForm, IntakeAnswer, IntakeCenter, IntakeForm, IntakeFormVersion, IntakeRequest
 
 APP_LABEL = "med_intake"
 CENTER_TABLE = "med_intake.intakecenter"
@@ -39,6 +39,11 @@ _KEY = re.compile(r"^[A-Za-z0-9:._-]{1,200}$")
 
 __all__ = [
     "CenterInfo",
+    "ReviewField",
+    "PendingReview",
+    "RegistrationReview",
+    "ClinicalReview",
+    "ClinicalItem",
     "FormDetail",
     "FormInfo",
     "IntakeService",
@@ -261,6 +266,162 @@ def type_form_info(row: AppointmentTypeForm) -> TypeFormInfo:
 # ------------------------------------------------------------------------------------ helpers
 
 
+@dataclass(frozen=True, slots=True)
+class PendingReview:
+    sysid: UUID
+    patient_name: str
+    form_name: str
+    answered_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewField:
+    code: str
+    label: str
+    current: str
+    informed: str
+    changed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class RegistrationReview:
+    request_id: UUID
+    patient_name: str
+    revision: int
+    coverage_token: str
+    fields: tuple[ReviewField, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ClinicalItem:
+    key: str
+    description: str
+    duplicate: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ClinicalReview:
+    request_id: UUID
+    title: str
+    answered_at: datetime
+    text: str
+    items: tuple[ClinicalItem, ...]
+    imported: bool
+
+
+def _answered(actor, request_id, *, lock=False):
+    rows = _rows(IntakeRequest, actor).filter(pk=as_uuid(request_id, field="request_id"), answered_at__isnull=False)
+    if lock:
+        rows = rows.select_for_update(of=("self",))
+    row = rows.select_related("version").first()
+    if row is None:
+        raise NotFound()
+    return row
+
+
+def _answer(actor, row):
+    answer = _rows(IntakeAnswer, actor).filter(request_id=row.pk).first()
+    if answer is None:
+        raise NotFound()
+    return answer
+
+
+def _patient(actor, patient_id):
+    from applications.med_patients.service_api import PatientService
+
+    patient = PatientService().get(actor=actor, patient_id=patient_id)
+    if not patient.writable:
+        raise NotFound()
+    return patient
+
+
+def _registration(actor, row):
+    from applications.med_patients.service_api import PatientService
+
+    if not row.registry_pending:
+        raise NotFound()
+    patient = _patient(actor, row.patient_id)
+    if patient.processing_restricted:
+        raise Conflict("processing_restricted")
+    if patient.anonymized_at:
+        raise Conflict("anonymized")
+    answers = _answer(actor, row).answers
+    cards = PatientService().coverages(actor=actor, patient_id=row.patient_id)
+    # Never replace an unrelated plan. Match the card first, then an unambiguous insurer.
+    questions = [
+        q for _, q in spec.questions(row.version.definition) if q["destination"].startswith(("patient.", "coverage."))
+    ]
+    data = {q["destination"]: answers.get(q["key"], "") for q in questions}
+    insurer = data.get("coverage.insurer_name", "").casefold()
+    matches = [c for c in cards if c.insurer_name.casefold() == insurer]
+    exact = [c for c in matches if c.card_number == data.get("coverage.card_number")]
+    candidates = exact or matches
+    card = candidates[0] if len(candidates) == 1 else None
+    fields = []
+    for q in questions:
+        code = q["destination"]
+        group, name = code.split(".")
+        current = str(getattr(patient if group == "patient" else card, name, "") or "")
+        value = data[code]
+        fields.append(ReviewField(code, q["label"], current, value, bool(value and value != current)))
+    token = f"{card.sysid}:{card.revision}" if card else ""
+    return RegistrationReview(row.pk, patient.display_name, patient.revision, token, tuple(fields)), card
+
+
+def _draft(actor, encounter_id):
+    from applications.med_records.service_api import RecordsService
+
+    encounter = RecordsService().encounter(actor=actor, encounter_id=encounter_id)
+    if encounter.header.signed or encounter.header.author_id != actor.pk or not encounter.writable:
+        raise NotFound()
+    return encounter
+
+
+def _clinical(actor, row, chart_id, encounter_id):
+    from applications.med_records.service_api import RecordsService
+
+    from .public import answer_text
+
+    records = RecordsService()
+    answer = _answer(actor, row)
+    records.record_read(
+        actor=actor,
+        chart_id=chart_id,
+        target_app=APP_LABEL,
+        target_table="med_intake.intakeanswer",
+        target_id=answer.pk,
+    )
+    sections = []
+    items = []
+    raw = {}
+    for section in row.version.definition["sections"]:
+        lines = []
+        for q in section["questions"]:
+            dest = q["destination"]
+            value = answer.answers.get(q["key"])
+            if dest.startswith(("patient.", "coverage.")) or value in (None, "", []):
+                continue
+            lines.append(f"{q['label']}: {answer_text(q, value)}")
+            if dest.startswith("records."):
+                allergy = dest == "records.allergies"
+                existing = (
+                    {a.substance.casefold() for a in records.allergies(actor=actor, chart_id=chart_id)}
+                    if allergy
+                    else {m.name.casefold() for m in records.medications(actor=actor, chart_id=chart_id)}
+                )
+                for n, item in enumerate(value):
+                    key = f"{q['key']}-{n}"
+                    raw[key] = (allergy, item)
+                    name = item["substance" if allergy else "name"].casefold()
+                    items.append(ClinicalItem(key, answer_text(q, [item]), name in existing))
+                    existing.add(name)
+        if lines:
+            sections.append("\n".join([section["title"], *lines]))
+    return ClinicalReview(
+        row.pk, row.version.name, row.answered_at, "\n\n".join(sections), tuple(items), str(encounter_id) in row.imports
+    ), raw
+
+
 def _key(value: object) -> str:
     if not isinstance(value, str) or not _KEY.match(value):
         raise InvalidInput({"idempotency_key": [gettext("Use uma chave de 1 a 200 letras, números ou :._-.")]})
@@ -401,6 +562,15 @@ class IntakeService(ServiceAPI):
     """The clinic's pre-visit forms: a draft for each, frozen in a new version at each publication."""
 
     app_label = APP_LABEL
+    # Optional integration discovered through the public service registry after startup.
+    link_messages = (
+        (
+            "med_intake.invitation",
+            "Pré-consulta",
+            "Antes da consulta, responda ao formulário da clínica: {link}",
+            "med_patients.contact",
+        ),
+    )
 
     # ---------------------------------------------------------------- center
 
@@ -793,6 +963,9 @@ class IntakeService(ServiceAPI):
             days_before=days,
         )
         _save_unique(row, "type_linked")
+        from .jobs import start
+
+        start(actor, center)
         return type_form_info(row)
 
     @service_method(read_only=False, since="0.1.0")
@@ -823,6 +996,10 @@ class IntakeService(ServiceAPI):
         form = row.form if pk == row.form_id and not is_active else _published_form(actor, pk)
         row.form, row.days_before, row.is_active = form, _days(days_before), is_active
         row.save()
+        if is_active:
+            from .jobs import start
+
+            start(actor, row.center)
         return type_form_info(row)
 
     # ------------------------------------------------------------------------- requests (#173)
@@ -940,6 +1117,173 @@ class IntakeService(ServiceAPI):
         row.status, row.failed_attempts, row.deadline = IntakeRequest.Status.PENDING, 0, appointment.starts_at
         issued = requesting.issue(actor, row)
         return IssuedRequest(request_info(row), issued.url or issued.path, issued.expires_at)
+
+    @service_method(read_only=True, since="0.1.0")
+    def pending(self, *, actor: Any, patient_id: UUID | None = None) -> tuple[PendingReview, ...]:
+        """List registrations awaiting review.
+        Autorização: leitura da central e alteração no cadastro.
+        Erros: NotFound sem central.
+        Efeitos: nenhum.
+        """
+        _center(actor)
+        from applications.med_patients.service_api import PatientService
+
+        rows = (
+            _rows(IntakeRequest, actor)
+            .filter(registry_pending=True)
+            .select_related("version")
+            .only("patient_id", "answered_at", "version__name")
+        )
+        if patient_id is not None:
+            rows = rows.filter(patient_id=as_uuid(patient_id, field="patient_id"))
+        result = []
+        patients = {}
+        service = PatientService()
+        for row in rows.order_by("answered_at"):
+            if row.patient_id not in patients:
+                try:
+                    header = service.header(actor=actor, patient_id=row.patient_id)
+                    patients[row.patient_id] = header.display_name if header.writable else None
+                except NotFound:
+                    patients[row.patient_id] = None
+            if name := patients[row.patient_id]:
+                result.append(PendingReview(row.pk, name, row.version.name, row.answered_at))
+        return tuple(result)
+
+    @service_method(read_only=True, since="0.1.0")
+    def registration(self, *, actor: Any, request_id: UUID) -> RegistrationReview:
+        """Compare only the registration fields.
+        Autorização: leitura da central e alteração no cadastro.
+        Erros: NotFound, Conflict para tratamento restrito ou anonimização.
+        Efeitos: nenhum.
+        """
+        return _registration(actor, _answered(actor, request_id))[0]
+
+    @service_method(read_only=False, since="0.1.0")
+    def review_registration(
+        self, *, actor: Any, request_id: UUID, expected_revision: int, coverage_token: str, selected: tuple[str, ...]
+    ) -> None:
+        """Apply the selected differences, or dismiss the review.
+        Autorização: leitura da central e alteração no cadastro.
+        Erros: NotFound, InvalidInput, Conflict por revisão ou restrição.
+        Efeitos: alterações pelo Core e decisão no pedido.
+        """
+        from dataclasses import fields
+        from datetime import date
+
+        from applications.med_patients.service_api import CoverageInput, PatientService
+
+        row = _answered(actor, request_id, lock=True)
+        review, card = _registration(actor, row)
+        if review.revision != expected_revision or review.coverage_token != coverage_token:
+            raise Conflict("stale_revision")
+        changes = {f.code: f.informed for f in review.fields if f.changed}
+        if not set(selected) <= changes.keys():
+            raise InvalidInput({"selected": [gettext("Escolha apenas campos alterados.")]})
+        if selected:
+            patients = PatientService()
+            patients.update(
+                actor=actor,
+                patient_id=row.patient_id,
+                expected_revision=expected_revision,
+                changes=tuple((k.split(".")[1], changes[k]) for k in selected if k.startswith("patient.")),
+            )
+            values = {k.split(".")[1]: changes[k] for k in selected if k.startswith("coverage.")}
+            if values:
+                if "valid_until" in values:
+                    values["valid_until"] = date.fromisoformat(values["valid_until"])
+                if card:
+                    data = {f.name: getattr(card, f.name) for f in fields(CoverageInput)}
+                    patients.update_coverage(
+                        actor=actor,
+                        coverage_id=card.sysid,
+                        data=CoverageInput(**(data | values)),
+                        expected_revision=card.revision,
+                    )
+                else:
+                    if not {"insurer_name", "card_number"} <= values.keys():
+                        raise InvalidInput({"selected": [gettext("Selecione o convênio e o número da carteirinha.")]})
+                    patients.add_coverage(
+                        actor=actor,
+                        patient_id=row.patient_id,
+                        data=CoverageInput(**values),
+                        idempotency_key=f"intake-{row.pk}",
+                    )
+        row.registry_pending = False
+        row.registry_review = {"by": str(actor.pk), "fields": list(selected)}
+        row.status = IntakeRequest.Status.REGISTRY_REVIEWED
+        row.save()
+
+    @service_method(read_only=True, since="0.1.0")
+    def clinical_answers(
+        self, *, actor: Any, patient_id: UUID, encounter_id: UUID | None = None
+    ) -> tuple[ClinicalReview, ...]:
+        """Read answered forms on the patient tab or in the author's draft.
+        Autorização: leitura da central e do arquivo clínico.
+        Erros: NotFound sem prontuário ou rascunho próprio.
+        Efeitos: registra cada leitura no prontuário.
+        """
+        from applications.med_records.service_api import RecordsService
+
+        patient = as_uuid(patient_id, field="patient_id")
+        _center(actor)
+        if encounter_id:
+            header = _draft(actor, encounter_id).header
+            if header.patient_id != patient:
+                raise NotFound()
+            chart_id = header.chart_id
+        else:
+            charts = RecordsService().charts_for_patient(actor=actor, patient_id=patient)
+            if not charts:
+                raise NotFound()
+            chart_id = charts[0].sysid
+        rows = (
+            _rows(IntakeRequest, actor)
+            .filter(patient_id=patient, answered_at__isnull=False)
+            .select_related("version")
+            .order_by("-answered_at")
+        )
+        return tuple(review for row in rows if (review := _clinical(actor, row, chart_id, encounter_id)[0]).text)
+
+    @service_method(read_only=False, since="0.1.0")
+    def import_answer(
+        self, *, actor: Any, encounter_id: UUID, request_id: UUID, selected: tuple[str, ...] = ()
+    ) -> None:
+        """Import one answer once per draft and add only the accepted items.
+        Autorização: autor com alteração no arquivo e leitura da central.
+        Erros: NotFound, InvalidInput, Conflict por revisão ou assinatura.
+        Efeitos: leitura auditada, seção editável, itens aceitos e revisão.
+        """
+        from applications.med_records.service_api import RecordsService
+
+        row = _answered(actor, request_id, lock=True)
+        encounter = _draft(actor, encounter_id)
+        head = encounter.header
+        if head.patient_id != row.patient_id:
+            raise NotFound()
+        if str(head.sysid) in row.imports:
+            return
+        review, items = _clinical(actor, row, head.chart_id, head.sysid)
+        if not review.text or not set(selected) <= items.keys():
+            raise InvalidInput({"selected": [gettext("Confira as respostas selecionadas.")]})
+        records = RecordsService()
+        code = "med_intake.answers"
+        position = 1 + max((s.position for s in encounter.sections if s.section_type == code), default=-1)
+        records.save_section(
+            actor=actor,
+            encounter_id=head.sysid,
+            section_type=code,
+            position=position,
+            text=review.text,
+            expected_revision=head.revision,
+        )
+        for key in dict.fromkeys(selected):
+            allergy, values = items[key]
+            add = records.add_allergy if allergy else records.add_medication
+            add(actor=actor, chart_id=head.chart_id, idempotency_key=f"intake-{row.pk}-{key}", **values)
+        row.imports[str(head.sysid)] = {"by": str(actor.pk), "items": list(selected)}
+        row.status = IntakeRequest.Status.RECORD_REVIEWED
+        row.save()
 
 
 def request_info(row: IntakeRequest) -> RequestInfo:

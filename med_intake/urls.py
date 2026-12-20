@@ -4,6 +4,11 @@ from . import views
 
 app_name = "med_intake"
 urlpatterns = [
+    path("reviews/", views.pending, name="pending"),
+    path("reviews/<uuid:patient_id>/", views.pending, name="patient_pending"),
+    path("registration/<uuid:request_id>/", views.registration, name="registration"),
+    path("patients/<uuid:patient_id>/", views.clinical, name="clinical"),
+    path("patients/<uuid:patient_id>/<uuid:chart_id>/<uuid:encounter_id>/", views.clinical, name="import"),
     # The step "Pré-consulta" of the clinic setup assistant.
     path("setup/", views.setup, name="setup"),
     # Configurações › Pré-consulta (#172): the forms, their versions and the form of each appointment type.

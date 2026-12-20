@@ -29,6 +29,9 @@ class IntakeCenter(SecuredRecord):
     """The pre-visit forms of the organization: one center per organization, made by the setup."""
 
     name = models.CharField(max_length=120)
+    automation = models.UUIDField(null=True, blank=True)
+    scan_requested = models.BooleanField(default=False)
+    scanned_on = models.DateField(null=True, blank=True)
 
     class Meta(SecuredRecord.Meta):
         ordering = ("created_at", "sysid")
@@ -129,6 +132,9 @@ class IntakeRequest(OrganizationRecord):
     # The patient's answers before sending, by question key; read only by the public page.
     draft = models.JSONField(default=dict, blank=True)
     answered_at = models.DateTimeField(null=True, blank=True)
+    registry_pending = models.BooleanField(default=False)
+    registry_review = models.JSONField(default=dict, blank=True)
+    imports = models.JSONField(default=dict, blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)
     immutable_fields = ("center_id", "appointment_id", "patient_id", "form_id", "version_id")
 

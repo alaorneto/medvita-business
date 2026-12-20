@@ -22,7 +22,7 @@ from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 
 from . import forms, services
 from .models import Message
-from .service_api import MessagesService
+from .service_api import MessagesService, kind_label
 
 TAB_CODE = "med_messages.history"
 READER_PROFILES = ("med_patients.reception", "med_patients.physician", "med_patients.health_professional")
@@ -60,7 +60,7 @@ def _tabs(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> list
 def _row(item: Any) -> dict[str, Any]:
     labels = dict(Message.Status.choices)
     return {
-        "kind": services.KINDS.get(item.kind, item.kind),
+        "kind": kind_label(item.kind),
         "channel": services.CHANNELS.get(item.channel, ""),
         "status": item.status,
         "status_label": labels.get(item.status, item.status),
@@ -195,7 +195,7 @@ def _settings_context(request: HttpRequest, organization_id: UUID, **forms_given
     return {
         "organization_id": organization_id,
         "center": center,
-        "templates": [{"row": row, "kind": services.KINDS.get(row.kind, row.kind)} for row in templates],
+        "templates": [{"row": row, "kind": kind_label(row.kind)} for row in templates],
         "rules": [
             {
                 "row": row,

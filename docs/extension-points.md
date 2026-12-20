@@ -58,3 +58,7 @@ O contrato de cada superfície se fecha na `docs/spec.md` e na `docs/service-api
 | Assistente (`med_assistant`) | Rascunho de seções para o médico revisar; nada é gravado no prontuário sem a assinatura do médico | #50 |
 
 Toda superfície nova de uma app daqui entra nesta tabela no PR que a cria. O `service_api.py`, o manifesto e as migrations de cada app já são superfícies públicas em `[[versioning.public_surfaces]]` de `.github/dev-workflow.toml`: remover um deles pede versão *major* (*minor* em 0.x).
+
+### Mensagens opcionais
+
+A integração da Pré-consulta usa o catálogo público `service_registry()` e a declaração `link_messages` da classe de serviço. O catálogo resolve as classes depois da inicialização. Somente com Mensagens ativa a Pré-consulta pede o envio. O contrato dos tipos, dos modelos e das tentativas fica em `med_messages/docs/service-api.md`.

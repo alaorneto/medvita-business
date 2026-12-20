@@ -394,7 +394,7 @@ def test_the_send_page_is_a_missing_page_for_another_organization_and_finance(re
 @pytest.fixture
 def both(ready):
     """A person of reception in A and in B, for the slot contract."""
-    return ready.clinic.shared_person("intake-slots", ("reception",))
+    return ready.clinic.shared_person("intake-slots", "reception")
 
 
 def subject(ready, organization, *, asked: bool):

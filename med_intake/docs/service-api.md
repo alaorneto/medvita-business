@@ -60,3 +60,17 @@ Os erros de campo vêm em `InvalidInput` com o nome do campo da tela: `name`, `d
 ## Histórico de versões
 
 - 0.1.0: primeira versão (epic #170).
+
+## Revisão das respostas
+
+Todos os métodos recebem `actor` por nome. As consultas exigem leitura da central na organização atual.
+
+| Método | Resultado e autorização |
+|---|---|
+| `pending(patient_id=None)` | Pedidos com dados de cadastro pendentes para quem pode alterar o paciente. |
+| `registration(request_id)` | `RegistrationReview` com campos de cadastro, revisão do paciente e identificador de versão do convênio. |
+| `review_registration(request_id, expected_revision, coverage_token, selected)` | Aplica os códigos escolhidos pelo serviço de Pacientes. Tupla vazia dispensa. Recusa revisão antiga, restrição e anonimização. |
+| `clinical_answers(patient_id, encounter_id=None)` | Respostas clínicas de quem lê o prontuário, com `record_read` por resposta. Se informado, o atendimento precisa ser rascunho próprio do paciente. |
+| `import_answer(encounter_id, request_id, selected=())` | Grava a seção `med_intake.answers` uma vez por rascunho e resposta. A tupla indica as chaves dos itens aceitos nas listas clínicas. |
+
+A guarda da resposta e das revisões usa `med_intake.answers` em `register_retention_guard`. A automação consome marcação e remarcação e usa os jobs `med_intake.scan` (ator) e `med_intake.deliver` (sistema). O registro público de serviços permite descobrir Mensagens quando ativa. A declaração `IntakeService.link_messages` oferece o tipo `med_intake.invitation`.

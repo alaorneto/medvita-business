@@ -45,6 +45,9 @@ HISTORY_LIMIT = 100
 _KEY = re.compile(r"^[A-Za-z0-9:._-]{1,200}$")
 
 __all__ = [
+    "LinkMessage",
+    "register_link_message",
+    "kind_label",
     "CampaignInfo",
     "CenterInfo",
     "MessageInfo",
@@ -231,6 +234,103 @@ def rule_info(row: ReminderRule) -> ReminderRuleInfo:
 # ------------------------------------------------------------------------------------ helpers
 
 
+@dataclass(frozen=True, slots=True)
+class LinkMessage:
+    code: str
+    label: str
+    default_template: str
+    purpose: str
+
+
+_LINKS: dict[str, LinkMessage] = {}
+
+
+def _link_owner():
+    """Use the first application outside the service dispatcher, never a caller-supplied label."""
+    import inspect
+
+    from django.apps import apps
+
+    frame = inspect.currentframe()
+    try:
+        while frame:
+            module = frame.f_globals.get("__name__", "")
+            if module != __name__ and not module.startswith(("skeleton.service_api.", "contextlib", "functools")):
+                config = apps.get_containing_app_config(module)
+                return config.label if config else None
+            frame = frame.f_back
+    finally:
+        del frame
+    return None
+
+
+def register_link_message(message: LinkMessage) -> LinkMessage:
+    """Register the caller's own kind at application startup."""
+    return _register(message, _link_owner())
+
+
+def _register(message, caller):
+    if (
+        not isinstance(message, LinkMessage)
+        or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", message.code)
+        or len(message.code) > 60
+    ):
+        raise ValueError("Invalid link message code")
+    owner = message.code.split(".")[0]
+    if owner != caller or owner == APP_LABEL:
+        raise ValueError("Foreign link message")
+    if message.code in _LINKS and _LINKS[message.code] != message:
+        raise ValueError("Duplicate link message")
+    if (
+        not message.label.strip()
+        or len(message.label) > 120
+        or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", message.purpose)
+        or len(message.purpose) > 80
+    ):
+        raise ValueError("Invalid link message")
+    markers = services.template_fields(message.default_template)
+    if len(message.default_template) > 1000 or "link" not in markers or "descadastro" in markers:
+        raise ValueError("Invalid link template")
+    _LINKS[message.code] = message
+    return message
+
+
+def _link_template(center, kind):
+    message = _LINKS[kind]
+    return MessageTemplate(
+        sysid=uuid.uuid5(center.pk, kind),
+        organization_id=center.organization_id,
+        center=center,
+        kind=kind,
+        name=message.label,
+        body=message.default_template,
+        whatsapp_template=kind.replace(".", "_"),
+    )
+
+
+def _active_links():
+    from django.apps import apps
+
+    from skeleton.service_api.registry import service_registry
+    from skeleton.system.applications import application_state
+
+    for providers in service_registry().values():
+        for provider in providers:
+            for spec in getattr(provider, "link_messages", ()):
+                config = apps.get_containing_app_config(provider.__module__)
+                if config and config.label == provider.app_label:
+                    _register(LinkMessage(*spec), config.label)
+    return {kind for kind in _LINKS if application_state(kind.split(".")[0])["effective"]}
+
+
+def kind_label(kind: str) -> str:
+    if kind in services.KINDS:
+        return str(services.KINDS[kind])
+    if kind not in _LINKS:
+        _active_links()
+    return _LINKS[kind].label if kind in _LINKS else gettext("Mensagem com link")
+
+
 def _key(value: object) -> str:
     if not isinstance(value, str) or not _KEY.match(value):
         raise InvalidInput({"idempotency_key": [gettext("Use uma chave de 1 a 200 letras, números ou :._-.")]})
@@ -292,6 +392,8 @@ def _fill_template(row: MessageTemplate, *, name: object, body: object, whatsapp
             )
             errors["body"] = [text]
         else:
+            if row.kind in _LINKS and "link" not in fields:
+                errors["body"] = [gettext("Inclua o marcador {link}.")]
             problem = services.kind_error(row.kind, fields)
             if problem:
                 errors["body"] = [
@@ -438,6 +540,97 @@ class MessagesService(ServiceAPI):
     # ---------------------------------------------------------------- messages
 
     @service_method(read_only=False, since="0.1.0", allow_system=True)
+    def send_link(
+        self,
+        *,
+        actor: Any,
+        patient_id: UUID,
+        kind: str,
+        url: str,
+        expires_at: datetime,
+        source_ref: UUID,
+        idempotency_key: str,
+        appointment_id: UUID | None = None,
+    ) -> MessageInfo:
+        """Send from the source job. The URL lives only in this call.
+        Autorização: sistema, tipo da app chamadora ativa e consentimento da finalidade.
+        Erros: Forbidden, InvalidInput, Conflict sem central ou na falha transitória.
+        Efeitos: mensagem, consumo e envio pelo provedor com a chave da origem.
+        """
+        from urllib.parse import urlsplit
+
+        from django.utils import timezone
+
+        from . import reminders
+
+        _system_only(actor)
+        if not isinstance(kind, str) or kind not in _active_links() or _link_owner() != kind.split(".")[0]:
+            raise Forbidden()
+        patient = as_uuid(patient_id, field="patient_id")
+        source = as_uuid(source_ref, field="source_ref")
+        center = MessageCenter.objects.select_for_update().first()
+        if not center:
+            raise Conflict("not_set_up")
+        key = str(uuid.uuid5(center.pk, kind + ":" + _key(idempotency_key)))
+        existing = Message.objects.filter(idempotency_key=key).first()
+        if existing:
+            if existing.patient_id != patient or existing.subject_id != source or existing.kind != kind:
+                raise Conflict("idempotency_mismatch")
+            return message_info(existing)
+        try:
+            parsed = urlsplit(url)
+            valid = (
+                parsed.scheme == "https"
+                and parsed.hostname
+                and parsed.username is None
+                and parsed.password is None
+                and not any(c.isspace() for c in url)
+            )
+        except (ValueError, TypeError):
+            valid = False
+        if (
+            not valid
+            or not isinstance(expires_at, datetime)
+            or timezone.is_naive(expires_at)
+            or expires_at <= timezone.now()
+        ):
+            raise InvalidInput({"url": [gettext("Informe um link seguro e válido.")]})
+        template = MessageTemplate.objects.filter(center=center, kind=kind).first()
+        if template is None:
+            template = _link_template(center, kind)
+            template.save()
+        values = {"link": url}
+        if set(services.template_fields(template.body)) - {"link"}:
+            notice = reminders._notice(appointment_id) if appointment_id else None
+            if not notice or notice.patient_id != patient:
+                raise InvalidInput({"appointment_id": [gettext("Informe a consulta do paciente.")]})
+            values.update(services.notice_values(notice))
+        purpose = _LINKS[kind].purpose
+        status, channel, reason = services.decision(_contact(patient, purpose))
+        row = Message(
+            sysid=uuid.uuid5(center.pk, key),
+            organization_id=center.organization_id,
+            center=center,
+            patient_id=patient,
+            kind=kind,
+            purpose=purpose,
+            channel=channel,
+            status=status,
+            reason=reason,
+            subject_id=source,
+            idempotency_key=key,
+            template=template,
+        )
+        row.save()
+        if status == Message.Status.QUEUED:
+            if not reminders._count(row):
+                reminders._close(row, Message.Status.BLOCKED, "quota_exceeded", counted=False)
+            else:
+                reminders.send(row.pk, link_values=values)
+                row.refresh_from_db()
+        return message_info(row)
+
+    @service_method(read_only=False, since="0.1.0", allow_system=True)
     def queue(
         self,
         *,
@@ -567,7 +760,14 @@ class MessagesService(ServiceAPI):
         Efeitos: nenhum.
         """
         center = _center(actor)
-        return tuple(template_info(row) for row in MessageTemplate.objects.filter(center=center))
+        active = _active_links()
+        rows = [
+            row
+            for row in MessageTemplate.objects.filter(center=center)
+            if row.kind in services.KINDS or row.kind in active
+        ]
+        rows.extend(_link_template(center, k) for k in sorted(active - {row.kind for row in rows}))
+        return tuple(template_info(row) for row in rows)
 
     @service_method(read_only=False, since="0.1.0")
     def create_template(
@@ -608,7 +808,13 @@ class MessagesService(ServiceAPI):
         Efeitos: grava o modelo.
         """
         center = _center(actor, write=True)
-        row = MessageTemplate.objects.filter(center=center, pk=as_uuid(template_id, field="template_id")).first()
+        pk = as_uuid(template_id, field="template_id")
+        active = _active_links()
+        row = MessageTemplate.objects.filter(center=center, pk=pk).first()
+        if row is not None and row.kind not in services.KINDS and row.kind not in active:
+            raise NotFound()
+        if row is None:
+            row = next((_link_template(center, k) for k in active if uuid.uuid5(center.pk, k) == pk), None)
         if row is None:
             raise NotFound()
         _revision(row, expected_revision)

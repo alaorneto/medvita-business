@@ -84,7 +84,7 @@ class MedIntakeConfig(AppConfig):
                     "cancelled_at",
                 ),
                 write_fields=(),
-                sensitive_fields=("draft", "birth_check"),
+                sensitive_fields=("draft", "birth_check", "registry_review", "imports"),
                 access_parent="center",
             )
         )

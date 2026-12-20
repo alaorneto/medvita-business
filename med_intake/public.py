@@ -215,12 +215,12 @@ def _summary(definition: dict[str, Any], answers: dict[str, Any]) -> list[dict[s
         for question in section["questions"]:
             if not answering.shown(question, answers):
                 continue
-            rows.append((question["label"], _text(question, answers.get(question["key"]))))
+            rows.append((question["label"], answer_text(question, answers.get(question["key"]))))
         result.append({"key": section["key"], "title": section["title"], "rows": rows})
     return result
 
 
-def _text(question: dict[str, Any], value: Any) -> str:
+def answer_text(question: dict[str, Any], value: Any) -> str:
     if value in (None, "", []):
         return gettext("Não respondida")
     kind = question["type"]
@@ -398,6 +398,10 @@ def _submit(
     # No member answers: the seal names the patient, the person who sent the answers.
     sealed.apply_seal(actor_id=row.patient_id, digest=digest(payload), at=now)
     sealed.save()
+    row.registry_pending = any(
+        q["destination"].startswith(("patient.", "coverage.")) and answers.get(q["key"])
+        for _, q in spec.questions(definition)
+    )
     requesting.revoke_later(row)
     row.status, row.answered_at, row.draft = IntakeRequest.Status.ANSWERED, now, {}
     row.save()

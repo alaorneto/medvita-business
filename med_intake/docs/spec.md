@@ -71,7 +71,11 @@ Sem leitura da central, nada existe (`NotFound`); outra organização nunca vê 
 - **Painel "Pré-consulta"** na consulta (#173): cada pedido com a situação, nunca a resposta.
 - **Página pública** (#173): data de nascimento, seções, revisão e "Respostas enviadas", sobre a entrada do núcleo, com o aviso de privacidade.
 
-A app ainda não tem entrada no trilho: a área **Atendimento** recebe a Pré-consulta com a revisão (#174).
+**Atendimento › Pré-consulta** lista os cadastros a revisar, com aviso também no cabeçalho do paciente. Quem pode alterar o cadastro compara o valor atual ao informado e escolhe as mudanças. Campos vazios não apagam informações. Para convênio, a comparação procura o número da carteirinha na mesma operadora ou o único convênio dessa operadora. Um novo convênio exige operadora e carteirinha. Dispensar encerra a revisão sem alterar o cadastro. Uma alteração concorrente exige nova leitura.
+
+Na aba **Pré-consulta** do paciente, quem lê o arquivo clínico consulta as respostas clínicas. Cada leitura passa pela trilha do prontuário. No rascunho do autor, **Importar pré-consulta** permite selecionar alergias e medicamentos individualmente, com aviso de repetição. **Levar ao atendimento** cria uma seção editável por resposta. Repetir preserva a edição do profissional. As duas revisões são independentes. A situação mostra a última e o pedido conserva as decisões anteriores.
+
+**Automação.** Ao ativar um vínculo, a administração autoriza o processamento das agendas que pode ler. O núcleo revalida o vínculo do membro a cada execução. A varredura diária usa o calendário do consultório. Marcar ou remarcar sinaliza uma nova verificação no próximo ciclo, normalmente em até um minuto mais o tempo de fila. O pedido é único por formulário e consulta. Sem Mensagens, a recepção usa **Gerar novo link**. Com Mensagens, o job de envio confere novamente o pedido e a consulta. Se o responsável perder acesso, outro administrador precisa salvar novamente o vínculo para retomar a automação.
 
 ## Acceptance
 

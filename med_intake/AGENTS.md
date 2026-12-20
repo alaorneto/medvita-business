@@ -31,3 +31,8 @@ Formulários de pré-consulta da clínica, respondidos pelo paciente antes da co
 
 - Testes: `python -m pytest med_intake/tests -q -n auto` a partir da raiz, com o ambiente de `docs/development.md`. `test_definition.py` e `test_answering.py` rodam sem banco; `tests/scenario.py` monta as duas organizações com agenda e o formulário "Curta".
 - Especificação em `docs/spec.md`, decisões em `docs/adr.md` e contrato em `docs/service-api.md`.
+
+## Revisões e envio
+
+- A revisão de cadastro só expõe destinos `patient.*` e `coverage.*`. Leitura clínica exige prontuário legível e `record_read`. A resposta selada nunca recebe a decisão do revisor.
+- O consumidor de agenda apenas sinaliza o trabalho. O job com o ator da configuração revalida permissões antes de pedir o formulário. O job de sistema de envio recebe só o identificador do pedido.

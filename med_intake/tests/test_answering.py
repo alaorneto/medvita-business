@@ -188,7 +188,7 @@ def test_a_section_never_needs_more_fields_than_the_core_hands_a_page():
 
 def test_the_review_reads_a_list_row_in_the_columns_order():
     """The database hands a row back with its keys in an order of its own (JSONB: the shorter first)."""
-    from ..public import _text
+    from ..public import answer_text as _text
 
     rows = [{"reaction": "Urticária", "substance": "Dipirona"}, {"reaction": "", "substance": "Látex"}]
     assert _text({"type": "allergy_list"}, rows) == "Dipirona — Urticária; Látex"
