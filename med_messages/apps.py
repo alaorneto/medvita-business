@@ -81,6 +81,7 @@ class MedMessagesConfig(AppConfig):
                     "last_error",
                     "campaign",
                 ),
+                sensitive_fields=("notice_text", "notice_digest"),
                 access_parent="center",
             )
         )

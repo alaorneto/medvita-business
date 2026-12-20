@@ -6,6 +6,9 @@ what it is (``kind``) and its situation, never the phone, the e-mail or the fill
 is read from Medvita Core when the message is decided and again when it is sent (``docs/spec.md``).
 The templates and the reminder rules of each schedule (#88) derive from the center too, and so do the
 campaigns (#129), whose messages are decided by the app's own marketing consent.
+
+A clinic's notice (#184) is the one message that keeps its text: another app's words, which may hold
+an access link. It stays ciphered (``AppSecretField``) only until the send, and is wiped after it.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ from django.db.models import Q
 from django.utils.translation import gettext_lazy
 
 from skeleton.common.models import OrganizationRecord, SecuredRecord
+from skeleton.service_api.app_secrets import AppSecretField
 
 
 class MessageCenter(SecuredRecord):
@@ -196,6 +200,10 @@ class Message(OrganizationRecord):
     waitlist_entry_id = models.UUIDField(null=True, blank=True)
     # The campaign a marketing message belongs to (#129).
     campaign = models.ForeignKey(Campaign, on_delete=models.PROTECT, related_name="+", null=True, blank=True)
+    # A clinic's notice (#184): the text another app asked for, ciphered and wiped after the send, and
+    # its SHA-256, which tells a repeated request from another text under the same key.
+    notice_text = AppSecretField(blank=True, default="")
+    notice_digest = models.CharField(max_length=64, blank=True)
     immutable_fields = (
         "center_id",
         "patient_id",

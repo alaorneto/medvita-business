@@ -287,7 +287,7 @@ def _fill_template(row: MessageTemplate, *, name: object, body: object, whatsapp
                 str(error),
                 gettext(
                     "Use só os marcadores {data}, {hora}, {local}, {profissional}, {telefone} e {link}; "
-                    "numa campanha, {descadastro}."
+                    "numa campanha, {descadastro}; no aviso da clínica, {aviso}."
                 ),
             )
             errors["body"] = [text]
@@ -302,6 +302,10 @@ def _fill_template(row: MessageTemplate, *, name: object, body: object, whatsapp
                             "Toda campanha leva {descadastro}, o link para não receber mais mensagens como esta."
                         ),
                         "unsubscribe_outside": gettext("{descadastro} é só das campanhas."),
+                        "notice_fields": gettext(
+                            "O aviso da clínica leva só {aviso}, o texto que o outro aplicativo pede."
+                        ),
+                        "notice_outside": gettext("{aviso} é só do aviso da clínica."),
                     }[problem]
                 ]
     if not isinstance(whatsapp_template, str) or not _WHATSAPP_TEMPLATE.match(whatsapp_template):
@@ -461,8 +465,14 @@ class MessagesService(ServiceAPI):
         """
         _system_only(actor)
         _key(idempotency_key)
-        if not isinstance(kind, str) or kind not in services.KINDS or services.category_of(kind) != "utility":
-            # A campaign (#129) goes only by ``schedule_campaign``, with the marketing consent.
+        if (
+            not isinstance(kind, str)
+            or kind not in services.KINDS
+            or services.category_of(kind) != "utility"
+            or kind == services.NOTICE_KIND
+        ):
+            # A campaign (#129) goes only by ``schedule_campaign``, with the marketing consent; a clinic's
+            # notice (#184) only by ``PatientService.send_notice`` of Medvita Core, with its text.
             raise InvalidInput({"kind": [gettext("Tipo de mensagem desconhecido.")]})
         patient = as_uuid(patient_id, field="patient_id")
         subject = as_uuid(subject_id, field="subject_id") if subject_id is not None else None

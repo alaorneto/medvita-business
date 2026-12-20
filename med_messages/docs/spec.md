@@ -105,10 +105,21 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 
 Nada é apagado fisicamente.
 
+**Avisos de outras apps (#184).** O Medvita Core v0.20.0 deixa uma app avisar o paciente sem conhecer quem entrega (`PatientService.send_notice`, alaorneto/medvita-core#409). A Mensagens se registra como quem entrega pelo WhatsApp (`register_notice_sender("whatsapp", ...)`):
+
+- **O pedido.** O Medvita Core confere o contato e o consentimento da finalidade e chama a Mensagens na transação de quem pede, com o paciente, a finalidade, o texto e uma chave opaca. A Mensagens não sabe que app pediu, e quem pede não sabe da Mensagens.
+- **A mensagem.** O aviso vira uma `Message` do tipo "Aviso da clínica" (`med_messages.notice`, utilidade), com o modelo do tipo. O modelo tem só o marcador `{aviso}`, e `{aviso}` não entra em outro tipo. O "Aviso padrão" vai como `medvita_aviso_clinica` no WhatsApp, e a clínica aprova esse modelo na Meta como os outros. Uma central criada antes da #184 cria o modelo em Modelos.
+- **O texto.** É a única mensagem que guarda o texto, porque ele é de outra app e pode levar um link de acesso. Ele fica cifrado (`AppSecretField`, com o keyring de segredos das apps da implantação) só até a mensagem sair da fila, enviada, falha ou cancelada, e então é apagado. Ele nunca aparece em página, log, evento ou auditoria. No WhatsApp, as quebras de linha viram espaço, como a Meta exige numa variável, e o texto tem até 900 caracteres.
+- **O contato.** O destino que o Medvita Core passa não é guardado: o envio lê o contato de novo, como em toda mensagem.
+- **A chave.** A mesma chave com o mesmo texto é `duplicate`. Com outro texto, é `Conflict("idempotency_mismatch")`. O SHA-256 do texto fica na mensagem (`notice_digest`, em `sensitive_fields`) para essa conferência.
+- **Sem entrega.** Sem central, sem o modelo do tipo, sem cota no plano ou com o texto longo demais, nada é gravado, e o Medvita Core responde `Unavailable` a quem pediu, que mostra o link. Com a Mensagens desativada, o Medvita Core responde `no_sender`.
+- A fila, as novas tentativas, a situação no histórico, a entrega da Meta e o consumo no medidor de utilidade são os das outras mensagens. `queue` recusa o tipo: o aviso só entra pelo `send_notice`.
+
 **Pontos de extensão.**
 
 - Encaixe `med_patients.tabs`: a aba "Mensagens" (`med_messages.history_tab`, ordem 60, depois das abas do cadastro).
 - Encaixe `med_scheduling.appointment_panels`: o painel "Mensagens" da consulta (`med_messages.appointment_panel`, ordem 60, #92).
+- `register_notice_sender("whatsapp")` do Medvita Core (#184): os avisos que outras apps pedem pelo `send_notice`.
 - `register_setup_step("med_messages.center", ordem 60)` e `register_patient_data_provider("med_messages.messages")`, com a contagem por situação no relatório do titular.
 - Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, os links públicos `med_messages.answer` e `med_messages.offer`, o consumidor `med_messages.offer_on_cancelled`, o job `med_messages.offer_next`, o link `med_messages.survey`, o consumidor `med_messages.survey_on_completed`, o consumidor `med_messages.notice_on_return` (#128), a finalidade de consentimento `med_messages.marketing`, o job `med_messages.campaign_run`, o link `med_messages.unsubscribe` e a entrada "Campanhas" do trilho, em Relacionamento (#129), o webhook `med_messages.whatsapp` e o job `med_messages.whatsapp_status` (#92), as telas "Pesquisa de satisfação" e "Uso das mensagens" e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, os escopos `answer`, `offer` e `survey` e a tela de administração "Mensagens".
 
@@ -137,6 +148,11 @@ Nada é apagado fisicamente.
   - Com a opção da agenda ligada, o cancelamento oferece o horário ao primeiro da lista; com ela desligada, nada sai.
   - Sem resposta na janela, ou com recusa, a oferta vai ao seguinte.
   - O aceite marca a consulta pela agenda; um aceite tardio recebe "horário já ocupado".
+- **Avisos de outras apps (#184).**
+  - Um aviso pedido pelo `send_notice` a um paciente que prefere WhatsApp sai pelo WhatsApp da clínica, uma vez, com o texto numa linha, e o texto some do banco depois do envio.
+  - A mesma chave é `duplicate`; com outro texto, `idempotency_mismatch`.
+  - Sem o modelo do tipo ou com texto longo demais, nada é gravado, e quem pediu recebe `Unavailable`. Sem consentimento ou com a app desativada, nada sai.
+  - Modelo do aviso com outro marcador, ou `{aviso}` em outro tipo, é recusado; `queue` recusa o tipo.
 - **Aviso de retorno (#128).**
   - Pedido de retorno sem consulta marcada gera um aviso às 9 h do dia do retorno, uma vez, com o dia, o profissional e o telefone da clínica.
   - Com consulta já marcada na agenda até o envio, o aviso não sai (`already_booked`).
