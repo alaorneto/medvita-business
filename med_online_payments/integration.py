@@ -1,0 +1,152 @@
+"""How the online payments app plugs into Medvita Core: the jobs, the webhook, the setup step and the charge's panel."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+from django.utils.translation import gettext, gettext_lazy
+
+APP_LABEL = "med_online_payments"
+# The states of a payment link in the base's five tones; "expired" is an open link past its validity.
+LINK_STATUS = "med_online_payments.link"
+
+
+def setup_done(*, actor: Any) -> bool:
+    from .service_api import OnlinePaymentsService
+
+    return OnlinePaymentsService().is_set_up(actor=actor)
+
+
+# What the panel says of a link's reason (a code of the link or of the backend).
+REASONS = {
+    "not_connected": gettext_lazy("O Mercado Pago recusou as credenciais da clínica. Confira-as em Configurações."),
+    "provider_error": gettext_lazy("O Mercado Pago recusou o pedido."),
+    "invalid_answer": gettext_lazy("O Mercado Pago respondeu algo inesperado."),
+    "charge_not_open": gettext_lazy(
+        "Pago no Mercado Pago, mas a conta já não estava em aberto: devolva ou registre à mão."
+    ),
+    "above_balance": gettext_lazy(
+        "Pago no Mercado Pago acima do saldo da conta: devolva a diferença ou registre à mão."
+    ),
+    "amount_mismatch": gettext_lazy("Pago no Mercado Pago com outro valor: confira e registre à mão."),
+    "method_not_supported": gettext_lazy(
+        "Pago no Mercado Pago por uma forma que o caixa não registra: registre à mão."
+    ),
+    "refunded": gettext_lazy("Devolvido ao paciente no Mercado Pago."),
+    "charged_back": gettext_lazy("Contestado no cartão do paciente."),
+}
+
+
+def charge_panel(*, actor: Any, charge_id: UUID, request: Any = None) -> dict[str, Any] | None:
+    """Panel "Pagamento online" of the charge: its links and, for who writes the account, a new one.
+
+    Hidden for who does not read the account. The charge page already requires reading the desk;
+    the service reads the charge again.
+    """
+    from applications.med_finance.service_api import FinanceService
+    from skeleton.service_api import NotFound
+
+    from .models import PaymentLink
+    from .service_api import OnlinePaymentsService
+
+    service = OnlinePaymentsService()
+    try:
+        account = service.account(actor=actor)
+        links = service.links_for_charge(actor=actor, charge_id=charge_id)
+        charge = FinanceService().charge(actor=actor, charge_id=charge_id).charge
+    except NotFound:
+        return None
+    labels = dict(PaymentLink.Methods.choices)
+    live = next((link for link in links if link.status in ("pending", "open") and not link.expired), None)
+    can_create = account.writable and live is None and charge.status in ("open", "partially_paid") and charge.balance
+    if not links and not can_create:
+        return None
+    return {
+        "rows": [
+            (link, "expired" if link.expired else link.status, REASONS.get(link.reason, ""), labels[link.methods])
+            for link in links
+        ],
+        "live": live,
+        "can_create": bool(can_create),
+        "writable": account.writable,
+        "balance": charge.balance,
+        "charge_id": charge_id,
+        "methods": PaymentLink.Methods.choices,
+        "status_domain": LINK_STATUS,
+        "reasons": REASONS,
+    }
+
+
+def contributions() -> tuple[Any, ...]:
+    from skeleton.system.slots import SlotContribution
+
+    return (
+        SlotContribution(
+            slot="med_finance.charge_panels",
+            name="med_online_payments.link",
+            owner_app=APP_LABEL,
+            label=gettext("Pagamento online"),
+            order=40,
+            context=charge_panel,
+            template="med_online_payments/_charge_panel.html",
+        ),
+    )
+
+
+def register_jobs() -> None:
+    from skeleton.jobs.registry import JobType, register_job_type
+    from skeleton.service_api.inbound_webhooks import register_inbound_webhook
+
+    from . import payments
+    from .backends.mercadopago import WebhookVerifier
+
+    register_job_type(
+        JobType(
+            code=payments.LINK_JOB,
+            handler=payments.create_link_job,
+            payload_schema={"link_id": "uuid"},
+            run_as="system",
+            owner_app=APP_LABEL,
+            queue="default",
+        )
+    )
+    register_job_type(
+        JobType(
+            code=payments.NOTICE_JOB,
+            handler=payments.notice_job,
+            payload_schema={"delivery_id": "uuid"},
+            run_as="system",
+            owner_app=APP_LABEL,
+            queue="default",
+        )
+    )
+    register_inbound_webhook(f"{APP_LABEL}.{payments.WEBHOOK_CODE}", WebhookVerifier(), payments.NOTICE_JOB)
+
+
+def register_all() -> None:
+    """Called in ``ready()``: the jobs, the webhook, the setup step and the charge's panel."""
+    from applications.med_patients.service_api import SetupStep, register_setup_step
+    from skeleton.system.slots import contribute
+    from skeleton.web.vocabulary import register_status
+
+    register_jobs()
+    register_status(
+        LINK_STATUS,
+        {
+            "pending": (gettext_lazy("Gerando"), "brand"),
+            "open": (gettext_lazy("Aberto"), "brand"),
+            "expired": (gettext_lazy("Vencido"), "neutral"),
+            "paid": (gettext_lazy("Pago"), "success"),
+            "cancelled": (gettext_lazy("Cancelado"), "neutral"),
+            "failed": (gettext_lazy("Não gerado"), "danger"),
+            "returned": (gettext_lazy("Devolvido"), "warning"),
+        },
+    )
+    register_setup_step(
+        SetupStep(
+            "med_online_payments.account", gettext("Pagamento online"), "med_online_payments:setup", setup_done, 47
+        )
+    )
+    for contribution in contributions():
+        contribute(contribution)

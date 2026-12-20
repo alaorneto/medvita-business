@@ -129,6 +129,7 @@ Fontes:
 
 ### Credenciais
 
+- **Emendado pela decisão 2:** o token e o segredo do webhook são os da aplicação da própria clínica, sem OAuth.
 - **Do OAuth da clínica:** o token de acesso e o de renovação ficam num `AppSecretField`, nunca em log, evento, URL ou mensagem de erro.
 - **Da instância:** o `client_secret` da aplicação Katuá no Mercado Pago e o segredo do webhook ficam no `AppSecretService`.
 - Os hosts de saída são só os da API do provedor (`api.mercadopago.com`).
@@ -163,3 +164,32 @@ São issues no Medvita Core, antes de #114 e #117:
   - #117: a taxa, que depende do Medvita Core.
   - O Asaas fica numa issue nova.
 - **A rever** quando houver preço oficial do Mercado Pago lido na página, quando o Pix Automático entrar (#60) e se o Open Finance ficar viável.
+
+## 2. Credenciais da própria aplicação da clínica, sem OAuth (#114)
+
+Situação: **proposta** em 20/12/2026, emenda da decisão 1 na parte "Credenciais"; espera a confirmação do responsável pelo produto no PR do epic #112.
+
+### Context
+
+A decisão 1 liga a conta da clínica por OAuth, com uma aplicação da Katuá no Mercado Pago. Ao implementar #114:
+
+- o OAuth do Mercado Pago exige uma URL de retorno fixa, cadastrada na aplicação, e as rotas de app do núcleo são todas por organização (`/o/<organização>/...`);
+- o núcleo não tem cliente OAuth nem rota de retorno compartilhada entre organizações;
+- o token do OAuth vence e pede renovação por um job, e a revogação pela clínica só aparece na próxima chamada.
+
+Contornar isso pediria uma rota fora do contrato das apps, o que é proibido; a peça certa é uma issue no núcleo.
+
+### Decision
+
+- **A clínica cria a própria aplicação** no painel do Mercado Pago (Suas integrações, Checkout Pro) e grava como segredos da app na organização (`runtime.secret_fields`, cifrados, nunca devolvidos à tela):
+  - `mercadopago_access_token`: o access token de produção da aplicação;
+  - `mercadopago_webhook_secret`: a assinatura secreta do webhook dela.
+- **O webhook é configurado pela clínica** nessa aplicação, no evento "Pagamentos", com o endereço `/hooks/<organização>/med_online_payments/mercadopago/` que a tela Configurações › Pagamento online mostra. A preferência não leva `notification_url`.
+- A Katuá não tem aplicação nem segredo de instância no Mercado Pago; o resto da decisão 1 (conta da própria clínica, sem split, consulta antes de registrar, HMAC, idempotência) fica igual.
+- **O OAuth volta** quando o núcleo tiver cliente OAuth com retorno compartilhado (issue a abrir no Skeleton quando a ligação por um clique for prioridade).
+
+### Consequences
+
+- A clínica faz três passos no painel do Mercado Pago, descritos na tela, em vez de um clique. O token de aplicação própria não vence.
+- Um token revogado ou errado deixa o link "não gerado" com o motivo `not_connected`, e o aviso da tela manda conferir as credenciais.
+- Nenhum segredo da Katuá protege todas as clínicas: o segredo do webhook é de cada uma, e uma clínica não assina o aviso de outra.

@@ -1,0 +1,9 @@
+{% extends "med_patients/settings_base.html" %}{% load i18n %}{% block title %}{% translate "Pagamento online" %} · {% translate "Configuração" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Configuração" %} · {% translate "Pagamento online" %}</p><h1>{% translate "Pagamento online" %}</h1><p class="page-description">{% translate "O link de Pix ou cartão da conta, pago na página do Mercado Pago, na conta da própria clínica. Os dados do cartão nunca passam pelo sistema." %}</p></div></div>
+<section class="mb-8" aria-labelledby="link-heading"><h2 id="link-heading" class="mb-2">{% translate "Links" %}</h2>
+{% if account.writable %}<form method="post" class="card max-w-xl">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ account.revision }}">{% include "skeleton/web/components/form-errors.html" %}{% include "med_online_payments/_fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar" %}</button></div></form>
+{% else %}<dl class="value-grid"><dt>{% translate "Validade do link" %}</dt><dd>{% blocktranslate count hours=account.link_hours %}{{ hours }} hora{% plural %}{{ hours }} horas{% endblocktranslate %}</dd><dt>{% translate "Parcelas no cartão" %}</dt><dd>{{ account.max_installments }}</dd></dl>{% endif %}
+</section>
+<section aria-labelledby="connect-heading" class="card max-w-3xl">{% include "med_online_payments/_connect.html" %}</section>
+{% endblock %}
