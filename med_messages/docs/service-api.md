@@ -48,3 +48,9 @@ A app ainda não publica eventos nem oferece registries.
 ## Histórico de versões
 
 - 0.1.0: primeira versão (epic #85).
+
+## Mensagens com link de outra app
+
+Use `register_link_message(LinkMessage(code, label, default_template, purpose))` com o prefixo da própria app e um texto com `{link}`. Para integrações opcionais, a classe publicada no registro de serviços pode declarar `link_messages` como tupla de descrições com os mesmos quatro valores. A Mensagens resolve o registro após a inicialização, por organização. O mesmo código não admite descrições diferentes.
+
+No job de sistema da origem, chame `MessagesService.send_link(actor=None, patient_id=…, kind=…, url=…, expires_at=…, source_ref=…, idempotency_key=…, appointment_id=…)`. O endereço HTTPS válido é usado só durante o envio. A origem é um UUID. Informe a consulta do paciente para modelos com marcadores de agenda. O retorno é `MessageInfo`. O serviço recusa tipo alheio ou inativo, verifica o consentimento da finalidade e contabiliza o canal. Repetir a chave devolve a mesma mensagem. A falha transitória `retry_link` deve propagar para o job de origem, que emite outro link na próxima tentativa.

@@ -172,3 +172,7 @@ Nada é apagado fisicamente.
   - O custo estimado conta só as entregues, ao preço da tabela vigente no dia do envio.
   - Chamada do webhook com assinatura inválida, sem assinatura, de outro número ou sem a chave da plataforma é recusada com 401 e não muda nada; a mesma chamada repetida é aplicada uma vez.
   - O `GET` de confirmação só devolve o desafio com o token de verificação da plataforma.
+
+## Links de outras apps (#176)
+
+Em Configurações › Mensagens, cada tipo de link de app ativa oferece um modelo editável. O marcador `{link}` é obrigatório. Na entrega, a Mensagens verifica o canal e o consentimento do paciente e registra o consumo. O histórico guarda o identificador da origem, a situação e o motivo em código. O endereço e o texto preenchido ficam fora do registro.

@@ -1,0 +1,1 @@
+{% load i18n skeleton_format %}<ul class="divide-y">{% for row in requests %}<li class="flex flex-wrap items-center justify-between gap-2 py-2"><span>{{ row.form_name }}</span><span>{{ row.status|status_badge:"med_intake.request" }}{% if row.answered_at %} <span class="text-body-subtle">{{ row.answered_at|moment }}</span>{% endif %}</span></li>{% endfor %}</ul>

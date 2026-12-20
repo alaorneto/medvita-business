@@ -33,3 +33,7 @@ Mensagens aos pacientes sobre o próprio atendimento (lembrete, confirmação, c
 
 - Testes: `python -m pytest med_messages/tests -q -n auto` a partir da raiz, com o ambiente de `docs/development.md`.
 - Especificação em `docs/spec.md`, decisões em `docs/adr.md` e contrato em `docs/service-api.md`.
+
+## Links de apps
+
+O tipo pertence à app que o registra. A origem chama `send_link` dentro do próprio job. A URL nunca entra na fila, na mensagem persistida ou na trilha. Uma falha transitória volta ao job da origem.

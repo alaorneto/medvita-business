@@ -40,7 +40,8 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
 | `med_signature` | `io.medvita.signature` | Assinatura digital | Pacientes, Prontuário |
 | `med_prescription` | `io.medvita.prescription` | Prescrição | Pacientes, Prontuário; Assinatura digital (opcional: assina pelo painel do documento) |
 | `med_online_payments` | `io.medvita.online_payments` | Pagamento online | Financeiro, Pacientes; Mensagens (opcional, régua de cobrança #130) |
-| `med_portal` | `io.medvita.portal` | Portal do paciente | Pacientes, Agenda médica, Prontuário, Financeiro, Pagamento online (opcional), Prescrição (opcional) |
+| `med_portal` | `io.medvita.portal` | Portal do paciente | Pacientes, Agenda médica, Prontuário, Financeiro, Pagamento online (opcional), Prescrição (opcional), Pré-consulta (opcional) |
+| `med_intake` | `io.medvita.intake` | Pré-consulta | Pacientes, Agenda médica, Prontuário, Mensagens (opcional) |
 | `med_nfse` | `io.medvita.nfse` | NFS-e | Financeiro, Assinatura digital |
 | `med_equipment` | `io.medvita.equipment` | Equipamentos | Agenda médica, Prontuário, Financeiro |
 | `med_payout` | `io.medvita.payout` | Repasse e rateio | Financeiro, Agenda médica, Equipamentos (opcional) |
@@ -61,6 +62,8 @@ O Repasse e rateio usa a app Equipamentos só pelos eventos `med_equipment.equip
 
 O A1 do CNPJ guardado pela Assinatura digital só é usado pelo sistema, em job das apps da lista `A1_APPS` do `service_api` dela (hoje só a NFS-e): a app que chama é lida da pilha de chamadas, nunca de um argumento.
 
+A Pré-consulta envia o link pela Mensagens só quando ela está ativa, pelo serviço que a Mensagens exporta (#176); sem ela, a recepção copia o link ou mostra o QR code. As respostas entram no cadastro e no prontuário só pelo membro que as revisa, pelos serviços do Core (`med_intake/docs/adr.md`).
+
 Laudo de exame não é app daqui: a emissão é do prontuário do Medvita Core (alaorneto/medvita-core#356). A Assinatura digital assina o laudo emitido pelo encaixe e pelo evento que o Core publica (#160).
 
 ## Posicionamento no menu lateral (v6)
@@ -69,7 +72,7 @@ No sistema de design **v6** (`DESIGN.md` do Medvita Core, pranchas `E0` e `E2`, 
 
 | Grupo no trilho | Apps do Business (quando contratadas e ativas) |
 |---|---|
-| **Atendimento** | Telemedicina (`med_telehealth`), além de apps clínicas que criam registros de atendimento |
+| **Atendimento** | Telemedicina (`med_telehealth`) e Pré-consulta (`med_intake`), além de apps clínicas que criam registros de atendimento |
 | **Relacionamento** | Mensagens (`med_messages`) e Portal do paciente (`med_portal`). Enquanto o Portal não existir ou não estiver contratado, um grupo de um item se junta ao assunto mais próximo — Mensagens entra em **Atendimento** |
 | **Gestão** | Receita Saúde (`med_health_receipt`), Equipamentos (`med_equipment`), Repasse e rateio (`med_payout`), Indicadores (`med_insights`), além de apps fiscais e financeiras |
 
