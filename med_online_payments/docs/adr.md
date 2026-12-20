@@ -2,7 +2,7 @@
 
 ## 1. Provedor de Pix e cartão, maquininha e extrato (#113)
 
-Situação: **proposta**, aguardando o responsável pelo produto.
+Situação: **aceita** pelo responsável pelo produto em 20/12/2026, com o Mercado Pago como primeiro provedor.
 
 ## Context
 
