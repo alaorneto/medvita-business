@@ -20,6 +20,8 @@ CONTACT_PURPOSE = "med_patients.contact"
 # The app's own consent purpose for the campaigns (#129): marketing, separate from the notices above.
 MARKETING_PURPOSE = "med_messages.marketing"
 CAMPAIGN_KIND = "med_messages.campaign"
+# The notices other apps ask Medvita Core for (#184): the text is theirs, the app only delivers it.
+NOTICE_KIND = "med_messages.notice"
 
 # The kinds of message of the app, by code, with the label of the patient's history.
 KINDS = {
@@ -30,6 +32,7 @@ KINDS = {
     "med_messages.survey": gettext_lazy("Pesquisa de satisfação"),
     "med_messages.return": gettext_lazy("Aviso de retorno"),
     "med_messages.campaign": gettext_lazy("Campanha"),
+    "med_messages.notice": gettext_lazy("Aviso da clínica"),
 }
 
 # Why a message does not go: the reasons of ``PatientContact`` (``CONTACT_REASONS`` of Medvita Core).
@@ -52,6 +55,7 @@ REASONS = {
     "offer_closed": gettext_lazy("O horário não está mais disponível"),
     "survey_off": gettext_lazy("Pesquisa desligada"),
     "campaign_cancelled": gettext_lazy("Campanha cancelada"),
+    "notice_gone": gettext_lazy("Aviso sem texto"),
     # The errors of a send that made it fail for good (``backends.ERRORS``).
     "rate_limited": gettext_lazy("Limite de envio do provedor"),
     "invalid_recipient": gettext_lazy("Número ou e-mail recusado pelo provedor"),
@@ -121,6 +125,7 @@ PLACEHOLDERS = {
     "link": gettext_lazy("link para confirmar ou cancelar"),
     "telefone": gettext_lazy("telefone da clínica"),
     "descadastro": gettext_lazy("link para não receber mais campanhas"),
+    "aviso": gettext_lazy("texto do aviso que outro aplicativo pede"),
 }
 _FIELD = re.compile(r"\{([^{}]*)\}")
 
@@ -134,8 +139,13 @@ def kind_error(kind: str, fields: tuple[str, ...]) -> str:
 
     A campaign (#129) has no appointment: only ``{descadastro}``, which it must have, since every
     marketing message says how to stop them. ``{descadastro}`` is a campaign's only; the return
-    notice (#128) has no ``{link}``.
+    notice (#128) has no ``{link}``. The clinic's notice (#184) has only ``{aviso}``, the text another
+    app asked for, and ``{aviso}`` is its only.
     """
+    if kind == NOTICE_KIND:
+        return "" if set(fields) == {"aviso"} else "notice_fields"
+    if "aviso" in fields:
+        return "notice_outside"
     if kind == CAMPAIGN_KIND:
         if APPOINTMENT_FIELDS.intersection(fields):
             return "campaign_fields"
@@ -186,7 +196,31 @@ DEFAULT_TEMPLATES = {
         ),
         "medvita_campanha",
     ),
+    NOTICE_KIND: (
+        gettext_lazy("Aviso padrão"),
+        gettext_lazy("Aviso da clínica: {aviso} Esta é uma mensagem automática."),
+        "medvita_aviso_clinica",
+    ),
 }
+
+# The longest notice a WhatsApp variable takes, after the spaces are joined: Meta takes up to 1024
+# characters in a template's text, the template's own words included.
+NOTICE_MAX = 900
+_SPACES = re.compile(r"\s+")
+
+
+def notice_variable(text: str) -> str:
+    """The notice as one WhatsApp variable: Meta refuses a line break, a tab or a run of spaces in one.
+
+    ``ValueError`` for a notice with no text or longer than ``NOTICE_MAX``.
+    """
+    joined = _SPACES.sub(" ", text).strip()
+    if not joined:
+        raise ValueError("empty")
+    if len(joined) > NOTICE_MAX:
+        raise ValueError("too_long")
+    return joined
+
 
 # ------------------------------------------------------------------------------------ campaigns (#129)
 

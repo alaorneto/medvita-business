@@ -169,11 +169,19 @@ def matches(text: str, route: str, compiled: list[tuple[re.Pattern[str], Substan
 
 # The patient's link to the PDF (#104): as long as the validity of the special prescription (art. 52, §1º).
 LINK_DAYS = 30
-SHARE_SUBJECT = gettext_lazy("Sua receita")
+# The channel the link went by (#183), as the sentence "Enviado por ..." names it.
+CHANNELS = {
+    "email": gettext_lazy("e-mail"),
+    "whatsapp": gettext_lazy("WhatsApp"),
+    "phone": gettext_lazy("telefone"),
+}
 
 
 def share_text(first_name: str, url: str, until: str) -> str:
-    """The e-mail with the patient's link (#104): no medicine, no diagnosis, only the link and its validity."""
+    """The notice with the patient's link (#104, #183): no medicine, no diagnosis, only the link and its validity.
+
+    Medvita Core sends it by the patient's preferred channel; on WhatsApp its lines become one.
+    """
     greeting = gettext("Olá, %(name)s.") % {"name": first_name} if first_name else gettext("Olá.")
     return "\n\n".join(
         (

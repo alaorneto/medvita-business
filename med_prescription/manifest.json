@@ -5,12 +5,12 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.33.0,<0.34.0"
+    "skeleton": ">=0.34.0,<0.35.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.19.0,<0.20.0",
-    "io.medvita.records": ">=0.19.0,<0.20.0"
+    "io.medvita.patients": ">=0.21.0,<0.22.0",
+    "io.medvita.records": ">=0.21.0,<0.22.0"
   },
   "description": "Receita estruturada a partir do prontuário: medicamentos do catálogo da Anvisa ou digitados, posologia, quantidade e via, emitida como documento do prontuário e assinada com ICP-Brasil pela Assinatura digital.",
   "files": [],
@@ -79,5 +79,5 @@
     },
     "urls": "applications.med_prescription.urls"
   },
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

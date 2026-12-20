@@ -38,7 +38,7 @@ CONFLICTS = {
     "pdf_pending": gettext("O PDF da receita está sendo gerado. Envie de novo em instantes."),
     "link_unavailable": gettext("A organização não tem endereço público para o link. Fale com o suporte."),
 }
-# Why the link did not go by e-mail (#104): the reasons of ``contact_for`` of Medvita Core, and the channel.
+# Why the link did not go (#104, #183): the reasons of ``send_notice`` of Medvita Core, and a failed send.
 NOT_SENT = {
     "anonymized": gettext("O cadastro do paciente foi anonimizado."),
     "deceased": gettext("O paciente consta como falecido no cadastro."),
@@ -46,7 +46,8 @@ NOT_SENT = {
     "no_consent": gettext("O paciente não consentiu com o contato da clínica."),
     "guardian_required": gettext("O paciente é menor e não tem responsável legal com contato no cadastro."),
     "no_channel": gettext("O cadastro do paciente não tem contato para o canal preferido."),
-    "channel_not_email": gettext("O canal preferido do paciente não é o e-mail."),
+    "no_sender": gettext("A clínica não tem envio automático pelo canal preferido do paciente."),
+    "send_failed": gettext("O envio automático falhou agora. Tente de novo em instantes."),
 }
 
 
@@ -486,6 +487,7 @@ def share(request: HttpRequest, organization_id: UUID, prescription_id: UUID) ->
             "info": info,
             "shared": shared,
             "not_sent": NOT_SENT.get(shared.reason, ""),
+            "channel_label": services.CHANNELS.get(shared.channel, ""),
         },
     )
     # The page carries the link: it is neither cached nor kept by the browser.

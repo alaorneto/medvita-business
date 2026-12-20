@@ -5,12 +5,12 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.33.0,<0.34.0"
+    "skeleton": ">=0.34.0,<0.35.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.19.0,<0.20.0",
-    "io.medvita.scheduling": ">=0.19.0,<0.20.0"
+    "io.medvita.patients": ">=0.21.0,<0.22.0",
+    "io.medvita.scheduling": ">=0.21.0,<0.22.0"
   },
   "description": "Mensagens aos pacientes (lembrete, confirmação, lista de espera, pesquisa e retorno) pelo canal e pelo consentimento de contato do cadastro do Medvita Core, e campanhas a quem consentiu com marketing.",
   "files": [],
@@ -27,7 +27,7 @@
       "med_messages"
     ],
     "leaves": [
-      "0005_record_infrastructure"
+      "0007_record_infrastructure"
     ]
   },
   "name": "Mensagens",
@@ -179,5 +179,5 @@
     },
     "urls": "applications.med_messages.urls"
   },
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

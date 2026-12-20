@@ -16,7 +16,7 @@ Pesquisa de 16/12/2026, nas fontes oficiais citadas. Este ADR não é parecer ju
 - O envio é automático, N dias antes, pela Mensagens (#176, #177), e também manual pela página da consulta.
 - O Portal do paciente, quando existir, lista os pedidos pendentes (#47).
 
-### O que o núcleo e o Medvita Core oferecem (Skeleton v0.33.0, Medvita Core v0.19.0, as versões fixadas no CI)
+### O que o núcleo e o Medvita Core oferecem (Skeleton v0.34.0, Medvita Core v0.21.0, as versões fixadas no CI)
 
 - **Núcleo, `PublicLinkService`:**
   - link `/l/<org>/<token>/` para um registro da app, num escopo declarado em `runtime.public_links`;

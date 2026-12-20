@@ -59,7 +59,10 @@ def document_panel(*, actor: Any, document_id: Any, request: Any = None) -> dict
         pad = service.pad(actor=actor)
     except (NotFound, Forbidden):
         return None
-    return {"prescription": info, "sharing": info.sharing, "can_share": pad.writable}
+    from . import services
+
+    channel = services.CHANNELS.get(info.sharing.channel, "") if info.sharing else ""
+    return {"prescription": info, "sharing": info.sharing, "channel_label": channel, "can_share": pad.writable}
 
 
 def contributions() -> tuple[Any, ...]:

@@ -26,6 +26,7 @@ WAITLIST_OFFER = "med_messages.waitlist_offer"
 SURVEY = "med_messages.survey"
 RETURN = services.RETURN_KIND
 CAMPAIGN = services.CAMPAIGN_KIND
+NOTICE = services.NOTICE_KIND
 SEND_JOB = "med_messages.send"
 # The appointments a reminder may still announce.
 ACTIVE = frozenset({"scheduled", "confirmed"})
@@ -66,15 +67,18 @@ def _usage_key(message: Message) -> str:
     return f"message:{message.pk}"
 
 
-def _count(message: Message) -> bool:
-    """Count the message in its channel's meter; False when the plan's limit is reached."""
+def _count(message: Message, *, actor: Any = None) -> bool:
+    """Count the message in its channel's meter; False when the plan's limit is reached.
+
+    ``actor`` is the person of the request that queues a clinic's notice (#184); None in a job.
+    """
     from skeleton.service_api.billing import BillingService
 
     meter = _meter(message)
     if meter is None:
         return True
     try:
-        BillingService().record_usage(actor=None, meter=meter, idempotency_key=_usage_key(message))
+        BillingService().record_usage(actor=actor, meter=meter, idempotency_key=_usage_key(message))
     except Conflict:
         return False
     return True
@@ -93,11 +97,11 @@ def _give_back(message: Message, channel: str | None = None) -> None:
         pass
 
 
-def _enqueue(message: Message, *, attempt: int, run_after: Any) -> None:
+def _enqueue(message: Message, *, attempt: int, run_after: Any, actor: Any = None) -> None:
     from skeleton.service_api.jobs import JobService
 
     JobService().enqueue(
-        actor=None,
+        actor=actor,
         job_type=SEND_JOB,
         payload=(("message_id", str(message.pk)),),
         idempotency_key=f"send:{message.pk}:{attempt}",
@@ -262,7 +266,7 @@ def send(message_id: UUID, *, link_values: dict[str, str] | None = None) -> str:
 
     Returns the situation of the message afterwards. A transient error of the provider tries again
     later, up to ``services.MAX_ATTEMPTS``; any other fails the message for good and gives back its
-    consumption.
+    consumption. The text of a clinic's notice (#184) is wiped once the message leaves the queue.
     """
     row = (
         Message.objects.select_for_update(of=("self",))
@@ -272,6 +276,20 @@ def send(message_id: UUID, *, link_values: dict[str, str] | None = None) -> str:
     )
     if row is None or row.status != Message.Status.QUEUED or row.template is None:
         return row.status if row is not None else ""
+    try:
+        return _send(row, link_values=link_values)
+    finally:
+        if row.notice_text and row.status != Message.Status.QUEUED:
+            row.notice_text = ""
+            row.save(update_fields={"notice_text"})
+
+
+def _revealed(value: Any) -> str:
+    """The text of an ``AppSecretField``: a sealed secret decrypted, the empty text as it is."""
+    return value.reveal() if value and not isinstance(value, str) else ""
+
+
+def _send(row: Message, *, link_values: dict[str, str] | None = None) -> str:
     now = timezone.now()
     if row.send_at is not None and row.send_at - EARLY > now:
         return row.status
@@ -284,6 +302,10 @@ def send(message_id: UUID, *, link_values: dict[str, str] | None = None) -> str:
     elif row.kind == CAMPAIGN:
         # A campaign has no appointment: its only placeholder is the unsubscribe link, made below.
         notice, values, stale = None, {}, _stale(row, None, now)
+    elif row.kind == NOTICE:
+        # Another app's notice (#184): its text is the only placeholder, and nothing else is read.
+        text = _revealed(row.notice_text)
+        notice, values, stale = None, {"aviso": text}, "" if text else "notice_gone"
     else:
         notice = _notice(row.subject_id) if row.subject_id else None
         stale = _stale(row, notice, now)
@@ -321,6 +343,8 @@ def send(message_id: UUID, *, link_values: dict[str, str] | None = None) -> str:
             row.save(update_fields={"status", "reason", "attempts", "last_error"})
             _give_back(row)
             return row.status
+    if row.kind == NOTICE and channel == "whatsapp":
+        values["aviso"] = services.notice_variable(values["aviso"])
     text, variables = services.render(row.template.body, values)
     result = backend.send(
         message=OutgoingMessage(
@@ -356,6 +380,8 @@ def _subject(row: Message, notice: Any) -> str:
     """The e-mail's subject: the clinic and the kind; a campaign's is the clinic only (its name is the clinic's)."""
     if row.kind == CAMPAIGN:
         return row.campaign.clinic_name or str(services.CAMPAIGN_SUBJECT)
+    if row.kind == NOTICE:
+        return str(services.KINDS[NOTICE])
     return f"{notice.clinic_name}: {services.KINDS[row.kind]}"
 
 

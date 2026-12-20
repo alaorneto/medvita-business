@@ -2,7 +2,7 @@
 
 Guia de quem escreve uma app daqui ou um add-on de especialidade por cima do Medvita Business: por onde as apps daqui se plugam no Medvita Core, o que toda app nova precisa ter e o que cada app planejada vai oferecer a quem vem por cima.
 
-Os mecanismos (API de serviços, eventos de domínio, encaixes de interface, registries de regra, perfis de acesso, configurações, trilha de leitura e selo) são os do Medvita Core e não se repetem aqui: a referência é o [`docs/extension-points.md` do Medvita Core](https://github.com/alaorneto/medvita-core/blob/v0.19.0/docs/extension-points.md), na tag `MEDVITA_CORE_REF` do CI. As regras gerais (importar só o `service_api` de outra app, dados pessoais e de saúde fora de URL, log e evento) estão no [`AGENTS.md`](../AGENTS.md).
+Os mecanismos (API de serviços, eventos de domínio, encaixes de interface, registries de regra, perfis de acesso, configurações, trilha de leitura e selo) são os do Medvita Core e não se repetem aqui: a referência é o [`docs/extension-points.md` do Medvita Core](https://github.com/alaorneto/medvita-core/blob/v0.21.0/docs/extension-points.md), na tag `MEDVITA_CORE_REF` do CI. As regras gerais (importar só o `service_api` de outra app, dados pessoais e de saúde fora de URL, log e evento) estão no [`AGENTS.md`](../AGENTS.md).
 
 ## Como as apps daqui se relacionam
 
@@ -39,9 +39,9 @@ O contrato de cada superfície se fecha na `docs/spec.md` e na `docs/service-api
 | App | Para quem vem por cima | Epic |
 |---|---|---|
 | Receita Saúde (`med_health_receipt`) | Situação do recibo fiscal de um pagamento, pelo serviço; trava de retenção pelo prazo fiscal | #75 |
-| Mensagens (`med_messages`) | Envio de mensagem a um paciente por finalidade e modelo, pelo serviço, respeitando o canal e o consentimento de contato do Core; `register_link_message` e `MessagesService.send_link` para outra app mandar um link com o modelo da clínica (#176); eventos de entrega e, na central, de mensagem recebida | #85, #120, #170 |
+| Mensagens (`med_messages`) | Envio por finalidade e modelo, com o canal e o consentimento do Core. O provedor do WhatsApp atende aos avisos pedidos por `send_notice` (`register_notice_sender`, #184). As apps podem usar `register_link_message` e `MessagesService.send_link` para enviar links com o modelo da clínica (#176). Eventos de entrega e, na central, de mensagem recebida | #85, #120, #170 |
 | Assinatura digital (`med_signature`) | Assinatura ICP-Brasil de um documento selado (`seal_digest`), pelo serviço, com o certificado do profissional no cofre da app; evento de documento assinado; página pública de verificação | #93 |
-| Prescrição (`med_prescription`) | Receita estruturada emitida como documento do prontuário (`kind` `med_prescription.prescription`, publicado pelo `med_records.document_issued` do Core); busca no catálogo da Anvisa pelo serviço; envio ao paciente por link público do núcleo e e-mail (#104); o envio pela Mensagens espera um ponto de extensão de aviso ao paciente no Medvita Core | #99 |
+| Prescrição (`med_prescription`) | Receita estruturada emitida como documento do prontuário (`kind` `med_prescription.prescription`, publicado pelo `med_records.document_issued` do Core); busca no catálogo da Anvisa pelo serviço; envio ao paciente por link público do núcleo e pelo `send_notice` do Medvita Core, no canal preferido (#104, #183) | #99 |
 | Pagamento online (`med_online_payments`) | Link de pagamento de uma conta do Financeiro, pelo serviço; o pagamento confirmado entra no Core como `payment_registered` | #112 |
 | Portal do paciente (`med_portal`) | Identidade do paciente externo (`register_portal_patients` do Core); encaixes no portal para outras apps (teleconsulta, renovação de receita, termos, pagamento, pré-consultas pendentes) | #44 |
 | Pré-consulta (`med_intake`) | Evento `med_intake.form_answered` (pedido, consulta e paciente pelo `sysid`; nunca resposta nem nome do formulário); pedidos pendentes de um paciente pelo serviço, para o Portal; ação e painel na consulta, ação no rascunho do atendimento, aviso e aba na página do paciente pelos encaixes do Core | #170 |
