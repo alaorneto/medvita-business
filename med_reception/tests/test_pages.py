@@ -78,3 +78,13 @@ def test_the_setup_step_and_the_empty_page(clinic):
     done = client.post(reverse("med_reception:setup", args=(organization,)), {"writer_groups": []})
     assert done.status_code == 302
     assert "está configurada" in client.get(reverse("med_reception:setup", args=(organization,))).content.decode()
+
+
+def test_the_setup_step_is_refused_to_who_does_not_manage_the_access(clinic):
+    """#221: the reception, the doctor and the finance get the page's refusal, never a server error."""
+    clinic.activate("med_reception")
+    for user in (clinic.a.reception, clinic.a.doctor, clinic.a.finance):
+        client = Client()
+        client.force_login(user)
+        answer = client.get(reverse("med_reception:setup", args=(clinic.org_a.pk,)))
+        assert answer.status_code in (403, 404), (user, answer.status_code)

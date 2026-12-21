@@ -96,10 +96,7 @@ pytestmark = pytest.mark.skipif(
 KNOWN_OVER: dict[str, int] = {}
 # Routes that answer with a server error to some person today, each with the issue that fixes it.
 # The crawl reports any other 5xx: a broken screen is not a fast one.
-KNOWN_ERRORS: dict[str, int] = {
-    # 500 to whoever does not manage the clinic's access: the view has no ``clinic_page()``.
-    "med_reception:setup": 221,
-}
+KNOWN_ERRORS: dict[str, int] = {}
 # Shown with ``pytest -s``: every page above this share of the budget, for the evidence of a change.
 REPORT_SHARE = 0.8
 # The fewest routes of its own each app reaches, over the four people (and the patient, in the

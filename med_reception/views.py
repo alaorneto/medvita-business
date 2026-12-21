@@ -185,6 +185,7 @@ def link_sending(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     return redirect("med_reception:devices", organization_id)
 
 
+@clinic_page()
 def setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The step "Recepção" of the clinic setup assistant: the desk, given to the reception and the professionals."""
     from skeleton.service_api.access import AccessService
