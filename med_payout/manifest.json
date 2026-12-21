@@ -5,13 +5,13 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.38.0,<0.39.0"
+    "skeleton": ">=0.40.0,<0.41.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.28.0,<0.29.0",
-    "io.medvita.patients": ">=0.28.0,<0.29.0",
-    "io.medvita.scheduling": ">=0.28.0,<0.29.0"
+    "io.medvita.finance": ">=0.29.0,<0.30.0",
+    "io.medvita.patients": ">=0.29.0,<0.30.0",
+    "io.medvita.scheduling": ">=0.29.0,<0.30.0"
   },
   "description": "Repasse da receita e rateio das despesas entre os profissionais, por regra e por período: fechamento selado, demonstrativo do profissional e conta a pagar do saldo.",
   "files": [],
