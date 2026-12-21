@@ -10,9 +10,10 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from django.utils.translation import gettext
+from django.utils.translation import gettext, gettext_lazy
 
 APP_LABEL = "med_health_receipt"
+RECEIPT_DOMAIN = "med_health_receipt.receipt"
 
 
 def _book() -> Any:
@@ -146,6 +147,7 @@ def register_all() -> None:
     )
     from skeleton.events.registry import register_consumer
     from skeleton.system.slots import contribute
+    from skeleton.web.vocabulary import register_status
 
     register_consumer(
         "med_finance.payment_registered",
@@ -166,3 +168,17 @@ def register_all() -> None:
     )
     for contribution in contributions():
         contribute(contribution)
+    # The receipt's situation in the five fixed tones of the base (v6, #144).
+    register_status(
+        RECEIPT_DOMAIN,
+        {
+            "in_review": (gettext_lazy("Em revisão"), "warning"),
+            "pending": (gettext_lazy("Aguardando emissão"), "warning"),
+            "sent": (gettext_lazy("Enviando"), "brand"),
+            "issued": (gettext_lazy("Recibo emitido"), "success"),
+            "rejected": (gettext_lazy("Recusado pela Receita"), "danger"),
+            "cancel_pending": (gettext_lazy("Cancelamento pendente"), "warning"),
+            "cancelled": (gettext_lazy("Cancelado"), "neutral"),
+            "discarded": (gettext_lazy("Descartado"), "neutral"),
+        },
+    )

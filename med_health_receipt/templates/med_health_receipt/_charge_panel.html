@@ -1,2 +1,2 @@
-{% load i18n %}<ul class="plain-list">{% for row, label in receipts %}<li>{% blocktranslate with day=row.paid_at|date:"d/m/Y" %}Pagamento de {{ day }}{% endblocktranslate %}: <span class="badge">{{ label }}</span>{% if row.protocol %} · {{ row.protocol }}{% endif %}</li>{% endfor %}</ul>
+{% load i18n skeleton_format %}<ul class="plain-list">{% for row, label in receipts %}<li>{% blocktranslate with day=row.paid_at|moment:"date" %}Pagamento de {{ day }}{% endblocktranslate %}: {{ row.status|status_badge:"med_health_receipt.receipt" }}{% if row.protocol %} · {{ row.protocol }}{% endif %}</li>{% endfor %}</ul>
 <p><a href="{% url 'med_health_receipt:home' organization_id %}">{% translate "Abrir o Receita Saúde" %}</a></p>
