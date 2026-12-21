@@ -104,9 +104,9 @@ O lote XML (#108) segue os XSD do TISS 04.03.00. A guia emitida aqui precisa gua
 ### Perguntas abertas
 
 - **`tipoAtendimento` 23:** o XSD aceita o valor 23, mas não lhe dá nome. Ele fica fora das escolhas até a ANS o descrever. O 05 (Exames) aparece só nos comentários do XSD e é recusado pela validação.
-- **CBO-S:** o `dm_CBOS` é uma lista fechada, e o profissional do Medvita Core não tem o CBO-S, só a especialidade em texto. Ele entra com o lote (#108), por um campo da app ou do Core.
-- **Domínios do lote:** `tipoConsulta`, `caraterAtendimento`, `regimeAtendimento`, `indicacaoAcidente` e `codigoTabela` são do lote (#108). A guia de consulta só leva consulta eletiva (ADR 2).
-- **Contratado:** o CNES (até 7 dígitos) e o código do prestador na operadora são da clínica e do contrato com cada operadora. Eles entram com o lote.
+- **CBO-S:** o `dm_CBOS` é uma lista fechada, e o profissional do Medvita Core não tem o CBO-S, só a especialidade em texto. Resolvido no ADR 7: a app guarda o CBO-S de cada profissional.
+- **Domínios do lote:** `tipoConsulta`, `caraterAtendimento`, `regimeAtendimento`, `indicacaoAcidente` e `codigoTabela` são do lote (ADR 7). A guia de consulta só leva consulta eletiva (ADR 2).
+- **Contratado:** o CNES (até 7 dígitos) e o código do prestador na operadora são da clínica e do contrato com cada operadora. Resolvido no ADR 7: o CNES fica no livro e o código, na operadora.
 
 ## 5. Os XSD do TISS versionados e validados com a lxml do núcleo (#224)
 
@@ -168,3 +168,60 @@ Situação: **aceita** em 21/12/2026, na implementação do epic #105. As fontes
 
 - A clínica ganha a consulta só com as operadoras já declaradas. As demais seguem pelo portal, sem perder o faturamento.
 - Uma operadora nova pede uma versão da app, por causa da lista de hosts.
+
+## 7. O lote XML TISS 04.03.00 (#108)
+
+## Context
+
+A operadora recebe as guias em lote XML na versão vigente do TISS, a 04.03.00, pelo portal dela. O lote precisa de dados que nem a guia nem o Medvita Core têm: o CNES da clínica, o código da clínica em cada operadora e o CBO-S do profissional, uma lista fechada do esquema (`dm_CBOS`). O esquema e o Componente Organizacional também fixam regras do lote.
+
+## Decision
+
+- **Os dados que faltam são da app:**
+  - O CNPJ, o nome (até 70 caracteres) e o CNES da clínica ficam no livro, pela tela "Dados do faturamento".
+  - O código da clínica na operadora (`codigoPrestadorNaOperadora`, até 14 caracteres) fica na operadora. Sem ele, o lote identifica a clínica pelo CNPJ.
+  - O CBO-S fica numa tabela da app, um por profissional, conferido contra `dm_CBOS` lido do próprio XSD.
+  - Nada disso é pedido ao Core.
+- **Um lote:**
+  - É de uma operadora, um tipo de guia (consulta ou SP/SADT) e um período, com até 100 guias emitidas (Componente Organizacional, item 209; `maxOccurs` 100 do esquema).
+  - Ele toma as guias mais antigas; as demais vão para o próximo lote.
+  - O número (`numeroLote` e `sequencialTransacao`) vem da sequência do núcleo `med_insurance.batch`.
+  - Uma guia está em no máximo um lote vivo, por restrição do banco (`BatchGuide.live`). O lote cancelado libera as guias dele e fica no histórico.
+- **Conferido antes de fechar:**
+  - Os conselhos que o evento não leu (ADR 1) são lidos como a pessoa que monta o lote.
+  - Cada guia é conferida: conselho (número de até 15 caracteres), UF, CBO-S, carteirinha e código TUSS. A clínica também: CNES, CNPJ ou código, e o nome no SP/SADT.
+  - O que falta bloqueia o lote com um motivo que nomeia a guia e o campo, e o XML montado é validado pelo XSD (ADR 5). Só então o lote fecha.
+- **Valores fixos, documentados:**
+  - Tabela 22 (TUSS, procedimentos).
+  - Não acidente (9), regime ambulatorial (01), caráter eletivo (1), recém-nato "N", quantidade 1 e fator 1,00.
+  - O tipo de consulta (1 a 4) e o tipo de atendimento do SP/SADT são escolhidos para o lote inteiro.
+  - O tipo de atendimento só oferece os valores que o XSD enumera e nomeia: 01, 02, 03, 04, 08, 09, 10 e 13. O 05 só aparece num comentário e o esquema o recusa; o 23 não tem nome no esquema e fica fora.
+- **Arquivo e hash:**
+  - O XML é ISO-8859-1, sem recuo e sem comentário, e todo texto é reduzido a ASCII: sem acento; `&` vira "e"; `<` e `>` viram espaço.
+  - O hash do epílogo é o MD5, em hexadecimal minúsculo, dos textos dos elementos folha concatenados na ordem do documento, sem o próprio hash.
+  - O texto oficial é o Componente Organizacional, item 148, que diz ISO-8859-1. Só uma biblioteca não oficial diz UTF-8. Com texto ASCII, as duas leituras dão o mesmo hash.
+- **Refeito, não guardado:**
+  - O lote fecha guardando o que o arquivo escreve além das guias: a identificação da clínica, o dia e a hora da transação no relógio da clínica, os tipos e, em cada `BatchGuide`, o CBO-S.
+  - A guia emitida já é uma cópia congelada.
+  - O lote guarda o SHA-256 do arquivo e o hash TISS. Cada download refaz o XML e confere o SHA-256; se não bater, recusa (`batch_changed`).
+  - Não foi usado o `FileService` do núcleo, que guardaria uma segunda cópia do dado de saúde, com o ciclo de vida de anexo (verificação, remoção) que o lote não precisa. O arquivo refeito é idêntico byte a byte, e o resumo gravado prova isso.
+- **Download:**
+  - Só quem altera o livro baixa o arquivo, autorizado de novo em cada pedido. A recepção vê o lote, mas não o arquivo.
+  - O nome do arquivo é `tiss-lote-<número>-ans-<registro>.xml`, sem dado pessoal.
+  - A resposta vai como anexo, com `Cache-Control: no-store`.
+
+### Consequences
+
+- O lote não sai sem o CNES, o CBO-S e o conselho. O faturista vê na tela o que falta e em qual guia.
+- Uma versão nova do TISS refaz o montador e os esquemas (ADR 5). Os lotes já fechados continuam refeitos pela versão com que fecharam enquanto o montador não mudar; ao mudar, o SHA-256 gravado acusa a diferença.
+
+### Fora do escopo
+
+- O envio por webservice (#111, ADR 6), o demonstrativo e a glosa (#109) e a conciliação (#110).
+- O CID e a indicação clínica, a guia de honorários e a de internação.
+- O tipo de consulta por guia (primeira ou seguimento): o Core não diz.
+
+### Perguntas abertas
+
+- Se cada operadora aceita o CNES `9999999` de quem não tem estabelecimento cadastrado. A app pede o CNES de 7 dígitos e não o inventa.
+- O nome do arquivo que cada portal espera: o padrão não fixa um.

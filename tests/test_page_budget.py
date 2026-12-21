@@ -111,7 +111,7 @@ MIN_ROUTES = {
     "med_equipment": 6,
     "med_health_receipt": 5,
     "med_insights": 3,
-    "med_insurance": 5,
+    "med_insurance": 8,
     "med_intake": 11,
     "med_interop": 10,
     "med_inventory": 7,
@@ -290,12 +290,19 @@ def _insights(clinic, request) -> Prepared:
 
 def _insurance(clinic, request) -> Prepared:
     ready = insurance.build(clinic)
-    ready.priced()
+    operator = ready.priced()
+    ready.billing()
     ready.visit("cons")
     ready.visit("exam")
     ready.issue()
     ready.visit("odd")
-    return Prepared((url(clinic, "med_patients:detail", ready.patient.sysid),))
+    made = ready.batch(operator)
+    return Prepared(
+        (
+            url(clinic, "med_patients:detail", ready.patient.sysid),
+            url(clinic, "med_insurance:batch", made.sysid),
+        )
+    )
 
 
 def _intake(clinic, request) -> Prepared:

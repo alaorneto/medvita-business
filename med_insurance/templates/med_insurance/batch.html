@@ -1,0 +1,17 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_insurance_format %}{% block title %}{% translate "Lote" %} {{ detail.batch.number }} · {% translate "Convênios" %} · {{ site_name }}{% endblock %}
+{% block content %}{% with batch=detail.batch %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Lote" %} <span translate="no">{{ batch.number }}</span></h1><p class="page-description">{{ batch.operator_name }} · {% if batch.kind == "consultation" %}{% translate "Guias de consulta" %}{% else %}{% translate "Guias SP/SADT" %}{% endif %} · {{ batch.period_start|moment:"date" }} {% translate "até" %} {{ batch.period_end|moment:"date" }} · {{ batch.status|status_badge:batch_domain }}</p></div>
+<div class="flex gap-2">{% if book.writable and batch.status == "closed" %}<a class="btn btn-primary" href="{% url 'med_insurance:batch_file' organization_id batch.sysid %}" download>{% translate "Baixar o XML" %}</a>{% endif %}<a class="btn btn-secondary" href="{% url 'med_insurance:batches' organization_id %}">{% translate "Voltar aos lotes" %}</a></div></div>
+{% include "med_insurance/_nav.html" %}
+<dl class="grid gap-x-6 gap-y-2 md:grid-cols-3 mb-6"><div><dt>{% translate "Guias" %}</dt><dd>{{ batch.guide_count }}</dd></div><div><dt>{% translate "Valor" %}</dt><dd class="amount">{{ batch.total|reais }}</dd></div><div><dt>{% translate "Hash TISS" %}</dt><dd translate="no">{{ batch.tiss_hash }}</dd></div></dl>
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Guias do lote" %}</caption>
+<thead><tr><th scope="col">{% translate "Guia" %}</th><th scope="col" class="col-date">{% translate "Consulta" %}</th><th scope="col">{% translate "Paciente" %}</th><th scope="col">{% translate "Procedimento" %}</th><th scope="col" class="amount col-num">{% translate "Valor" %}</th></tr></thead>
+<tbody>{% for guide, patient in rows %}<tr>
+<td data-label="{% translate "Guia" %}" translate="no">{{ guide.number }}</td>
+<td data-label="{% translate "Consulta" %}">{{ guide.performed_on|moment:"date" }}{% if guide.professional_name %}<span class="cell-secondary">{{ guide.professional_name }}</span>{% endif %}</td>
+<td data-label="{% translate "Paciente" %}">{% if patient %}{{ patient.display_name }}<span class="cell-secondary">{{ patient.code }}</span>{% else %}—{% endif %}</td>
+<td data-label="{% translate "Procedimento" %}"><span translate="no">{{ guide.procedure_code }}</span><span class="cell-secondary">{{ guide.procedure_term }}</span></td>
+<td class="amount col-num" data-label="{% translate "Valor" %}">{{ guide.amount|reais }}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma guia neste lote.") icon="documents"|concept_icon %}{% endfor %}</tbody></table></div>
+{% if book.writable and batch.status == "closed" %}<details class="card max-w-3xl mb-6"><summary>{% translate "Cancelar o lote" %}</summary><p class="mt-4">{% translate "Cancele só um lote que a operadora não recebeu. As guias dele ficam livres para outro lote, e este fica no histórico." %}</p><form method="post" class="mt-4">{% csrf_token %}<input type="hidden" name="action" value="cancel"><input type="hidden" name="expected_revision" value="{{ batch.revision }}"><div class="form-actions"><button type="submit" class="btn btn-danger">{% translate "Cancelar o lote" %}</button></div></form></details>{% endif %}
+{% endwith %}{% endblock %}

@@ -36,6 +36,14 @@ A autorização de cada método está na docstring dele e no resumo de [spec.md]
 | `pending_count(*, actor) -> int` | Quantas guias esperam a emissão |
 | `issue_guides(*, actor, limit) -> IssueResult` | Tenta de novo as guias pendentes, faz as contas e completa o conselho das emitidas |
 | `discard_guide(*, actor, guide_id, expected_revision) -> GuideInfo` | Descarta uma guia pendente |
+| `update_provider(*, actor, data, expected_revision) -> BookInfo` | O CNPJ, o nome e o CNES da clínica no lote |
+| `professional_codes(*, actor) -> tuple[ProfessionalCodeInfo, ...]` | O CBO-S de cada profissional |
+| `set_cbos(*, actor, professional_id, cbos, expected_revision) -> ProfessionalCodeInfo` | O CBO-S de um profissional (`None` cria) |
+| `build_batch(*, actor, operator_id, kind, period_start, period_end, consultation_type, service_type, idempotency_key) -> BatchInfo` | Monta, valida pelo XSD e fecha um lote TISS |
+| `batches(*, actor, limit) -> tuple[BatchInfo, ...]` | Os lotes, os mais novos primeiro |
+| `batch(*, actor, batch_id) -> BatchDetail` | Um lote e as guias dele |
+| `cancel_batch(*, actor, batch_id, expected_revision) -> BatchInfo` | Cancela o lote e libera as guias |
+| `batch_file(*, actor, batch_id) -> BatchFile` | O XML do lote, refeito e conferido pelo SHA-256 |
 
 ## DTOs
 
@@ -44,7 +52,8 @@ Os DTOs são congelados, e as datas e horas estão em UTC:
 - `BookInfo`, `OperatorInput` e `OperatorInfo`;
 - `PriceTableInfo`, `PriceItemInfo` e `PriceTableDetail`;
 - `ProcedureInfo` e `CardInfo`;
-- `GuideInfo` e `IssueResult`.
+- `GuideInfo` e `IssueResult`;
+- `ProviderInput`, `ProfessionalCodeInfo`, `BatchInfo`, `BatchDetail` e `BatchFile`.
 
 ## Eventos
 
@@ -55,7 +64,8 @@ A app não publica eventos. Ela consome `med_scheduling.appointment_completed` e
 - **Financeiro:** `register_charge_origin` (com `third_party`), `FinanceService.create_charge` e `create_charge_by_origin`.
 - **Agenda médica:** o evento `appointment_completed`, `SchedulingService.appointment_notice`, `appointment` e `professional`.
 - **Pacientes:** o painel em `med_patients.summary`, `PatientService.coverages`, `coverage`, `summaries` e `setup_flow`, `register_setup_step`, `register_retention_guard`, `register_patient_data_provider`, `clinic_today` e `clinic_timezone`.
-- **Núcleo:** a numeração `med_insurance.guide` e a tabela global `TussProcedure`.
+- **Núcleo:** as numerações `med_insurance.guide` e `med_insurance.batch` e a tabela global `TussProcedure`.
+- **Bibliotecas:** a `lxml` do núcleo, para o XSD do TISS (`tiss/validation.py`).
 
 ## Histórico de versões
 

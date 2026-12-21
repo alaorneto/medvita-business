@@ -19,6 +19,7 @@ from django.utils.translation import gettext, gettext_lazy
 APP_LABEL = "med_insurance"
 GUIDE_DOMAIN = "med_insurance.guide"
 OPERATOR_DOMAIN = "med_insurance.operator"
+BATCH_DOMAIN = "med_insurance.batch"
 PANEL_CODE = "med_insurance.cards"
 # The years an issued guide keeps the patient from being anonymized: the billing to the operator
 # and its statements (docs/compliance.md).
@@ -181,7 +182,7 @@ def register_all() -> None:
     from skeleton.system.slots import contribute
     from skeleton.web.vocabulary import register_status
 
-    from .service_api import GUIDE_SEQUENCE
+    from .service_api import BATCH_SEQUENCE, GUIDE_SEQUENCE
 
     register_consumer(
         "med_scheduling.appointment_completed",
@@ -190,6 +191,8 @@ def register_all() -> None:
         owner_app=APP_LABEL,
     )
     register_sequence(SequenceSpec(key=GUIDE_SEQUENCE, period="none", template="{number:08d}", owner_app=APP_LABEL))
+    # ``numeroLote`` and ``sequencialTransacao`` (st_texto12) of the batch (#108).
+    register_sequence(SequenceSpec(key=BATCH_SEQUENCE, period="none", template="{number:06d}", owner_app=APP_LABEL))
     # Owed by the operator, not the patient: out of the patient's balance (#450).
     register_charge_origin(ChargeOrigin(APP_LABEL, gettext_lazy("Convênios"), third_party=True))
     register_retention_guard("med_insurance.billing_keeping", keeps_patient)
@@ -203,6 +206,10 @@ def register_all() -> None:
             "issued": (gettext_lazy("Emitida"), "success"),
             "discarded": (gettext_lazy("Descartada"), "neutral"),
         },
+    )
+    register_status(
+        BATCH_DOMAIN,
+        {"closed": (gettext_lazy("Fechado"), "success"), "cancelled": (gettext_lazy("Cancelado"), "neutral")},
     )
     register_status(
         OPERATOR_DOMAIN,

@@ -88,6 +88,13 @@ class OperatorForm(forms.Form):
         initial=30,
         help_text=gettext_lazy("O vencimento da conta de cada guia, a partir da emissão."),
     )
+    provider_code = forms.CharField(
+        label=gettext_lazy("Código da clínica na operadora"),
+        max_length=14,
+        required=False,
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
+        help_text=gettext_lazy("O código de prestador que a operadora deu. Vazio: o lote usa o CNPJ da clínica."),
+    )
 
 
 class OperatorEditForm(OperatorForm):
@@ -116,3 +123,63 @@ class PriceForm(forms.Form):
 
 class AmountForm(forms.Form):
     amount = MoneyField(label=gettext_lazy("Novo valor (R$)"))
+
+
+class ProviderForm(forms.Form):
+    """The clinic as the TISS batch names it (#108)."""
+
+    name = forms.CharField(
+        label=gettext_lazy("Nome da clínica"),
+        max_length=70,
+        help_text=gettext_lazy("Como a operadora conhece a clínica; vai na guia SP/SADT."),
+    )
+    cnpj = forms.CharField(
+        label=gettext_lazy("CNPJ da clínica"),
+        max_length=18,
+        widget=forms.TextInput(attrs={"inputmode": "numeric", "autocomplete": "off"}),
+    )
+    cnes = forms.CharField(
+        label=gettext_lazy("CNES"),
+        max_length=7,
+        min_length=7,
+        widget=forms.TextInput(attrs={"inputmode": "numeric", "placeholder": "0000000", "autocomplete": "off"}),
+        help_text=gettext_lazy("O código do estabelecimento no Cadastro Nacional de Estabelecimentos de Saúde."),
+    )
+
+
+class CbosForm(forms.Form):
+    cbos = forms.ChoiceField(label=gettext_lazy("CBO-S"))
+
+    def __init__(self, *args: Any, choices: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["cbos"].choices = [("", gettext_lazy("Escolha o CBO-S")), *choices]
+
+
+class BatchForm(forms.Form):
+    """A batch to build: the operator, the kind of guide, the period and the kind of care (#108)."""
+
+    operator = forms.ChoiceField(label=gettext_lazy("Operadora"))
+    kind = forms.ChoiceField(
+        label=gettext_lazy("Guias"),
+        choices=(("consultation", gettext_lazy("Guias de consulta")), ("sadt", gettext_lazy("Guias SP/SADT"))),
+    )
+    period_start = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(attrs={"type": "date"}))
+    period_end = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(attrs={"type": "date"}))
+    consultation_type = forms.ChoiceField(
+        label=gettext_lazy("Tipo de consulta"),
+        required=False,
+        help_text=gettext_lazy("Só nas guias de consulta: vale para todas as guias do lote."),
+    )
+    service_type = forms.ChoiceField(
+        label=gettext_lazy("Tipo de atendimento"),
+        required=False,
+        help_text=gettext_lazy("Só nas guias SP/SADT: vale para todas as guias do lote."),
+    )
+
+    def __init__(self, *args: Any, operators: Any = (), **kwargs: Any) -> None:
+        from .tiss import domains
+
+        super().__init__(*args, **kwargs)
+        self.fields["operator"].choices = [(str(item.sysid), item.name) for item in operators]
+        self.fields["consultation_type"].choices = [("", "—"), *domains.CONSULTATION_TYPES]
+        self.fields["service_type"].choices = [("", "—"), *domains.service_types()]

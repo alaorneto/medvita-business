@@ -48,6 +48,8 @@ def conflict_text(error: Conflict) -> str:
         "already_set_up": gettext("Os convênios já foram configurados nesta organização."),
         "already_priced": gettext("O procedimento já está na tabela."),
         "not_pending": gettext("A guia não está mais a conferir."),
+        "not_closed": gettext("O lote não está fechado."),
+        "already_set": gettext("O profissional já tem CBO-S. Atualize a página e tente de novo."),
     }
     return texts.get(error.code) or str(error.detail)
 
@@ -171,7 +173,11 @@ def discard(request: HttpRequest, organization_id: UUID, guide_id: UUID) -> Http
 
 def _operator_input(data: dict[str, Any]) -> OperatorInput:
     return OperatorInput(
-        ans_code=data["ans_code"], name=data["name"], cnpj=data["cnpj"], payment_days=data["payment_days"]
+        ans_code=data["ans_code"],
+        name=data["name"],
+        cnpj=data["cnpj"],
+        payment_days=data["payment_days"],
+        provider_code=data.get("provider_code", ""),
     )
 
 
@@ -237,6 +243,7 @@ def operator(request: HttpRequest, organization_id: UUID, operator_id: UUID) -> 
         "ans_code": found.ans_code,
         "cnpj": found.cnpj,
         "payment_days": found.payment_days,
+        "provider_code": found.provider_code,
         "is_active": found.is_active,
     }
     edit = forms.OperatorEditForm(initial=initial)
@@ -430,3 +437,221 @@ def setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         {"organization_id": organization_id, "setup_flow": flow, "form": form, "done": False},
         status=status,
     )
+
+
+# ------------------------------------------------------------------------------------ billing data (#108)
+
+
+@clinic_page()
+def billing(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The clinic as the TISS batch names it (CNPJ, name, CNES) and the CBO-S of each professional."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    from .service_api import ProviderInput
+    from .tiss import domains
+
+    service = _service()
+    try:
+        book = service.book(actor=request.user)
+    except NotFound:
+        return _empty(request, organization_id)
+    back = redirect("med_insurance:billing", organization_id)
+    choices = sorted(domains.cbos().items(), key=lambda item: item[1])
+    provider_form = forms.ProviderForm(
+        initial={"name": book.provider_name, "cnpj": book.provider_cnpj, "cnes": book.cnes}
+    )
+    if request.method == "POST":
+        if not book.writable:
+            raise Http404
+        action = request.POST.get("action", "")
+        try:
+            with transaction.atomic():
+                if action == "provider":
+                    provider_form = forms.ProviderForm(request.POST)
+                    if not provider_form.is_valid():
+                        messages.error(request, gettext("Confira o nome, o CNPJ e o CNES."))
+                        return back
+                    data = provider_form.cleaned_data
+                    service.update_provider(
+                        actor=request.user,
+                        data=ProviderInput(cnpj=data["cnpj"], name=data["name"], cnes=data["cnes"]),
+                        expected_revision=_revision(request),
+                    )
+                    messages.success(request, gettext("Dados do faturamento salvos."))
+                elif action == "cbos":
+                    form = forms.CbosForm(request.POST, choices=choices)
+                    if not form.is_valid():
+                        messages.error(request, gettext("Escolha um CBO-S da lista."))
+                        return back
+                    raw = request.POST.get("expected_revision", "")
+                    service.set_cbos(
+                        actor=request.user,
+                        professional_id=UUID(request.POST.get("professional_id", "")),
+                        cbos=form.cleaned_data["cbos"],
+                        expected_revision=int(raw) if raw.isdigit() else None,
+                    )
+                    messages.success(request, gettext("CBO-S salvo."))
+                else:
+                    raise Http404
+        except ValueError:
+            raise Http404 from None
+        except NotFound:
+            raise Http404 from None
+        except (InvalidInput, Conflict, Forbidden) as error:
+            _fail(request, error)
+        return back
+    try:
+        people = SchedulingService().professionals(actor=request.user, active_only=True)
+    except NotFound:
+        people = ()
+    codes = {item.professional_id: item for item in service.professional_codes(actor=request.user)}
+    rows = [
+        {
+            "professional": person,
+            "code": codes.get(person.sysid),
+            "form": forms.CbosForm(
+                initial={"cbos": codes[person.sysid].cbos} if person.sysid in codes else None,
+                choices=choices,
+                auto_id=f"id_{person.sysid}_%s",
+            ),
+        }
+        for person in people
+    ]
+    return render(
+        request,
+        "med_insurance/billing.html",
+        {
+            "organization_id": organization_id,
+            "section": "billing",
+            "book": book,
+            "provider_form": provider_form,
+            "rows": rows,
+        },
+    )
+
+
+# ------------------------------------------------------------------------------------ batches (#108)
+
+
+@clinic_page()
+def batches(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The TISS batches, and the form that builds one for an operator, a kind of guide and a period."""
+    from .integration import BATCH_DOMAIN
+
+    service = _service()
+    try:
+        book = service.book(actor=request.user)
+    except NotFound:
+        return _empty(request, organization_id)
+    operators = service.operators(actor=request.user, active_only=True)
+    form = forms.BatchForm(request.POST or None, operators=operators)
+    problems: list[str] = []
+    status = 200
+    if request.method == "POST":
+        if not book.writable:
+            raise Http404
+        status = 400
+        if form.is_valid():
+            data = form.cleaned_data
+            try:
+                with transaction.atomic():
+                    made = service.build_batch(
+                        actor=request.user,
+                        operator_id=UUID(data["operator"]),
+                        kind=data["kind"],
+                        period_start=data["period_start"],
+                        period_end=data["period_end"],
+                        consultation_type=data["consultation_type"],
+                        service_type=data["service_type"],
+                        idempotency_key=request.POST.get("idempotency_key", "")[:190] or "page",
+                    )
+            except InvalidInput as error:
+                problems = [str(text) for texts in error.errors.values() for text in texts]
+            except Conflict as error:
+                problems = [conflict_text(error)]
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            else:
+                messages.success(
+                    request,
+                    gettext("Lote %(number)s fechado com %(n)s guia(s).")
+                    % {"number": made.number, "n": made.guide_count},
+                )
+                return redirect("med_insurance:batch", organization_id, made.sysid)
+    return render(
+        request,
+        "med_insurance/batches.html",
+        {
+            "organization_id": organization_id,
+            "section": "batches",
+            "book": book,
+            "batches": service.batches(actor=request.user),
+            "form": form,
+            "problems": problems,
+            "idempotency_key": request.POST.get("idempotency_key") or uuid.uuid4().hex,
+            "batch_domain": BATCH_DOMAIN,
+        },
+        status=status,
+    )
+
+
+@clinic_page()
+def batch(request: HttpRequest, organization_id: UUID, batch_id: UUID) -> HttpResponse:
+    """A batch: its guides, the download of its XML and its cancellation."""
+    from .integration import BATCH_DOMAIN
+
+    service = _service()
+    try:
+        book = service.book(actor=request.user)
+        detail = service.batch(actor=request.user, batch_id=batch_id)
+    except NotFound:
+        raise Http404 from None
+    if request.method == "POST":
+        if not book.writable or request.POST.get("action") != "cancel":
+            raise Http404
+        try:
+            with transaction.atomic():
+                service.cancel_batch(actor=request.user, batch_id=batch_id, expected_revision=_revision(request))
+        except NotFound:
+            raise Http404 from None
+        except (InvalidInput, Conflict, Forbidden) as error:
+            _fail(request, error)
+        else:
+            messages.success(request, gettext("Lote cancelado; as guias dele podem entrar em outro lote."))
+        return redirect("med_insurance:batch", organization_id, batch_id)
+    patients = {
+        item.sysid: item
+        for item in PatientService().summaries(
+            actor=request.user, patient_ids=tuple(dict.fromkeys(guide.patient_id for guide in detail.guides))
+        )
+    }
+    return render(
+        request,
+        "med_insurance/batch.html",
+        {
+            "organization_id": organization_id,
+            "section": "batches",
+            "book": book,
+            "detail": detail,
+            "rows": [(guide, patients.get(guide.patient_id)) for guide in detail.guides],
+            "batch_domain": BATCH_DOMAIN,
+            "guide_domain": GUIDE_DOMAIN,
+        },
+    )
+
+
+@clinic_page()
+def batch_file(request: HttpRequest, organization_id: UUID, batch_id: UUID) -> HttpResponse:
+    """The batch's XML: authorized again at every download, for who writes the book only."""
+    try:
+        found = _service().batch_file(actor=request.user, batch_id=batch_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except Conflict as error:
+        messages.error(request, conflict_text(error))
+        return redirect("med_insurance:batch", organization_id, batch_id)
+    response = HttpResponse(found.content, content_type="application/xml; charset=ISO-8859-1")
+    response["Content-Disposition"] = f'attachment; filename="{found.filename}"'
+    response["Cache-Control"] = "no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response

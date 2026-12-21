@@ -6,7 +6,7 @@ Medvita Business é o pacote da suíte Medvita que reúne tudo o que vai além d
 
 ## Apps planejadas
 
-Receita Saúde, Mensagens, Assinatura digital, Prescrição, Pré-consulta, Pagamento online, Portal do paciente (a entrada por convite, #45), NFS-e, Equipamentos, Repasse e rateio, Convênios (operadoras, tabelas TUSS e guias, #106 e #107), Pacotes, Estoque, Recepção, Indicadores, Telemedicina, Assistente e Interoperabilidade (o envio das vacinas aplicadas à RNDS, #40; a exportação do prontuário em FHIR, #41; os resultados de exame recebidos dos laboratórios, #42) já existem; as demais nascem no epic de cada uma (veja as issues `epic`). A tabela segue a ordem do roteiro em `docs/roadmap.md`: fase 1 (consultório) até Portal do paciente, fase 2 (clínica) até Indicadores, fase 3 (ampliação) no fim.
+Receita Saúde, Mensagens, Assinatura digital, Prescrição, Pré-consulta, Pagamento online, Portal do paciente (a entrada por convite, #45), NFS-e, Equipamentos, Repasse e rateio, Convênios (operadoras, tabelas TUSS, guias e lote XML TISS, #106 a #108), Pacotes, Estoque, Recepção, Indicadores, Telemedicina, Assistente e Interoperabilidade (o envio das vacinas aplicadas à RNDS, #40; a exportação do prontuário em FHIR, #41; os resultados de exame recebidos dos laboratórios, #42) já existem; as demais nascem no epic de cada uma (veja as issues `epic`). A tabela segue a ordem do roteiro em `docs/roadmap.md`: fase 1 (consultório) até Portal do paciente, fase 2 (clínica) até Indicadores, fase 3 (ampliação) no fim.
 
 | Pacote e label | `app_id` | Nome exibido | Para quê |
 |---|---|---|---|
@@ -20,7 +20,7 @@ Receita Saúde, Mensagens, Assinatura digital, Prescrição, Pré-consulta, Paga
 | `med_nfse` | `io.medvita.nfse` | NFS-e | Nota fiscal de serviço eletrônica no padrão nacional |
 | `med_equipment` | `io.medvita.equipment` | Equipamentos | Inventário, manutenção e calibração dos aparelhos (RDC 509/2021), ordens de serviço, uso e custo |
 | `med_payout` | `io.medvita.payout` | Repasse e rateio | Repasse da receita e rateio das despesas entre os profissionais, por regra, com fechamento selado, demonstrativo e conta a pagar do saldo |
-| `med_insurance` | `io.medvita.insurance` | Convênios | Operadoras pelo registro ANS, tabelas de preço TUSS, guias de consulta e SP/SADT das consultas realizadas com a conta no Financeiro; depois, lotes TISS, glosas e conciliação com as operadoras |
+| `med_insurance` | `io.medvita.insurance` | Convênios | Operadoras pelo registro ANS, tabelas de preço TUSS, guias de consulta e SP/SADT das consultas realizadas com a conta no Financeiro e lotes XML TISS 04.03.00 validados pelo XSD oficial; depois, demonstrativos, glosas e conciliação com as operadoras |
 | `med_packages` | `io.medvita.packages` | Pacotes | Pacotes de sessões pré-pagos usados pela consulta realizada, planos recorrentes com a conta de cada ciclo e orçamentos convertidos em conta |
 | `med_telehealth` | `io.medvita.telehealth` | Telemedicina | Teleconsulta conforme a Resolução CFM 2.314/2022: sala de vídeo por consulta no servidor Jitsi da plataforma, termo antes de cada chamada, registro no prontuário, envio dos documentos e entrada pelo portal |
 | `med_reception` | `io.medvita.reception` | Recepção | Painel de chamada, check-in por link ou QR code e totem |

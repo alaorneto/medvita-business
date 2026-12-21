@@ -7,13 +7,15 @@ A app fatura as consultas pagas por convênio no padrão TISS da ANS. Nesta etap
 - **Tabela TUSS:** global, como a CID-10 do prontuário, carregada pelo operador da plataforma com o comando `load_insurance_tuss`.
 - **Guias (#107):** a consulta de convênio realizada vira uma guia de consulta ou SP/SADT, emitida na hora com a conta da operadora no Financeiro (origem `med_insurance`, fora do saldo do paciente).
 
-O lote XML (#108), o demonstrativo e as glosas (#109), a conciliação (#110) e o webservice das operadoras (#111) vêm depois.
+- **Lote XML (#108):** o faturista monta o lote TISS 04.03.00 por operadora, tipo de guia e período, validado pelo XSD oficial (#224), e baixa o XML.
+
+O demonstrativo e as glosas (#109), a conciliação (#110) e o webservice das operadoras (#111, decidido no ADR 6) vêm depois.
 
 ## Contract
 
 - **Serviço:** `InsuranceService` em `service_api.py`, descrito em [service-api.md](service-api.md).
 - **Contêiner:** `InsuranceBook`, um por organização. O Financeiro lê e altera; a recepção só lê. Outros grupos são escolhidos no passo de configuração.
-- **Tabelas derivadas do livro:** operadoras, tabelas de preço, preços e guias.
+- **Tabelas derivadas do livro:** operadoras, tabelas de preço, preços, guias, CBO-S dos profissionais, lotes e as guias de cada lote.
 - **Tabela global:** `TussProcedure` (código de 8 dígitos, termo, versão `AAAAMM`, `listed`).
 - **Autorização:** os métodos pedem a leitura ou a alteração do livro. As carteirinhas pedem a leitura do paciente (`PatientService.coverages`). A emissão por uma pessoa (`issue_guides`) pede também a leitura da consulta e do paciente e a alteração no caixa padrão, porque faz a conta pelo `FinanceService.create_charge`; a do evento roda sem ator, pelos métodos de sistema do Core.
 - **Operadora:**
@@ -42,6 +44,15 @@ O lote XML (#108), o demonstrativo e as glosas (#109), a conciliação (#110) e 
   - **Motivos da espera:** a guia que não se completa fica pendente com o motivo: sem carteirinha na consulta, carteirinha vencida no dia, número da carteirinha acima de 20 caracteres, operadora não cadastrada, código fora da TUSS, código fora da vigência no dia, procedimento sem preço ou recusa do Financeiro (num savepoint: o evento nunca falha por isso). A guia de consulta ou paciente que a pessoa não lê fica para quem lê.
   - **Tipo:** guia de consulta para os códigos TUSS 10101012 e 10101020 (consulta eletiva no consultório e no domicílio); guia SP/SADT para qualquer outro (ADR 2).
   - **Situações:** a conferir (`warning`), emitida (`success`) e descartada (`neutral`), por `register_status`. A guia pendente pode ser descartada; a emitida não.
+- **Dados do faturamento (#108):** o livro guarda o CNPJ, o nome (até 70 caracteres) e o CNES (7 dígitos) da clínica; a operadora, o código da clínica nela (até 14 caracteres, opcional); cada profissional da agenda, o CBO-S da lista `dm_CBOS` do XSD. Quem altera o livro os muda; os lotes fechados guardam o que tinham.
+- **Lote (`build_batch`, ADR 7):**
+  - É de uma operadora, um tipo de guia e um período de até um ano, com até 100 guias emitidas que não estão em lote vivo, das mais antigas para as mais novas.
+  - O lote de consulta leva o tipo de consulta (1 a 4) e o de SP/SADT o tipo de atendimento que o XSD enumera e nomeia (01, 02, 03, 04, 08, 09, 10 e 13).
+  - Antes de fechar, a app lê como a pessoa os conselhos que faltam, confere cada guia e a clínica e valida o XML pelo XSD. O que falta bloqueia o lote, com o número da guia e o campo; o erro do XSD diz a linha e o elemento, nunca o valor.
+  - Fechado, o lote recebe o número da sequência `med_insurance.batch` e guarda o SHA-256 do arquivo e o hash TISS. Uma guia está em um lote vivo só (restrição do banco); cancelar o lote libera as guias.
+  - A mesma chave do mesmo ator devolve o lote já fechado.
+- **Arquivo (`batch_file`):** ISO-8859-1, sem recuo, com texto ASCII e o hash MD5 das folhas (Componente Organizacional, item 148). É refeito dos dados congelados a cada download e conferido pelo SHA-256 gravado; não há cópia guardada. Só quem altera o livro o baixa, autorizado em cada pedido; o nome é `tiss-lote-<número>-ans-<registro>.xml`, sem dado pessoal, e a resposta vai com `Cache-Control: no-store`.
+- **Situações do lote:** fechado (`success`) e cancelado (`neutral`), por `register_status`.
 - **Retenção:** a guia emitida nos últimos 5 anos impede anonimizar o paciente (faturamento e demonstrativos, [conformidade](../../docs/compliance.md)).
 - **Dados do titular:** o relatório lista cada guia que quem pede lê, com o dia, o número, a situação e a operadora.
 - **Exclusão:** nada é excluído. A operadora e a tabela saem por `is_active`, o preço por exclusão lógica, a guia pela situação.
@@ -70,3 +81,4 @@ O lote XML (#108), o demonstrativo e as glosas (#109), a conciliação (#110) e 
 - Concluir a consulta de convênio gera uma guia e uma conta com a origem da app, fora do saldo do paciente.
 - A guia que não se completa espera com o motivo e é emitida depois de corrigida a causa; guias presas não travam as mais novas.
 - O evento repetido e a emissão repetida não duplicam a guia nem a conta; a consulta particular não gera nada.
+- O lote gerado passa no XSD, nas guias de consulta e SP/SADT, com o hash MD5 das folhas; a guia já faturada não entra em outro lote; o lote só é baixado por quem altera o livro, na organização dele.

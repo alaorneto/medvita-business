@@ -6,12 +6,14 @@ Regras do repositório: [`../AGENTS.md`](../AGENTS.md), e por ele as do núcleo 
 
 Faturamento de convênio no padrão TISS: operadoras, tabelas de preço TUSS, a carteirinha do paciente ligada à operadora e as guias de consulta e SP/SADT, cada uma com a conta no Financeiro.
 
-**Não faz ainda:** lote XML (#108), demonstrativo e glosa (#109), conciliação (#110) e webservice da operadora (#111). O lote espera o XSD oficial; nenhuma biblioteca de XML entra sem issue própria.
+Também monta o lote XML TISS 04.03.00, validado pelo XSD oficial (#108, #224).
+
+**Não faz ainda:** demonstrativo e glosa (#109), conciliação (#110) e webservice da operadora (#111, decidido no ADR 6).
 
 ## Tabelas
 
 - **Contêiner:** `InsuranceBook`.
-- **Derivadas:** `Operator`, `PriceTable`, `PriceItem` e `Guide`.
+- **Derivadas:** `Operator`, `PriceTable`, `PriceItem`, `Guide`, `ProfessionalCode`, `Batch` e `BatchGuide`.
 - **Global:** `TussProcedure`, gravada só por `load_insurance_tuss`.
 - **Dados pessoais:** o paciente por referência; o número da carteirinha copiado na guia emitida, em `personal_fields` (a guia TISS não leva o nome do titular). O procedimento da guia é dado de saúde: não vai para URL, log nem evento.
 
@@ -22,7 +24,8 @@ Faturamento de convênio no padrão TISS: operadoras, tabelas de preço TUSS, a 
 3. Toda conta é do Financeiro, com a origem `med_insurance` e a chave `guide:<sysid>`.
 4. A carga da TUSS é tudo ou nada.
 5. Nada é excluído; a operadora e a tabela saem por `is_active`, o preço por exclusão lógica, a guia pela situação.
-6. Todo XML do TISS é lido por `tiss/validation.py` (sem DOCTYPE, entidade nem rede) e validado pelos XSD de `tiss/schemas/`, que nunca são editados (`SOURCE.md`). A `lxml` vem do núcleo e não entra no pacote.
+6. Um lote fechado nunca muda: o XML é refeito dos dados congelados e conferido pelo SHA-256 gravado. Uma guia está em um lote vivo só.
+7. Todo XML do TISS é lido por `tiss/validation.py` (sem DOCTYPE, entidade nem rede) e validado pelos XSD de `tiss/schemas/`, que nunca são editados (`SOURCE.md`). A `lxml` vem do núcleo e não entra no pacote.
 
 ## Testes e especificação
 

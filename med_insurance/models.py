@@ -42,9 +42,16 @@ class TussProcedure(SystemRecord):
 
 
 class InsuranceBook(SecuredRecord):
-    """The book of the operators, price tables and guides of the organization: one, made by the setup."""
+    """The book of the operators, price tables and guides of the organization: one, made by the setup.
+
+    It keeps the clinic as the TISS batch names it (#108): the CNPJ, the name (``nomeContratado``) and
+    the CNES of the establishment. These are the app's own: Medvita Core has no CNES.
+    """
 
     name = models.CharField(max_length=120)
+    provider_cnpj = models.CharField(max_length=14, blank=True)
+    provider_name = models.CharField(max_length=70, blank=True)
+    cnes = models.CharField(max_length=7, blank=True)
 
     class Meta(SecuredRecord.Meta):
         ordering = ("created_at", "sysid")
@@ -59,6 +66,8 @@ class Operator(OrganizationRecord):
     cnpj = models.CharField(max_length=14)
     # Days from the guide to the due date of its charge: the operator's payment term.
     payment_days = models.PositiveIntegerField(default=30)
+    # ``codigoPrestadorNaOperadora`` (#108): the clinic's code at this operator; empty, the CNPJ is used.
+    provider_code = models.CharField(max_length=14, blank=True)
     is_active = models.BooleanField(default=True)
     immutable_fields = ("book_id",)
 
@@ -195,3 +204,132 @@ class Guide(OrganizationRecord):
             models.Index(fields=("organization", "status", "tried_at"), name="med_insurance_guide_tries"),
         ]
         ordering = ("-performed_on", "-created_at", "sysid")
+
+
+class ProfessionalCode(OrganizationRecord):
+    """The CBO-S of a professional of the schedule, as the TISS guide needs it (``dm_CBOS``, #108).
+
+    Medvita Core keeps the professional's specialty in free text; the guide needs a code of the
+    closed list of the schema, so the app keeps it, one per professional (by ``sysid``).
+    """
+
+    book = models.ForeignKey(InsuranceBook, on_delete=models.PROTECT, related_name="+")
+    professional_id = models.UUIDField()
+    cbos = models.CharField(max_length=6)
+    immutable_fields = ("book_id", "professional_id")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.CheckConstraint(condition=Q(cbos__regex=r"^[0-9]{6}$"), name="med_insurance_cbos_digits"),
+            models.UniqueConstraint(
+                fields=("organization", "professional_id"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_insurance_one_cbos_per_professional",
+            ),
+        ]
+        ordering = ("created_at", "sysid")
+
+
+class Batch(OrganizationRecord):
+    """A TISS batch (``loteGuias``) of one operator, one kind of guide and one period, closed when built.
+
+    Closing freezes what the file writes beyond the guides (the clinic's identification, the
+    transaction's day and time, the kind of care) and records the file's SHA-256 and TISS hash: the
+    XML is rebuilt from this, the guides and their ``BatchGuide`` rows for each download, and must
+    match (ADR 7). Cancelling it frees its guides for another batch.
+    """
+
+    class Status(models.TextChoices):
+        CLOSED = "closed", gettext_lazy("Fechado")
+        CANCELLED = "cancelled", gettext_lazy("Cancelado")
+
+    book = models.ForeignKey(InsuranceBook, on_delete=models.PROTECT, related_name="+")
+    operator = models.ForeignKey(Operator, on_delete=models.PROTECT, related_name="+")
+    kind = models.CharField(max_length=12, choices=Guide.Kind.choices)
+    status = models.CharField(max_length=9, choices=Status.choices, default=Status.CLOSED)
+    number = models.CharField(max_length=12)
+    period_start = models.DateField()
+    period_end = models.DateField()
+    operator_ans = models.CharField(max_length=6)
+    provider_code = models.CharField(max_length=14, blank=True)
+    provider_cnpj = models.CharField(max_length=14, blank=True)
+    provider_name = models.CharField(max_length=70, blank=True)
+    cnes = models.CharField(max_length=7)
+    transaction_date = models.DateField()
+    transaction_time = models.TimeField()
+    consultation_type = models.CharField(max_length=1, blank=True)
+    service_type = models.CharField(max_length=2, blank=True)
+    guide_count = models.PositiveSmallIntegerField()
+    total = models.PositiveBigIntegerField()
+    xml_sha256 = models.CharField(max_length=64)
+    tiss_hash = models.CharField(max_length=32)
+    closed_by = models.UUIDField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.UUIDField(null=True, blank=True)
+    immutable_fields = (
+        "book_id",
+        "operator_id",
+        "kind",
+        "number",
+        "period_start",
+        "period_end",
+        "operator_ans",
+        "provider_code",
+        "provider_cnpj",
+        "provider_name",
+        "cnes",
+        "transaction_date",
+        "transaction_time",
+        "consultation_type",
+        "service_type",
+        "guide_count",
+        "total",
+        "xml_sha256",
+        "tiss_hash",
+    )
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "number"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_insurance_one_batch_per_number",
+            ),
+            models.CheckConstraint(
+                condition=Q(guide_count__gte=1, guide_count__lte=100), name="med_insurance_batch_size"
+            ),
+            models.CheckConstraint(
+                condition=Q(period_end__gte=models.F("period_start")), name="med_insurance_batch_period"
+            ),
+        ]
+        ordering = ("-created_at", "sysid")
+
+
+class BatchGuide(OrganizationRecord):
+    """A guide in a batch, in its order, with the CBO-S frozen when the batch was closed.
+
+    ``live`` is false once the batch is cancelled: a guide is in one live batch at most (database
+    constraint), and the cancelled batch keeps the record of what it had.
+    """
+
+    batch = models.ForeignKey(Batch, on_delete=models.PROTECT, related_name="+")
+    guide = models.ForeignKey(Guide, on_delete=models.PROTECT, related_name="+")
+    position = models.PositiveSmallIntegerField()
+    cbos = models.CharField(max_length=6)
+    live = models.BooleanField(default=True)
+    immutable_fields = ("batch_id", "guide_id", "position", "cbos")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "guide"),
+                condition=Q(deleted_at__isnull=True, live=True),
+                name="med_insurance_one_live_batch_per_guide",
+            ),
+            models.UniqueConstraint(
+                fields=("organization", "batch", "position"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_insurance_batch_position",
+            ),
+        ]
+        ordering = ("position", "sysid")

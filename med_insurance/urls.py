@@ -10,5 +10,9 @@ urlpatterns = [
     path("operators/", views.operators, name="operators"),
     path("operators/<uuid:operator_id>/", views.operator, name="operator"),
     path("tables/<uuid:table_id>/", views.table, name="table"),
+    path("billing/", views.billing, name="billing"),
+    path("batches/", views.batches, name="batches"),
+    path("batches/<uuid:batch_id>/", views.batch, name="batch"),
+    path("batches/<uuid:batch_id>/xml/", views.batch_file, name="batch_file"),
     path("setup/", views.setup, name="setup"),
 ]

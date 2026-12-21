@@ -16,6 +16,7 @@ reason; ``issue_guides``, run by the person who bills, is the retry by the same 
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -39,11 +40,22 @@ from skeleton.service_api import (
 )
 
 from . import services
-from .models import Guide, InsuranceBook, Operator, PriceItem, PriceTable, TussProcedure
+from .models import (
+    Batch,
+    BatchGuide,
+    Guide,
+    InsuranceBook,
+    Operator,
+    PriceItem,
+    PriceTable,
+    ProfessionalCode,
+    TussProcedure,
+)
 
 APP_LABEL = "med_insurance"
 BOOK_TABLE = "med_insurance.insurancebook"
 GUIDE_SEQUENCE = "med_insurance.guide"
+BATCH_SEQUENCE = "med_insurance.batch"
 ISSUE_LIMIT = 50
 # ``issue_guides`` looks at up to ``SCAN_FACTOR`` times its limit (at most ``SCAN_MAX``) of pending guides.
 SCAN_FACTOR = 10
@@ -56,10 +68,24 @@ MAX_AMOUNT = 100_000_000
 
 @dataclass(frozen=True, slots=True)
 class BookInfo:
+    """The book; ``provider_*`` and ``cnes`` are the clinic as the TISS batch names it (#108)."""
+
     sysid: UUID
     name: str
     writable: bool
     revision: int
+    provider_cnpj: str = ""
+    provider_name: str = ""
+    cnes: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderInput:
+    """The clinic in the TISS batch: its CNPJ, its name (up to 70) and the CNES of the establishment."""
+
+    cnpj: str
+    name: str
+    cnes: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +96,8 @@ class OperatorInput:
     name: str
     cnpj: str
     payment_days: int = 30
+    # ``codigoPrestadorNaOperadora`` (#108), up to 14 characters; empty, the batch uses the CNPJ.
+    provider_code: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +109,7 @@ class OperatorInfo:
     payment_days: int
     is_active: bool
     revision: int
+    provider_code: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +215,51 @@ class IssueResult:
     remaining: int
 
 
+@dataclass(frozen=True, slots=True)
+class ProfessionalCodeInfo:
+    """The CBO-S the app keeps for a professional of the schedule (``dm_CBOS`` of the TISS)."""
+
+    sysid: UUID
+    professional_id: UUID
+    cbos: str
+    label: str
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class BatchInfo:
+    """A TISS batch: closed (its file can be downloaded) or cancelled (its guides freed)."""
+
+    sysid: UUID
+    operator_id: UUID
+    operator_name: str
+    kind: str
+    status: str
+    number: str
+    period_start: date
+    period_end: date
+    guide_count: int
+    total: int
+    tiss_hash: str
+    created_at: datetime
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class BatchDetail:
+    batch: BatchInfo
+    guides: tuple[GuideInfo, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class BatchFile:
+    """The XML of a batch: a file name with no personal data, the bytes and their SHA-256."""
+
+    filename: str
+    content: bytes
+    sha256: str
+
+
 # ------------------------------------------------------------------------------------ helpers
 
 
@@ -285,7 +359,13 @@ def _term_views(codes: set[str]) -> dict[str, services.TermView]:
 
 
 def operator_info(row: Operator) -> OperatorInfo:
-    return OperatorInfo(row.pk, row.ans_code, row.name, row.cnpj, row.payment_days, row.is_active, row.revision)
+    return OperatorInfo(
+        row.pk, row.ans_code, row.name, row.cnpj, row.payment_days, row.is_active, row.revision, row.provider_code
+    )
+
+
+def book_info(row: InsuranceBook, writable: bool) -> BookInfo:
+    return BookInfo(row.pk, row.name, writable, row.revision, row.provider_cnpj, row.provider_name, row.cnes)
 
 
 def table_info(row: PriceTable) -> PriceTableInfo:
@@ -324,7 +404,7 @@ def guide_info(row: Guide, operators: dict[UUID, str] | None = None) -> GuideInf
     )
 
 
-def _operator_data(data: object) -> tuple[str, str, str, int]:
+def _operator_data(data: object) -> tuple[str, str, str, int, str]:
     if not isinstance(data, OperatorInput):
         raise InvalidInput({"data": [gettext("Informe a operadora.")]})
     ans = services.digits(data.ans_code if isinstance(data.ans_code, str) else "")
@@ -336,7 +416,10 @@ def _operator_data(data: object) -> tuple[str, str, str, int]:
         raise InvalidInput({"cnpj": [gettext("Informe um CNPJ válido.")]})
     if type(data.payment_days) is not int or not 0 <= data.payment_days <= 180:
         raise InvalidInput({"payment_days": [gettext("Use de 0 a 180 dias.")]})
-    return ans, name, cnpj, data.payment_days
+    code = data.provider_code.strip() if isinstance(data.provider_code, str) else None
+    if code is None or len(code) > 14 or (code and not code.isascii()):
+        raise InvalidInput({"provider_code": [gettext("Use até 14 caracteres, sem acento.")]})
+    return ans, name, cnpj, data.payment_days, code
 
 
 def _views(book: InsuranceBook) -> tuple[list[services.OperatorView], list[services.TableView]]:
@@ -492,6 +575,86 @@ def complete_guide(
         return "issued"
 
 
+def _clinic_zone() -> Any:
+    from zoneinfo import ZoneInfo
+
+    from applications.med_patients.service_api import clinic_timezone
+
+    return ZoneInfo(clinic_timezone(actor=_context_actor()).name)
+
+
+def _missing(row: Guide, codes: dict[UUID, str], ufs: dict[str, str]) -> str:
+    """What the batch needs and the issued guide lacks, in words; empty when nothing."""
+    if not row.council_code or not row.council_number:
+        return gettext("falta o conselho do profissional")
+    if len(row.council_number) > 15:
+        return gettext("o número do conselho passa de 15 caracteres")
+    if row.council_state not in ufs:
+        return gettext("falta a UF do conselho do profissional")
+    if row.professional_id is None or row.professional_id not in codes:
+        return gettext("falta o CBO-S do profissional")
+    if not row.card_number or len(row.card_number) > 20:
+        return gettext("falta o número da carteirinha")
+    if not services.is_tuss_code(row.procedure_code):
+        return gettext("o procedimento não é um código TUSS")
+    return ""
+
+
+def _batch_data(batch: Batch, links: list[BatchGuide], guides: list[Guide]) -> Any:
+    """The frozen data the batch's file writes, in the order of its guides."""
+    from .tiss import batch as tiss_batch
+    from .tiss import domains
+
+    ufs = domains.uf_codes()
+    return tiss_batch.BatchData(
+        number=batch.number,
+        kind=batch.kind,
+        operator_ans=batch.operator_ans,
+        provider_code=batch.provider_code,
+        provider_cnpj=batch.provider_cnpj,
+        provider_name=batch.provider_name,
+        cnes=batch.cnes,
+        transaction_date=batch.transaction_date,
+        transaction_time=batch.transaction_time,
+        consultation_type=batch.consultation_type,
+        service_type=batch.service_type,
+        guides=tuple(
+            tiss_batch.GuideData(
+                number=row.number,
+                card_number=row.card_number,
+                performed_on=row.performed_on,
+                procedure_code=row.procedure_code,
+                procedure_term=row.procedure_term,
+                amount=row.amount,
+                professional_name=row.professional_name,
+                council_code=row.council_code,
+                council_number=row.council_number,
+                council_uf=ufs.get(row.council_state, ""),
+                cbos=link.cbos,
+            )
+            for link, row in zip(links, guides, strict=True)
+        ),
+    )
+
+
+def _batch_info(row: Batch, operator_name: str | None = None) -> BatchInfo:
+    return BatchInfo(
+        row.pk,
+        row.operator_id,
+        operator_name if operator_name is not None else row.operator.name,
+        row.kind,
+        row.status,
+        row.number,
+        row.period_start,
+        row.period_end,
+        row.guide_count,
+        row.total,
+        row.tiss_hash,
+        as_utc(row.created_at),
+        row.revision,
+    )
+
+
 # ------------------------------------------------------------------------------------ service
 
 
@@ -543,7 +706,7 @@ class InsuranceService(ServiceAPI):
         if existing is not None:
             if existing.pk != sysid:
                 raise Conflict("already_set_up")
-            return BookInfo(existing.pk, existing.name, True, existing.revision)
+            return book_info(existing, True)
         book = InsuranceBook(
             sysid=sysid,
             organization_id=organization,
@@ -559,7 +722,7 @@ class InsuranceService(ServiceAPI):
                 access.grant_record_access(
                     actor=actor, table_key=BOOK_TABLE, record_id=book.pk, action=action, group_id=group
                 )
-        return BookInfo(book.pk, book.name, True, book.revision)
+        return book_info(book, True)
 
     @service_method(read_only=True, since="0.4.0")
     def book(self, *, actor: Any) -> BookInfo:
@@ -570,7 +733,7 @@ class InsuranceService(ServiceAPI):
         Efeitos: nenhum.
         """
         book = _book(actor)
-        return BookInfo(book.pk, book.name, _queryset(InsuranceBook, actor, "update").exists(), book.revision)
+        return book_info(book, _queryset(InsuranceBook, actor, "update").exists())
 
     @service_method(read_only=True, since="0.4.0")
     def is_set_up(self, *, actor: Any) -> bool:
@@ -649,7 +812,7 @@ class InsuranceService(ServiceAPI):
         existing = Operator.objects.filter(pk=sysid).first()
         if existing is not None:
             return operator_info(existing)
-        ans, name, cnpj, days = _operator_data(data)
+        ans, name, cnpj, days, code = _operator_data(data)
         if Operator.objects.filter(book=book, ans_code=ans).exists():
             raise Conflict("integrity_conflict", gettext("Já existe uma operadora com este registro ANS."))
         row = Operator(
@@ -660,6 +823,7 @@ class InsuranceService(ServiceAPI):
             name=name,
             cnpj=cnpj,
             payment_days=days,
+            provider_code=code,
         )
         row.save()
         return operator_info(row)
@@ -676,12 +840,19 @@ class InsuranceService(ServiceAPI):
         """
         row = _row(actor, Operator, operator_id, "operator_id", write=True, lock=True)
         _check_revision(row, expected_revision)
-        ans, name, cnpj, days = _operator_data(data)
+        ans, name, cnpj, days, code = _operator_data(data)
         if type(is_active) is not bool:
             raise InvalidInput({"is_active": [gettext("Diga se a operadora está ativa.")]})
         if Operator.objects.filter(book=row.book, ans_code=ans).exclude(pk=row.pk).exists():
             raise Conflict("integrity_conflict", gettext("Já existe uma operadora com este registro ANS."))
-        values = {"ans_code": ans, "name": name, "cnpj": cnpj, "payment_days": days, "is_active": is_active}
+        values = {
+            "ans_code": ans,
+            "name": name,
+            "cnpj": cnpj,
+            "payment_days": days,
+            "provider_code": code,
+            "is_active": is_active,
+        }
         changed = {field for field, value in values.items() if getattr(row, field) != value}
         if changed:
             for field in changed:
@@ -1005,3 +1176,327 @@ class InsuranceService(ServiceAPI):
         row.status = Guide.Status.DISCARDED
         row.save(update_fields={"status"})
         return guide_info(row)
+
+    # ---------------------------------------------------------------- the clinic in the TISS (#108)
+
+    @service_method(read_only=False, since="0.4.0")
+    def update_provider(self, *, actor: Any, data: ProviderInput, expected_revision: int) -> BookInfo:
+        """Set the clinic as the TISS batch names it: the CNPJ, the name and the CNES, with CAS.
+
+        Autorização: alteração no livro.
+        Erros: NotFound; Forbidden; InvalidInput (CNPJ, nome de até 70, CNES de 7 dígitos);
+        Conflict("stale_revision").
+        Efeitos: grava o livro; os lotes já fechados guardam o que tinham.
+        """
+        book = _book(actor, write=True)
+        book = InsuranceBook.objects.select_for_update().get(pk=book.pk)
+        _check_revision(book, expected_revision)
+        if not isinstance(data, ProviderInput):
+            raise InvalidInput({"data": [gettext("Informe os dados da clínica.")]})
+        cnpj = services.digits(data.cnpj if isinstance(data.cnpj, str) else "")
+        if not services.is_cnpj(cnpj):
+            raise InvalidInput({"cnpj": [gettext("Informe um CNPJ válido.")]})
+        name = _text(data.name, "name", 70)
+        cnes = services.digits(data.cnes if isinstance(data.cnes, str) else "")
+        if len(cnes) != 7:
+            raise InvalidInput({"cnes": [gettext("O CNES tem 7 dígitos.")]})
+        values = {"provider_cnpj": cnpj, "provider_name": name, "cnes": cnes}
+        changed = {field for field, value in values.items() if getattr(book, field) != value}
+        if changed:
+            for field in changed:
+                setattr(book, field, values[field])
+            book.save(update_fields=changed)
+        return book_info(book, True)
+
+    @service_method(read_only=True, since="0.4.0")
+    def professional_codes(self, *, actor: Any) -> tuple[ProfessionalCodeInfo, ...]:
+        """The CBO-S of each professional the app knows.
+
+        Autorização: leitura do livro.
+        Erros: NotFound.
+        Efeitos: nenhum.
+        """
+        from .tiss import domains
+
+        book = _book(actor)
+        labels = domains.cbos()
+        return tuple(
+            ProfessionalCodeInfo(row.pk, row.professional_id, row.cbos, labels.get(row.cbos, row.cbos), row.revision)
+            for row in _queryset(ProfessionalCode, actor).filter(book=book)
+        )
+
+    @service_method(read_only=False, since="0.4.0")
+    def set_cbos(
+        self, *, actor: Any, professional_id: UUID, cbos: str, expected_revision: int | None = None
+    ) -> ProfessionalCodeInfo:
+        """Set the CBO-S of a professional of the schedule: ``expected_revision`` ``None`` creates it.
+
+        The code must be one of ``dm_CBOS`` of the TISS 04.03.00 schema. The professional is read
+        through ``SchedulingService.professional`` as the actor.
+        Autorização: alteração no livro; leitura do consultório.
+        Erros: NotFound; Forbidden; InvalidInput (código fora da lista); Conflict("stale_revision",
+        "already_set").
+        Efeitos: grava o código; os lotes já fechados guardam o que tinham.
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+
+        from .tiss import domains
+
+        book = _book(actor, write=True)
+        professional = SchedulingService().professional(
+            actor=actor, professional_id=as_uuid(professional_id, field="professional_id")
+        )
+        code = cbos.strip() if isinstance(cbos, str) else ""
+        labels = domains.cbos()
+        if code not in labels:
+            raise InvalidInput({"cbos": [gettext("Escolha um CBO-S da lista do TISS.")]})
+        row = ProfessionalCode.objects.select_for_update().filter(book=book, professional_id=professional.sysid).first()
+        if expected_revision is None:
+            if row is not None:
+                if row.cbos == code:
+                    return ProfessionalCodeInfo(row.pk, row.professional_id, row.cbos, labels[code], row.revision)
+                raise Conflict("already_set")
+            row = ProfessionalCode(
+                organization_id=book.organization_id, book=book, professional_id=professional.sysid, cbos=code
+            )
+            row.save()
+        else:
+            if row is None:
+                raise NotFound()
+            _check_revision(row, expected_revision)
+            if row.cbos != code:
+                row.cbos = code
+                row.save(update_fields={"cbos"})
+        return ProfessionalCodeInfo(row.pk, row.professional_id, row.cbos, labels[code], row.revision)
+
+    # ---------------------------------------------------------------- batches (#108)
+
+    @service_method(read_only=False, since="0.4.0")
+    def build_batch(
+        self,
+        *,
+        actor: Any,
+        operator_id: UUID,
+        kind: str,
+        period_start: date,
+        period_end: date,
+        consultation_type: str = "",
+        service_type: str = "",
+        idempotency_key: str,
+    ) -> BatchInfo:
+        """Build and close the TISS batch of an operator, a kind of guide and a period (#108).
+
+        It takes the issued guides of the operator and kind performed in the period that are in no
+        live batch, the oldest first, up to 100 (the rest go in the next batch). The consultation
+        batch takes ``consultation_type`` (``tipoConsulta``, 1–4) and the SP/SADT one
+        ``service_type`` (``tipoAtendimento`` with a label in the schema). Before closing, the
+        councils still missing are read as the actor, every guide is checked for what the file
+        needs and the XML is validated against the TISS 04.03.00 schema: a guide that lacks
+        something blocks the batch with a reason that names it and the field. Closing freezes the
+        clinic's identification, the CBO-S and the file's SHA-256 and TISS hash.
+        Autorização: alteração no livro; leitura do consultório.
+        Erros: NotFound; Forbidden; InvalidInput (período, tipo, ``guides`` com o motivo de cada guia,
+        ``xml`` com a linha e o elemento); Conflict("no_guides"), Conflict("guide_in_batch").
+        Efeitos: grava o lote e as guias dele; a mesma chave do mesmo ator devolve o lote já fechado.
+        """
+        from django.db import IntegrityError
+
+        from skeleton.service_api.sequences import SequenceService
+
+        from .tiss import batch as tiss_batch
+        from .tiss import domains, validation
+
+        book = _book(actor, write=True)
+        sysid = _sysid(actor, "batch", idempotency_key)
+        existing = Batch.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return _batch_info(existing)
+        operator = _row(actor, Operator, operator_id, "operator_id", write=True)
+        if kind not in Guide.Kind.values:
+            raise InvalidInput({"kind": [gettext("Escolha guia de consulta ou SP/SADT.")]})
+        if not isinstance(period_start, date) or not isinstance(period_end, date) or period_end < period_start:
+            raise InvalidInput({"period_end": [gettext("Informe um período com o fim depois do início.")]})
+        if (period_end - period_start).days > 366:
+            raise InvalidInput({"period_end": [gettext("Use um período de até um ano.")]})
+        if kind == Guide.Kind.CONSULTATION:
+            if consultation_type not in dict(domains.CONSULTATION_TYPES):
+                raise InvalidInput({"consultation_type": [gettext("Escolha o tipo de consulta.")]})
+            service_type = ""
+        else:
+            if service_type not in dict(domains.service_types()):
+                raise InvalidInput({"service_type": [gettext("Escolha o tipo de atendimento.")]})
+            consultation_type = ""
+        candidates = list(
+            Guide.objects.filter(
+                book=book,
+                status=Guide.Status.ISSUED,
+                operator=operator,
+                kind=kind,
+                performed_on__gte=period_start,
+                performed_on__lte=period_end,
+            )
+            .exclude(
+                pk__in=BatchGuide.objects.filter(organization_id=book.organization_id, live=True).values("guide_id")
+            )
+            .order_by("performed_on", "number")
+            .values_list("pk", flat=True)[: tiss_batch.MAX_GUIDES]
+        )
+        if not candidates:
+            raise Conflict("no_guides", gettext("Nenhuma guia emitida desta operadora e tipo no período."))
+        fill_councils(actor, book, tuple(candidates))
+        problems = []
+        if len(book.cnes) != 7:
+            problems.append(gettext("Falta o CNES da clínica, nos dados do faturamento."))
+        if not operator.provider_code and not book.provider_cnpj:
+            problems.append(gettext("Falta o CNPJ da clínica ou o código dela na operadora."))
+        if kind == Guide.Kind.SADT and not book.provider_name:
+            problems.append(gettext("Falta o nome da clínica, que a guia SP/SADT leva como solicitante."))
+        codes = dict(ProfessionalCode.objects.filter(book=book).values_list("professional_id", "cbos"))
+        ufs = domains.uf_codes()
+        with transaction.atomic():
+            rows = list(Guide.objects.select_for_update().filter(pk__in=candidates).order_by("performed_on", "number"))
+            guides = []
+            for row in rows:
+                missing = _missing(row, codes, ufs)
+                if missing:
+                    problems.append(
+                        gettext("Guia %(number)s: %(missing)s.") % {"number": row.number, "missing": missing}
+                    )
+                    continue
+                guides.append(row)
+            if problems:
+                raise InvalidInput({"guides": problems[:50]})
+            moment = timezone.localtime(timezone.now(), _clinic_zone())
+            number = SequenceService().next_number(actor=actor, key=BATCH_SEQUENCE).formatted
+            batch = Batch(
+                sysid=sysid,
+                organization_id=book.organization_id,
+                book=book,
+                operator=operator,
+                kind=kind,
+                number=number,
+                period_start=period_start,
+                period_end=period_end,
+                operator_ans=operator.ans_code,
+                provider_code=operator.provider_code,
+                provider_cnpj=book.provider_cnpj,
+                provider_name=book.provider_name,
+                cnes=book.cnes,
+                transaction_date=moment.date(),
+                transaction_time=moment.time().replace(microsecond=0),
+                consultation_type=consultation_type,
+                service_type=service_type,
+                guide_count=len(guides),
+                total=sum(row.amount for row in guides),
+                closed_by=actor.pk,
+            )
+            links = [
+                BatchGuide(
+                    organization_id=book.organization_id,
+                    batch=batch,
+                    guide=row,
+                    position=index,
+                    cbos=codes[row.professional_id],
+                )
+                for index, row in enumerate(guides, start=1)
+            ]
+            content = tiss_batch.build(_batch_data(batch, links, guides))
+            try:
+                validation.validate(content)
+            except validation.TissXmlError as error:
+                raise InvalidInput({"xml": [str(issue) for issue in error.issues]}) from None
+            tree = validation.parse(content)
+            batch.tiss_hash = tree.getroot().findtext(
+                f"{{{validation.NAMESPACE}}}epilogo/{{{validation.NAMESPACE}}}hash"
+            )
+            batch.xml_sha256 = hashlib.sha256(content).hexdigest()
+            try:
+                with transaction.atomic():
+                    batch.save()
+                    for link in links:
+                        link.save()
+            except IntegrityError:
+                raise Conflict(
+                    "guide_in_batch", gettext("Uma das guias entrou em outro lote; monte de novo.")
+                ) from None
+        return _batch_info(batch, operator.name)
+
+    @service_method(read_only=True, since="0.4.0")
+    def batches(self, *, actor: Any, limit: int = 50) -> tuple[BatchInfo, ...]:
+        """The batches of the book, the newest first, up to ``limit`` (1–200).
+
+        Autorização: leitura do livro.
+        Erros: NotFound; InvalidInput para ``limit``.
+        Efeitos: nenhum.
+        """
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise InvalidInput({"limit": [gettext("Use de 1 a 200.")]})
+        book = _book(actor)
+        names = dict(Operator.objects.filter(book=book).values_list("sysid", "name"))
+        rows = _queryset(Batch, actor).filter(book=book).order_by("-created_at", "sysid")[:limit]
+        return tuple(_batch_info(row, names.get(row.operator_id, "")) for row in rows)
+
+    @service_method(read_only=True, since="0.4.0")
+    def batch(self, *, actor: Any, batch_id: UUID) -> BatchDetail:
+        """A batch and its guides, in their order.
+
+        Autorização: leitura do livro.
+        Erros: NotFound.
+        Efeitos: nenhum.
+        """
+        row = _row(actor, Batch, batch_id, "batch_id")
+        names = dict(Operator.objects.filter(book=row.book).values_list("sysid", "name"))
+        ids = list(BatchGuide.objects.filter(batch=row).order_by("position").values_list("guide_id", flat=True))
+        found = {guide.pk: guide for guide in Guide.objects.filter(organization_id=row.organization_id, pk__in=ids)}
+        guides = tuple(guide_info(found[pk], names) for pk in ids if pk in found)
+        return BatchDetail(_batch_info(row, names.get(row.operator_id, "")), guides)
+
+    @service_method(read_only=False, since="0.4.0")
+    def cancel_batch(self, *, actor: Any, batch_id: UUID, expected_revision: int) -> BatchInfo:
+        """Cancel a closed batch, with CAS: its guides are free for another batch, and it keeps its record.
+
+        Autorização: alteração no livro.
+        Erros: NotFound; Forbidden; Conflict("stale_revision"), Conflict("not_closed").
+        Efeitos: grava a situação e libera as guias.
+        """
+        row = _row(actor, Batch, batch_id, "batch_id", write=True, lock=True)
+        _check_revision(row, expected_revision)
+        if row.status != Batch.Status.CLOSED:
+            raise Conflict("not_closed")
+        row.status = Batch.Status.CANCELLED
+        row.cancelled_at = timezone.now()
+        row.cancelled_by = actor.pk
+        row.save(update_fields={"status", "cancelled_at", "cancelled_by"})
+        for link in BatchGuide.objects.select_for_update().filter(batch=row, live=True):
+            link.live = False
+            link.save(update_fields={"live"})
+        return _batch_info(row)
+
+    @service_method(read_only=True, since="0.4.0")
+    def batch_file(self, *, actor: Any, batch_id: UUID) -> BatchFile:
+        """The XML of a closed batch, rebuilt from its frozen data and checked against the recorded SHA-256.
+
+        The file has health data: only who writes the book downloads it, checked at every call, and
+        the name carries only the batch's number and the operator's ANS registration.
+        Autorização: alteração no livro.
+        Erros: NotFound; Forbidden; Conflict("not_closed"), Conflict("batch_changed") se o arquivo
+        refeito não bate com o resumo gravado.
+        Efeitos: nenhum.
+        """
+        from .tiss import batch as tiss_batch
+
+        row = _row(actor, Batch, batch_id, "batch_id", write=True)
+        if row.status != Batch.Status.CLOSED:
+            raise Conflict("not_closed")
+        links = list(BatchGuide.objects.filter(batch=row).order_by("position"))
+        found = {
+            guide.pk: guide
+            for guide in Guide.objects.filter(
+                organization_id=row.organization_id, pk__in=[link.guide_id for link in links]
+            )
+        }
+        content = tiss_batch.build(_batch_data(row, links, [found[link.guide_id] for link in links]))
+        digest = hashlib.sha256(content).hexdigest()
+        if digest != row.xml_sha256:
+            raise Conflict("batch_changed")
+        return BatchFile(f"tiss-lote-{row.number}-ans-{row.operator_ans}.xml", content, digest)

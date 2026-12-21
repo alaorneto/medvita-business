@@ -24,12 +24,13 @@ from applications.med_patients.service_api import CoverageInput, PatientInput, P
 from applications.med_scheduling.service_api import AvailabilityRuleInput, SchedulingService
 from skeleton.testing.jobs import run_pending_jobs
 
-from ..service_api import InsuranceService, OperatorInput
+from ..service_api import InsuranceService, OperatorInput, ProviderInput
 
 SP = ZoneInfo("America/Sao_Paulo")
 TUSS_FILE = Path(__file__).resolve().parent / "fixtures" / "tuss_mini.csv"
 ANS = "123456"
 CNPJ = "11222333000181"
+CNPJ_CLINIC = "11444777000161"
 
 
 def next_monday() -> date:
@@ -44,6 +45,7 @@ class Scenario:
     schedule: Any
     patient: Any
     coverage: Any
+    professional: Any
     hour: int = 8
     keys: int = 0
 
@@ -150,6 +152,34 @@ class Scenario:
         with self.as_finance() as actor:
             return InsuranceService().guides(actor=actor, status=status)
 
+    def billing(self, *, cbos: str = "225125") -> None:
+        """The clinic's CNPJ, name and CNES and the CBO-S of Dra. Ana: what the batch needs (#108)."""
+        service = InsuranceService()
+        with self.as_finance() as actor:
+            book = service.book(actor=actor)
+            service.update_provider(
+                actor=actor,
+                data=ProviderInput(cnpj=CNPJ_CLINIC, name="Clínica Boa Saúde", cnes="1234567"),
+                expected_revision=book.revision,
+            )
+            if cbos:
+                service.set_cbos(actor=actor, professional_id=self.professional.sysid, cbos=cbos)
+
+    def batch(self, operator: Any, kind: str = "consultation", day: date | None = None, **values: Any) -> Any:
+        """The batch of ``operator`` and ``kind`` over the month around ``day`` (the next Monday)."""
+        day = day or next_monday()
+        data = {
+            "operator_id": operator.sysid,
+            "kind": kind,
+            "period_start": day - timedelta(days=15),
+            "period_end": day + timedelta(days=15),
+            "consultation_type": "1" if kind == "consultation" else "",
+            "service_type": "13" if kind == "sadt" else "",
+            "idempotency_key": self.key("batch"),
+        } | values
+        with self.as_finance() as actor:
+            return InsuranceService().build_batch(actor=actor, **data)
+
     def charges(self) -> list[Any]:
         with self.as_finance() as actor:
             rows = FinanceService().charges(actor=actor, page_size=100).items
@@ -247,7 +277,7 @@ def build(clinic: Any) -> Scenario:
                 is_primary=True,
             ),
         )
-    return Scenario(clinic, kinds, schedule, patient, coverage)
+    return Scenario(clinic, kinds, schedule, patient, coverage, professional)
 
 
 @pytest.fixture
