@@ -96,29 +96,6 @@ FILE_EXTENSIONS = {"webm": "webm", "ogg": "ogg", "mp4": "m4a"}
 RECENT = 20
 # The encounters of the record that go to the summary, newest first (the excerpt has its own limit).
 SUMMARY_ENCOUNTERS = 40
-# The labels of Medvita Core's basic sections and fields, for the excerpt the summary reads.
-SECTION_LABELS = {
-    "med_records.anamnesis": gettext_lazy("Anamnese"),
-    "med_records.vitals": gettext_lazy("Sinais vitais"),
-    "med_records.physical_exam": gettext_lazy("Exame físico"),
-    "med_records.assessment": gettext_lazy("Hipóteses diagnósticas"),
-    "med_records.plan": gettext_lazy("Conduta"),
-    "med_records.evolution": gettext_lazy("Evolução"),
-    "med_records.free_text": gettext_lazy("Observações"),
-    "med_records.anthropometry": gettext_lazy("Antropometria"),
-}
-FIELD_LABELS = {
-    "chief_complaint": gettext_lazy("Queixa principal"),
-    "history": gettext_lazy("História da doença atual"),
-    "past_history": gettext_lazy("Antecedentes pessoais"),
-    "family_history": gettext_lazy("Antecedentes familiares"),
-    "habits": gettext_lazy("Hábitos de vida"),
-    "subjective": gettext_lazy("Subjetivo"),
-    "objective": gettext_lazy("Objetivo"),
-    "assessment": gettext_lazy("Avaliação"),
-    "plan": gettext_lazy("Plano"),
-    "diagnoses": gettext_lazy("Diagnósticos"),
-}
 CONFLICTS = {
     "terms_outdated": gettext_lazy("O termo de uso do assistente mudou e precisa ser aceito de novo."),
     "no_consent": gettext_lazy("O paciente não consentiu com a gravação da consulta pelo assistente."),
@@ -465,34 +442,14 @@ def redact_summary(row: Summary, now: datetime, status: str) -> None:
     row.save()
 
 
-def _field_text(value: Any) -> str:
-    if isinstance(value, list | tuple):
-        parts = []
-        for item in value:
-            if isinstance(item, dict):
-                parts.append(" ".join(str(part) for part in item.values() if part))
-            elif item:
-                parts.append(str(item))
-        return "; ".join(parts)
-    if isinstance(value, dict):
-        return "; ".join(f"{key}: {item}" for key, item in value.items() if item)
-    return str(value).strip() if value not in (None, "") else ""
-
-
 def _section_lines(section: Any) -> list[str]:
-    label = str(SECTION_LABELS.get(section.section_type, section.section_type))
-    lines = []
-    try:
-        data = json.loads(section.data_json or "{}")
-    except ValueError:
-        data = {}
-    if isinstance(data, dict):
-        for name, value in data.items():
-            text = _field_text(value)
-            if text:
-                lines.append(f"{label} · {FIELD_LABELS.get(name, name)}: {text}")
-    if section.text and section.text.strip():
-        lines.append(f"{label}: {section.text.strip()}")
+    """The section as the encounter's page shows it: the labels, units and options are Medvita Core's."""
+    from applications.med_records.service_api import section_reading
+
+    reading = section_reading(section)
+    lines = [f"{reading.label} · {line.label}: {line.value}" for line in reading.lines]
+    if reading.text.strip():
+        lines.append(f"{reading.label}: {reading.text.strip()}")
     return lines
 
 

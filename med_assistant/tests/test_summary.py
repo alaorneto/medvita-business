@@ -165,7 +165,9 @@ def test_each_chart_gives_its_newest_encounters_and_the_excerpt_says_what_was_le
     start = datetime(2026, 1, 1, 12, tzinfo=UTC)
 
     def encounter(chart, day):
-        section = Row(section_type="med_records.free_text", position=0, data_json="", text=f"{chart}-{day}.")
+        section = Row(
+            section_type="med_records.free_text", type_version=1, position=0, data_json="{}", text=f"{chart}-{day}."
+        )
         header = Row(
             signed=True, occurred_at=start + timedelta(days=day), author_name="Dra. Ana", author_council="CRM 1"
         )
