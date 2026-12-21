@@ -56,7 +56,13 @@ class Booking:
     def book(self, client: Any, patient: Any, hour: int, *, key: str | None = None) -> Any:
         return client.post(
             self.slots_url(),
-            {"patient": str(patient.sysid), "starts_at": self.at(hour).isoformat(), "key": key or str(uuid4())},
+            # As the page's form does: the week shown goes with it (#213).
+            {
+                "patient": str(patient.sysid),
+                "starts_at": self.at(hour).isoformat(),
+                "key": key or str(uuid4()),
+                "de": self.monday.isoformat(),
+            },
         )
 
     def booked(self) -> tuple[Any, ...]:

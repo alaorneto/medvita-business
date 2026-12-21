@@ -1,0 +1,10 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Painel de chamada" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<meta http-equiv="refresh" content="{{ refresh }}">{% endblock %}
+{% block app_header %}{% endblock %}{% block app_footer %}{% endblock %}
+{% block main %}<main id="conteudo" tabindex="-1" class="min-h-dvh w-full px-6 py-8 focus:outline-none">
+<h1 class="sr-only">{% blocktranslate %}Painel de chamada · {{ name }}{% endblocktranslate %}</h1>
+{% if current %}<section aria-live="polite" class="card p-10 text-center"><p class="text-2xl text-body">{% translate "Chamando" %}</p><p class="mt-4 text-8xl font-semibold text-heading">{{ current.label }}</p><p class="mt-6 text-4xl text-heading">{{ current.room_name }}</p></section>
+{% else %}<section aria-live="polite" class="card p-10 text-center"><p class="text-3xl text-body">{% translate "Aguarde ser chamado." %}</p></section>{% endif %}
+{% if previous %}<section class="mt-8" aria-labelledby="previous-title"><h2 id="previous-title" class="text-2xl text-heading">{% translate "Chamadas anteriores" %}</h2>
+<ol class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{% for row in previous %}<li class="card p-6 text-center"><p class="text-4xl font-semibold text-heading">{{ row.label }}</p><p class="mt-2 text-xl text-body">{{ row.room_name }} · {{ row.called_at|time:"H:i" }}</p></li>{% endfor %}</ol></section>{% endif %}
+</main>{% endblock %}

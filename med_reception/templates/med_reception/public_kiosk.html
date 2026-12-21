@@ -1,0 +1,9 @@
+{% extends "account/base_entrance.html" %}{% load i18n %}{% block head_title %}{% if kiosk %}{% translate "Totem da recepção" %}{% else %}{% translate "Avise que chegou" %}{% endif %}{% endblock %}
+{% block content %}<h1>{% translate "Avise que chegou" %}</h1>
+{% if arrived %}<p class="mt-4 text-body" role="status">{% blocktranslate %}Chegada registrada para a consulta das {{ time }}. Aguarde ser chamado no painel.{% endblocktranslate %}</p>{% if kiosk %}<p class="mt-4"><a class="btn btn-primary" href="">{% translate "Próximo paciente" %}</a></p>{% endif %}
+{% else %}{% if refused %}<p class="mt-1.5 text-sm/6 text-body" role="alert">{% if last %}{% translate "Não foi possível registrar a chegada. Procure a recepção." %}{% else %}{% translate "Não encontramos uma consulta de hoje com estes dados. Confira e tente de novo, ou procure a recepção." %}{% endif %}</p>{% endif %}
+<p class="mt-1.5 text-sm/6 text-body">{% translate "Digite o seu CPF e a sua data de nascimento." %}</p>
+<form method="post" class="mt-4" autocomplete="off">{% csrf_token %}<div class="field"><label for="cpf" class="label">{% translate "CPF" %}</label><input id="cpf" name="cpf" class="input" inputmode="numeric" maxlength="14" required></div>
+<div class="field mt-4"><label for="birth_date" class="label">{% translate "Data de nascimento" %}</label><input id="birth_date" name="birth_date" class="input" inputmode="numeric" placeholder="dd/mm/aaaa" maxlength="10" required></div>
+<button type="submit" class="btn btn-primary mt-4">{% translate "Registrar chegada" %}</button></form>{% endif %}
+{% endblock %}

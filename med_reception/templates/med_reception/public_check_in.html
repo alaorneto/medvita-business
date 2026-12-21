@@ -1,0 +1,8 @@
+{% extends "account/base_entrance.html" %}{% load i18n %}{% block head_title %}{% translate "Check-in da consulta" %}{% endblock %}
+{% block content %}<h1>{% translate "Check-in da consulta" %}</h1>
+<p class="mt-1.5 text-sm/6 text-body">{% if clinic %}{{ clinic }} · {% endif %}{% blocktranslate %}consulta de hoje às {{ time }}{% endblocktranslate %}</p>
+{% if arrived %}<p class="mt-4 text-body" role="status">{% translate "Chegada registrada. Aguarde ser chamado no painel." %}</p>
+{% elif refused == "not_today" %}<p class="mt-4 text-body" role="alert">{% translate "O check-in só abre no dia da consulta." %}</p>
+{% elif refused %}<p class="mt-4 text-body" role="alert">{% translate "Não foi possível registrar a chegada. Procure a recepção." %}</p>
+{% else %}<p class="mt-4 text-body">{% translate "Já está na clínica? Avise que chegou." %}</p><form method="post" class="mt-4">{% csrf_token %}<button type="submit" class="btn btn-primary">{% translate "Cheguei" %}</button></form>{% endif %}
+{% endblock %}
