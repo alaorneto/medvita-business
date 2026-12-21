@@ -45,7 +45,7 @@ Os DTOs são congelados, com as datas em UTC:
   - `SchedulingService.appointment`, `appointment_notice`, `schedule`, `schedules`, `my_professional`, `check_in_by_patient` e `portal_appointments`;
   - `RecordsService.appointment_drafts`, `charts_for_patient`, `start_encounter`, `encounter`, `save_section`, `documents`, `document_pdfs` e `issue_document_pdf`;
   - `PatientService.header`, `contact_for`, `send_notice`, `grant_consent_by_patient` e `setup_flow`;
-  - `register_consent_purpose`, `register_section_type`, `register_setup_step`;
+  - `register_consent_purpose`, `register_section_type`, `register_document_note` (alaorneto/medvita-core#445), `register_setup_step`;
   - os encaixes `med_scheduling.appointment_actions` e `med_portal.home_panels`.
 - **Núcleo:** `PublicLinkService` (inclusive no portal, alaorneto/skeleton#1457), `AppSecretService`, `register_consumer`, os jobs periódicos e `AccessService`.
 - **Prescrição**, pelo registro de serviços: `prescription_for_document` e `share_prescription`.

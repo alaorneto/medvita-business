@@ -89,7 +89,7 @@ Provedores comparados (dezembro de 2026, nas páginas oficiais):
 
 - **Cifra fim a fim:** experimental no Jitsi e só no Chromium. A mídia é cifrada no transporte (DTLS-SRTP) até o servidor da plataforma, e o servidor é nosso.
 - **Atendimento sem consulta marcada, teleinterconsulta, telemonitoramento e teletriagem.**
-- **A frase "emitido por telemedicina" nos documentos (art. 13):** ela é do texto do documento, do modelo do profissional e do Medvita Core. Fica para a #216.
+- **A frase "emitido por telemedicina" nos documentos (art. 13):** ela é do texto do documento, do modelo do profissional e do Medvita Core. Ficou para a #216, que a pôs pela nota de documento do Prontuário (alaorneto/medvita-core#445): a linha entra no fim do texto, dentro do selo.
 - **Instalação do servidor Jitsi:** é da infraestrutura da plataforma, descrita no guia de implantação.
 
 ## Consequences

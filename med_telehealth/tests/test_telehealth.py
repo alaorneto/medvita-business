@@ -222,3 +222,42 @@ def test_the_jitsi_token_is_signed_for_one_person_one_room_and_the_window():
     )
     assert url.startswith("https://video.example.test/mv-abc?jwt=") and "fileRecordingsEnabled=false" in url
     assert "s3cr3t" not in url and repr(settings).count("s3cr3t") == 0
+
+
+def _certificate(scenario, key):
+    records = RecordsService()
+    with scenario.clinic.as_user(scenario.side.doctor) as doctor:
+        (chart,) = records.charts_for_patient(actor=doctor, patient_id=scenario.patient.sysid)
+        draft = records.draft_document(
+            actor=doctor, chart_id=chart.sysid, kind="med_records.certificate", idempotency_key=key
+        )
+        draft = records.update_document(
+            actor=doctor,
+            document_id=draft.header.sysid,
+            title="Atestado médico",
+            body="Afastamento de 2 dias.",
+            expected_revision=draft.header.revision,
+        )
+        issued = records.issue_document(
+            actor=doctor, document_id=draft.header.sysid, expected_revision=draft.header.revision
+        )
+        assert records.verify_document(actor=doctor, document_id=issued.header.sysid).valid
+    return issued.body
+
+
+def test_the_document_issued_in_the_teleconsultation_says_so(scenario):
+    """CFM 2.314/2022, art. 13 (#216): only the professional's document during the open room carries the line."""
+    from ..service_api import DOCUMENT_NOTE
+
+    scenario.book(9)
+    with scenario.on_monday(9, 20):
+        during = _certificate(scenario, "during")
+    with scenario.on_monday(11, 30):
+        later = _certificate(scenario, "later")
+    assert during == f"Afastamento de 2 dias.\n\n{DOCUMENT_NOTE}"
+    assert later == "Afastamento de 2 dias."
+    in_person = scenario.book(11, modality="in_person")
+    with scenario.clinic.as_system():
+        assert not Room.objects.filter(appointment_id=in_person.sysid).exists()
+    with scenario.on_monday(11, 10):
+        assert _certificate(scenario, "in-person") == "Afastamento de 2 dias."
