@@ -37,7 +37,19 @@ from skeleton.service_api import (
 )
 
 from . import services
-from .models import Campaign, Message, MessageCenter, MessageTemplate, ReminderRule, SurveyResponse, SurveyRule
+from .models import (
+    Campaign,
+    Conversation,
+    ConversationMessage,
+    Inbox,
+    Message,
+    MessageCenter,
+    MessageTemplate,
+    QuickReply,
+    ReminderRule,
+    SurveyResponse,
+    SurveyRule,
+)
 
 APP_LABEL = "med_messages"
 CENTER_TABLE = "med_messages.messagecenter"
@@ -50,6 +62,11 @@ __all__ = [
     "kind_label",
     "CampaignInfo",
     "CenterInfo",
+    "ConversationInfo",
+    "ConversationMessageInfo",
+    "InboxInfo",
+    "InboxService",
+    "QuickReplyInfo",
     "MessageInfo",
     "MessagesService",
     "ReminderRuleInfo",
@@ -1380,3 +1397,527 @@ class MessagesService(ServiceAPI):
         _revision(row, expected_revision)
         campaigns.cancel(row)
         return campaign_info(row)
+
+
+# ------------------------------------------------------------------------------------- inbox
+
+INBOX_TABLE = "med_messages.inbox"
+CONVERSATION_LIMIT = 100
+THREAD_LIMIT = 200
+
+
+@dataclass(frozen=True, slots=True)
+class InboxInfo:
+    """The inbox (#120): whether the actor answers it and manages it, the assistant and the reopening template."""
+
+    sysid: UUID
+    name: str
+    booking_assistant: bool
+    reopen_template: str
+    writable: bool
+    manages: bool
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationInfo:
+    """A conversation as the inbox lists it: the number, the name WhatsApp gave, the patient if known.
+
+    ``window_open`` says whether a free answer may go (the patient wrote in the last 24 hours);
+    ``handed_off`` that the assistant passed it to the reception (#127).
+    """
+
+    sysid: UUID
+    phone: str
+    contact_name: str
+    patient_id: UUID | None
+    status: str
+    assignee_id: Any
+    last_message_at: datetime
+    last_inbound_at: datetime | None
+    unread: int
+    window_open: bool
+    handed_off: bool
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationMessageInfo:
+    """One message of a conversation, with what the provider said of an answer (#126)."""
+
+    sysid: UUID
+    direction: str
+    kind: str
+    text: str
+    media_type: str
+    options: tuple[str, ...]
+    status: str
+    error: str
+    author_id: Any
+    at: datetime
+    delivered_at: datetime | None
+    read_at: datetime | None
+    redacted: bool
+
+
+@dataclass(frozen=True, slots=True)
+class QuickReplyInfo:
+    sysid: UUID
+    title: str
+    text: str
+    is_active: bool
+    revision: int
+
+
+def _queryset(model: type, actor: Any, action: str = "read") -> Any:
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.access.policies import authorized_queryset
+
+    try:
+        return authorized_queryset(model, user=actor, action=action)
+    except PermissionDenied:
+        return model.objects.none()
+
+
+def _manages(actor: Any) -> bool:
+    from skeleton.service_api.access import AccessService
+
+    return "access.manage" in AccessService().capabilities(actor=actor)
+
+
+def _inbox(actor: Any, *, write: bool = False) -> Inbox:
+    """The organization's inbox: ``NotFound`` when unreadable (or not set up), ``Forbidden`` when only read."""
+    found = _queryset(Inbox, actor, "update" if write else "read").first()
+    if found is None and write and _queryset(Inbox, actor).exists():
+        raise Forbidden()
+    if found is None:
+        raise NotFound()
+    return found
+
+
+def inbox_info(actor: Any, row: Inbox) -> InboxInfo:
+    writable = _queryset(Inbox, actor, "update").filter(pk=row.pk).exists()
+    return InboxInfo(
+        row.pk, row.name, row.booking_assistant, row.reopen_template, writable, _manages(actor), row.revision
+    )
+
+
+def conversation_info(row: Conversation) -> ConversationInfo:
+    from . import inbox
+
+    return ConversationInfo(
+        row.pk,
+        row.phone,
+        row.contact_name,
+        row.patient_id,
+        row.status,
+        row.assignee_id,
+        row.last_message_at,
+        row.last_inbound_at,
+        row.unread,
+        inbox.window_open(row),
+        row.assistant_step == "handoff",
+        row.revision,
+    )
+
+
+def conversation_message_info(row: ConversationMessage) -> ConversationMessageInfo:
+    return ConversationMessageInfo(
+        row.pk,
+        row.direction,
+        row.kind,
+        row.text,
+        row.media_type,
+        tuple(str(option[1]) for option in row.options if isinstance(option, list) and len(option) > 1),
+        row.status,
+        row.error,
+        row.author_id,
+        row.at,
+        row.delivered_at,
+        row.read_at,
+        row.redacted_at is not None,
+    )
+
+
+def quick_reply_info(row: QuickReply) -> QuickReplyInfo:
+    return QuickReplyInfo(row.pk, row.title, row.text, row.is_active, row.revision)
+
+
+def _conversation(actor: Any, conversation_id: object, *, write: bool = False, lock: bool = False) -> Conversation:
+    inbox = _inbox(actor, write=write)
+    rows = Conversation.objects.filter(inbox=inbox, pk=as_uuid(conversation_id, field="conversation_id"))
+    found = (rows.select_for_update() if lock else rows).first()
+    if found is None:
+        raise NotFound()
+    return found
+
+
+def _answer_text(value: object, limit: int = 4096) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value.strip()) > limit:
+        raise InvalidInput({"text": [gettext("Escreva de 1 a %(n)s caracteres.") % {"n": limit}]})
+    return value.strip()
+
+
+class InboxService(ServiceAPI):
+    """The patients' conversations with the clinic (#120): the inbox, the answers and the ready answers.
+
+    The inbox is a container of its own: the reception and the administration of the clinic answer
+    it (``update``); nobody else reads it. A conversation, its messages and the ready answers
+    derive from it.
+    """
+
+    app_label = APP_LABEL
+
+    # ---------------------------------------------------------------- inbox
+
+    @service_method(read_only=False, since="0.4.0")
+    def setup(self, *, actor: Any, writer_group_ids: tuple[UUID, ...] = (), idempotency_key: str) -> InboxInfo:
+        """Create the organization's inbox and give it to the groups that answer the patients.
+
+        Autorização: a capacidade ``access.manage`` e ``create`` na tabela da caixa.
+        Erros: Forbidden; InvalidInput para chave ou grupos inválidos; Conflict("already_set_up") se
+        já existe uma caixa criada com outra chave.
+        Efeitos: cria a caixa e concede leitura e alteração aos grupos. A mesma chave devolve a já criada.
+        """
+        from skeleton.access.policies import has_table_permission
+        from skeleton.service_api.access import AccessService
+        from skeleton.tenancy.context import current_context
+
+        _key(idempotency_key)
+        if not isinstance(writer_group_ids, tuple) or len(writer_group_ids) > 20:
+            raise InvalidInput({"writer_group_ids": [gettext("Informe até 20 grupos.")]})
+        groups = tuple(dict.fromkeys(as_uuid(item, field="writer_group_ids") for item in writer_group_ids))
+        if not _manages(actor) or not has_table_permission(Inbox, user=actor, action="create"):
+            raise Forbidden()
+        organization = current_context().organization_id
+        sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-messages:inbox:{organization}:{idempotency_key}")
+        existing = Inbox.objects.order_by("created_at").first()
+        if existing is not None:
+            if existing.pk != sysid:
+                raise Conflict("already_set_up")
+            return inbox_info(actor, existing)
+        row = Inbox(
+            sysid=sysid,
+            organization_id=organization,
+            owner_id=actor.pk,
+            visibility="private",
+            name=gettext("Conversas"),
+        )
+        row.save()
+        access = AccessService()
+        for group in groups:
+            for action in ("read", "update"):
+                access.grant_record_access(
+                    actor=actor, table_key=INBOX_TABLE, record_id=row.pk, action=action, group_id=group
+                )
+        return inbox_info(actor, row)
+
+    @service_method(read_only=True, since="0.4.0")
+    def inbox(self, *, actor: Any) -> InboxInfo:
+        """The organization's inbox, whether the actor answers it and whether the actor manages it.
+
+        Autorização: leitura da caixa.
+        Erros: NotFound sem caixa legível (inclusive antes do ``setup``).
+        Efeitos: nenhum.
+        """
+        return inbox_info(actor, _inbox(actor))
+
+    @service_method(read_only=True, since="0.4.0")
+    def is_set_up(self, *, actor: Any) -> bool:
+        """Whether the organization has its inbox (the setup step).
+
+        Autorização: vínculo ativo do ator; não revela a caixa.
+        Erros: nenhum.
+        Efeitos: nenhum.
+        """
+        return Inbox.objects.exists()
+
+    @service_method(read_only=False, since="0.4.0")
+    def configure(
+        self, *, actor: Any, booking_assistant: bool, reopen_template: str, expected_revision: int
+    ) -> InboxInfo:
+        """Turn the booking assistant (#127) on or off and name the template that reopens a conversation (#126).
+
+        The template is the name of an approved utility template of the clinic's WhatsApp, without
+        variables, or "" for none.
+        Autorização: leitura da caixa e a capacidade ``access.manage``.
+        Erros: NotFound; Forbidden; InvalidInput para nome de modelo inválido; Conflict("stale_revision").
+        Efeitos: grava as escolhas.
+        """
+        row = _inbox(actor)
+        if not _manages(actor):
+            raise Forbidden()
+        if type(booking_assistant) is not bool:
+            raise InvalidInput({"booking_assistant": [gettext("Informe se o assistente atende.")]})
+        if not isinstance(reopen_template, str) or (reopen_template and not _WHATSAPP_TEMPLATE.match(reopen_template)):
+            raise InvalidInput({"reopen_template": [gettext("Use o nome do modelo aprovado na Meta.")]})
+        row = Inbox.objects.select_for_update().get(pk=row.pk)
+        _revision(row, expected_revision)
+        row.booking_assistant, row.reopen_template = booking_assistant, reopen_template
+        row.save()
+        return inbox_info(actor, row)
+
+    # ---------------------------------------------------------------- conversations (#125)
+
+    @service_method(read_only=True, since="0.4.0")
+    def conversations(self, *, actor: Any, status: str = "open", mine: bool = False) -> tuple[ConversationInfo, ...]:
+        """The conversations of the inbox, the latest first (at most 100): open, resolved, or ``all``.
+
+        ``mine`` keeps only the ones the actor took.
+        Autorização: leitura da caixa.
+        Erros: NotFound; InvalidInput para situação desconhecida.
+        Efeitos: nenhum.
+        """
+        if status not in ("open", "resolved", "all"):
+            raise InvalidInput({"status": [gettext("Escolha aberta, resolvida ou todas.")]})
+        rows = Conversation.objects.filter(inbox=_inbox(actor)).exclude(phone="")
+        if status != "all":
+            rows = rows.filter(status=status)
+        if mine:
+            rows = rows.filter(assignee_id=actor.pk)
+        return tuple(conversation_info(row) for row in rows.order_by("-last_message_at", "sysid")[:CONVERSATION_LIMIT])
+
+    @service_method(read_only=True, since="0.4.0")
+    def conversation(self, *, actor: Any, conversation_id: UUID) -> ConversationInfo:
+        """One conversation of the inbox.
+
+        Autorização: leitura da caixa.
+        Erros: NotFound.
+        Efeitos: nenhum.
+        """
+        return conversation_info(_conversation(actor, conversation_id))
+
+    @service_method(read_only=True, since="0.4.0")
+    def thread(self, *, actor: Any, conversation_id: UUID) -> tuple[ConversationMessageInfo, ...]:
+        """The messages of a conversation, oldest first (the last 200).
+
+        Autorização: leitura da caixa.
+        Erros: NotFound.
+        Efeitos: nenhum.
+        """
+        conversation = _conversation(actor, conversation_id)
+        # In the order they were recorded: Meta's time has whole seconds only.
+        rows = ConversationMessage.objects.filter(conversation=conversation).order_by("-created_at", "-sysid")[
+            :THREAD_LIMIT
+        ]
+        return tuple(conversation_message_info(row) for row in reversed(list(rows)))
+
+    @service_method(read_only=False, since="0.4.0")
+    def mark_read(self, *, actor: Any, conversation_id: UUID) -> ConversationInfo:
+        """The attendant read the conversation: nothing is unread any more.
+
+        Autorização: alteração na caixa.
+        Erros: NotFound; Forbidden.
+        Efeitos: zera as não lidas.
+        """
+        row = _conversation(actor, conversation_id, write=True, lock=True)
+        if row.unread:
+            row.unread = 0
+            row.save(update_fields={"unread"})
+        return conversation_info(row)
+
+    @service_method(read_only=True, since="0.4.0")
+    def patient_conversations(self, *, actor: Any, patient_id: UUID) -> tuple[ConversationInfo, ...]:
+        """The conversations tied to a patient, for the data subject's report.
+
+        Autorização: leitura da caixa.
+        Erros: NotFound.
+        Efeitos: nenhum.
+        """
+        rows = Conversation.objects.filter(inbox=_inbox(actor), patient_id=as_uuid(patient_id, field="patient_id"))
+        return tuple(conversation_info(row) for row in rows.order_by("-last_message_at", "sysid")[:20])
+
+    # ---------------------------------------------------------------- answers (#126)
+
+    @service_method(read_only=False, since="0.4.0")
+    def reply(self, *, actor: Any, conversation_id: UUID, text: str, idempotency_key: str) -> ConversationMessageInfo:
+        """Answer the patient with a free text, inside the 24-hour window of the patient's last message.
+
+        The answer is queued and goes by a job; its situation follows what the provider says. Who
+        answers a conversation nobody took takes it.
+        Autorização: alteração na caixa.
+        Erros: NotFound; Forbidden; InvalidInput para texto vazio ou acima de 4096 caracteres ou
+        chave inválida; Conflict("outside_window") fora da janela: só o modelo aprovado (``reopen``).
+        Efeitos: grava a resposta na fila e enfileira o envio. A mesma chave devolve a mesma resposta.
+        """
+        from . import inbox
+
+        key = _key(idempotency_key)
+        body = _answer_text(text)
+        conversation = _conversation(actor, conversation_id, write=True, lock=True)
+        scoped = f"reply:{actor.pk}:{key}"
+        existing = ConversationMessage.objects.filter(idempotency_key=scoped).first()
+        if existing is not None:
+            if existing.conversation_id != conversation.pk:
+                raise NotFound()
+            return conversation_message_info(existing)
+        if not inbox.window_open(conversation):
+            raise Conflict("outside_window", gettext("Passaram 24 horas da última mensagem do paciente."))
+        if conversation.assignee_id is None:
+            conversation.assignee_id = actor.pk
+            conversation.save(update_fields={"assignee"})
+        row = inbox.queue(
+            conversation,
+            kind=ConversationMessage.Kind.TEXT,
+            text=body,
+            author_id=actor.pk,
+            idempotency_key=scoped,
+            actor=actor,
+        )
+        return conversation_message_info(row)
+
+    @service_method(read_only=False, since="0.4.0")
+    def reopen(self, *, actor: Any, conversation_id: UUID, idempotency_key: str) -> ConversationMessageInfo:
+        """Outside the window, send the inbox's approved template, which invites the patient to answer.
+
+        Counted in the WhatsApp utility meter, as a reminder is.
+        Autorização: alteração na caixa.
+        Erros: NotFound; Forbidden; InvalidInput para chave inválida; Conflict("no_template") sem
+        modelo na caixa; Conflict("window_open") dentro da janela, onde vai texto livre;
+        Conflict("quota_exceeded") no limite do plano.
+        Efeitos: grava o modelo na fila, registra o consumo e enfileira o envio. A mesma chave devolve o mesmo.
+        """
+        from skeleton.service_api.billing import BillingService
+
+        from . import inbox
+
+        key = _key(idempotency_key)
+        conversation = _conversation(actor, conversation_id, write=True, lock=True)
+        scoped = f"reopen:{actor.pk}:{key}"
+        existing = ConversationMessage.objects.filter(idempotency_key=scoped).first()
+        if existing is not None:
+            if existing.conversation_id != conversation.pk:
+                raise NotFound()
+            return conversation_message_info(existing)
+        if not conversation.inbox.reopen_template:
+            raise Conflict("no_template", gettext("Escolha o modelo aprovado que retoma a conversa."))
+        if inbox.window_open(conversation):
+            raise Conflict("window_open", gettext("O paciente escreveu nas últimas 24 horas: responda com texto."))
+        row = inbox.queue(
+            conversation,
+            kind=ConversationMessage.Kind.TEMPLATE,
+            text=conversation.inbox.reopen_template,
+            author_id=actor.pk,
+            idempotency_key=scoped,
+            actor=actor,
+        )
+        try:
+            BillingService().record_usage(actor=actor, meter=inbox.TEMPLATE_METER, idempotency_key=inbox.usage_key(row))
+        except Conflict:
+            raise Conflict("quota_exceeded", gettext("O limite de mensagens do plano foi atingido.")) from None
+        return conversation_message_info(row)
+
+    @service_method(read_only=False, since="0.4.0")
+    def take(self, *, actor: Any, conversation_id: UUID, expected_revision: int) -> ConversationInfo:
+        """The actor takes the conversation: the assistant stops answering it.
+
+        Autorização: alteração na caixa.
+        Erros: NotFound; Forbidden; Conflict("stale_revision").
+        Efeitos: o ator passa a ser o responsável.
+        """
+        row = _conversation(actor, conversation_id, write=True, lock=True)
+        _revision(row, expected_revision)
+        if row.assignee_id != actor.pk:
+            row.assignee_id = actor.pk
+            row.save()
+        return conversation_info(row)
+
+    @service_method(read_only=False, since="0.4.0")
+    def release(self, *, actor: Any, conversation_id: UUID, expected_revision: int) -> ConversationInfo:
+        """Leave the conversation without a responsible, for another attendant to take.
+
+        Autorização: alteração na caixa.
+        Erros: NotFound; Forbidden; Conflict("stale_revision").
+        Efeitos: a conversa fica sem responsável.
+        """
+        row = _conversation(actor, conversation_id, write=True, lock=True)
+        _revision(row, expected_revision)
+        if row.assignee_id is not None:
+            row.assignee_id = None
+            row.save()
+        return conversation_info(row)
+
+    @service_method(read_only=False, since="0.4.0")
+    def set_status(self, *, actor: Any, conversation_id: UUID, status: str, expected_revision: int) -> ConversationInfo:
+        """Resolve the conversation, or open it again.
+
+        A resolved conversation has no responsible and the assistant starts over at the patient's
+        next message; a new message of the patient opens it again.
+        Autorização: alteração na caixa.
+        Erros: NotFound; Forbidden; InvalidInput para situação desconhecida; Conflict("stale_revision").
+        Efeitos: grava a situação.
+        """
+        if status not in (Conversation.Status.OPEN, Conversation.Status.RESOLVED):
+            raise InvalidInput({"status": [gettext("Escolha aberta ou resolvida.")]})
+        row = _conversation(actor, conversation_id, write=True, lock=True)
+        _revision(row, expected_revision)
+        if row.status != status:
+            row.status = status
+            if status == Conversation.Status.RESOLVED:
+                row.assignee_id, row.unread = None, 0
+                row.assistant_step, row.assistant_offer = "", []
+            row.save()
+        return conversation_info(row)
+
+    # ---------------------------------------------------------------- ready answers (#126)
+
+    @service_method(read_only=True, since="0.4.0")
+    def quick_replies(self, *, actor: Any, active_only: bool = True) -> tuple[QuickReplyInfo, ...]:
+        """The ready answers of the inbox, by title.
+
+        Autorização: leitura da caixa.
+        Erros: NotFound.
+        Efeitos: nenhum.
+        """
+        rows = QuickReply.objects.filter(inbox=_inbox(actor))
+        if active_only:
+            rows = rows.filter(is_active=True)
+        return tuple(quick_reply_info(row) for row in rows.order_by("title", "sysid"))
+
+    @service_method(read_only=False, since="0.4.0")
+    def add_quick_reply(self, *, actor: Any, title: str, text: str, idempotency_key: str) -> QuickReplyInfo:
+        """A new ready answer.
+
+        Autorização: alteração na caixa.
+        Erros: NotFound; Forbidden; InvalidInput para título (até 60) ou texto (até 1000) inválidos ou
+        chave inválida; Conflict("duplicate_title").
+        Efeitos: grava a resposta pronta. A mesma chave do mesmo ator devolve a já criada.
+        """
+        from skeleton.tenancy.context import current_context
+
+        key = _key(idempotency_key)
+        inbox = _inbox(actor, write=True)
+        name = _answer_text(title, 60)
+        body = _answer_text(text, 1000)
+        sysid = uuid.uuid5(
+            uuid.NAMESPACE_URL, f"med-messages:quick-reply:{current_context().organization_id}:{actor.pk}:{key}"
+        )
+        existing = QuickReply.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return quick_reply_info(existing)
+        if QuickReply.objects.filter(inbox=inbox, title__iexact=name).exists():
+            raise Conflict("duplicate_title", gettext("Já existe uma resposta pronta com este título."))
+        row = QuickReply(sysid=sysid, organization_id=inbox.organization_id, inbox=inbox, title=name, text=body)
+        _save_unique(row, "duplicate_title")
+        return quick_reply_info(row)
+
+    @service_method(read_only=False, since="0.4.0")
+    def set_quick_reply(self, *, actor: Any, reply_id: UUID, is_active: bool, expected_revision: int) -> QuickReplyInfo:
+        """Turn a ready answer off, or on again.
+
+        Autorização: alteração na caixa.
+        Erros: NotFound; Forbidden; InvalidInput; Conflict("stale_revision").
+        Efeitos: grava a escolha.
+        """
+        if type(is_active) is not bool:
+            raise InvalidInput({"is_active": [gettext("Informe se a resposta está ativa.")]})
+        inbox = _inbox(actor, write=True)
+        row = QuickReply.objects.select_for_update().filter(inbox=inbox, pk=as_uuid(reply_id, field="reply_id")).first()
+        if row is None:
+            raise NotFound()
+        _revision(row, expected_revision)
+        if row.is_active != is_active:
+            row.is_active = is_active
+            row.save()
+        return quick_reply_info(row)

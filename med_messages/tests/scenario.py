@@ -19,7 +19,7 @@ from applications.med_scheduling.service_api import AvailabilityRuleInput, Sched
 from skeleton.testing.jobs import run_pending_jobs
 
 from .. import backends
-from ..backends import OutgoingMessage, SendResult
+from ..backends import OutgoingMessage, SendResult, SessionMessage
 from ..service_api import MessagesService
 
 SP = ZoneInfo("America/Sao_Paulo")
@@ -39,9 +39,19 @@ class FakeBackend:
     results: list[SendResult] = field(default_factory=list)
     sent: list[OutgoingMessage] = field(default_factory=list)
 
+    sessions: list[SessionMessage] = field(default_factory=list)
+    # The provider's ids of the free messages keep counting when a test clears ``sessions``.
+    session_count: int = 0
+
     def send(self, *, message: OutgoingMessage) -> SendResult:
         self.sent.append(message)
         return self.results.pop(0) if self.results else SendResult(provider_id=f"wamid.{len(self.sent)}")
+
+    def send_session(self, *, message: SessionMessage) -> SendResult:
+        """A free message of the inbox (#126): recorded apart from the templates."""
+        self.sessions.append(message)
+        self.session_count += 1
+        return self.results.pop(0) if self.results else SendResult(provider_id=f"wamid.session.{self.session_count}")
 
 
 @dataclass

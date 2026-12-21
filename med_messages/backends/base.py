@@ -70,9 +70,48 @@ class ProviderEvent:
     error: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class InboundMessage:
+    """One message the patient sent to the clinic's number (#125), from the provider's webhook.
+
+    ``phone`` is the sender's number (digits with the country code) and ``name`` the profile name
+    they set. ``kind`` is ``text``, ``media`` (with ``media_type``) or ``choice`` (a list row or a
+    button the app sent, by its id in ``choice``; ``text`` is its title).
+    """
+
+    provider_id: str
+    phone: str
+    name: str
+    at: datetime
+    kind: str
+    text: str = ""
+    media_type: str = ""
+    choice: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class SessionMessage:
+    """A free message inside the 24-hour window (#126, #127): a text, with buttons or a list.
+
+    ``buttons`` (at most 3) are ``(id, title)``; ``rows`` (at most 10) are ``(id, title,
+    description)``, opened by ``list_label``. The ``message_id`` is the idempotency key.
+    """
+
+    message_id: UUID
+    to: str
+    text: str
+    buttons: tuple[tuple[str, str], ...] = ()
+    rows: tuple[tuple[str, str, str], ...] = ()
+    list_label: str = ""
+
+
 class MessageBackend(Protocol):
     channel: str
 
     def send(self, *, message: OutgoingMessage) -> SendResult:
         """Send one message; called by the send job, in ``system_context``, never in a request."""
+        ...
+
+    def send_session(self, *, message: SessionMessage) -> SendResult:
+        """Send a free message inside the window (WhatsApp only); called by the inbox's send job."""
         ...

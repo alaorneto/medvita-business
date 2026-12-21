@@ -48,6 +48,7 @@ def patient_data(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...]
 
     from .models import SurveyResponse
 
+    lines.extend(_conversation_lines(actor, patient_id))
     answers = SurveyResponse.objects.filter(message_id__in=[row.sysid for row in rows]).order_by("created_at")
     for answer in answers:
         day = timezone.localtime(answer.created_at).strftime("%d/%m/%Y")
@@ -56,6 +57,24 @@ def patient_data(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...]
             text = f"{text}; {answer.comment}"
         lines.append((gettext("Pesquisa de satisfação de %(day)s") % {"day": day}, text))
     return tuple(lines)
+
+
+def _conversation_lines(actor: Any, patient_id: UUID) -> list[tuple[str, str]]:
+    """The conversations with the clinic (#125) tied to the patient: the number and how many messages."""
+    from skeleton.service_api import NotFound
+
+    from .models import ConversationMessage
+    from .service_api import InboxService
+
+    try:
+        found = InboxService().patient_conversations(actor=actor, patient_id=patient_id)
+    except NotFound:
+        return []
+    lines = []
+    for item in found:
+        count = ConversationMessage.objects.filter(conversation_id=item.sysid).count()
+        lines.append((gettext("Conversa pelo WhatsApp com %(phone)s") % {"phone": item.phone}, str(count)))
+    return lines
 
 
 def appointment_panel(*, actor: Any, appointment_id: UUID, request: Any = None) -> dict[str, Any]:
@@ -268,6 +287,58 @@ def register_deliveries() -> None:
     register_inbound_webhook(f"{APP_LABEL}.{deliveries.WEBHOOK_CODE}", WebhookVerifier(), deliveries.STATUS_JOB)
 
 
+def inbox_done(*, actor: Any) -> bool:
+    from .service_api import InboxService
+
+    return InboxService().is_set_up(actor=actor)
+
+
+def register_inbox() -> None:
+    """The patients' conversations (#120): the send of the answers, the retention and the vocabulary."""
+    from datetime import timedelta
+
+    from django.utils.translation import gettext_lazy
+
+    from skeleton.jobs.periodic import register_periodic
+    from skeleton.jobs.registry import JobType, register_job_type
+    from skeleton.web.vocabulary import register_status
+
+    from . import inbox
+
+    register_job_type(
+        JobType(
+            code=inbox.SEND_JOB,
+            handler=inbox.send_job,
+            payload_schema={"message_id": "uuid"},
+            run_as="system",
+            owner_app=APP_LABEL,
+            queue="default",
+        )
+    )
+    register_job_type(
+        JobType(code=inbox.RETENTION_JOB, handler=inbox.retention_job, run_as="system", owner_app=APP_LABEL)
+    )
+    register_periodic(inbox.RETENTION_JOB, inbox.RETENTION_JOB, every=timedelta(days=1))
+    register_status(
+        CONVERSATION_DOMAIN,
+        {"open": (gettext_lazy("Aberta"), "brand"), "resolved": (gettext_lazy("Resolvida"), "neutral")},
+    )
+    register_status(
+        ANSWER_DOMAIN,
+        {
+            "queued": (gettext_lazy("Na fila"), "neutral"),
+            "sent": (gettext_lazy("Enviada"), "brand"),
+            "delivered": (gettext_lazy("Entregue"), "success"),
+            "read": (gettext_lazy("Lida"), "success"),
+            "failed": (gettext_lazy("Falhou"), "danger"),
+        },
+    )
+
+
+CONVERSATION_DOMAIN = "med_messages.conversation"
+ANSWER_DOMAIN = "med_messages.conversation_answer"
+
+
 def register_all() -> None:
     """Called in ``ready()``: the reminders, the notices of other apps (#184), the setup step, the data subject's
     section and the patient's tab."""
@@ -283,8 +354,12 @@ def register_all() -> None:
     register_deliveries()
     register_returns()
     register_campaigns()
+    register_inbox()
     notices.register()
     register_patient_data_provider("med_messages.messages", patient_data)
     register_setup_step(SetupStep("med_messages.center", gettext("Mensagens"), "med_messages:setup", setup_done, 60))
+    register_setup_step(
+        SetupStep("med_messages.inbox", gettext("Conversas"), "med_messages:inbox_setup", inbox_done, 61)
+    )
     for contribution in contributions():
         contribute(contribution)

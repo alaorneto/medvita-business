@@ -1,0 +1,322 @@
+"""The patients' conversations with the clinic (#120): the receipt, the sends and the retention.
+
+The receipt runs in the job of Meta's webhook (``deliveries.status_job``), in ``system_context`` of
+the organization: each message the patient sent is recorded once, by the provider's id, in the
+conversation of the number that sent it. The conversation is tied to the patient Medvita Core
+recognizes by the number (``PatientService.recognize_phone``), or to nobody; the attendant sees
+which. The answers of the clinic and of the assistant (#127) go by a job of their own, as the
+reminders do: a free message inside the 24-hour window, or the approved template outside it.
+
+Nothing of the text, the number or the provider's answer goes to a log, an event or an error.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from skeleton.service_api import Conflict, InvalidInput, NotFound, Unavailable
+
+from . import services
+from .backends import DELIVERY_STATUSES, InboundMessage, OutgoingMessage, ProviderEvent, SessionMessage, backend_for
+from .models import Conversation, ConversationMessage, Inbox
+
+SEND_JOB = "med_messages.send_conversation"
+RETENTION_JOB = "med_messages.conversation_retention"
+# Meta takes a free message only within 24 hours of the patient's last one.
+WINDOW = timedelta(hours=24)
+# The conversations are kept two years after their last message (``docs/compliance.md``).
+RETENTION = timedelta(days=730)
+TEMPLATE_METER = "med_messages.whatsapp_utility"
+RANK = {status: position for position, status in enumerate(DELIVERY_STATUSES, start=1)}
+
+
+def window_open(conversation: Conversation, now: datetime | None = None) -> bool:
+    """Whether a free message may go: the patient wrote in the last 24 hours."""
+    now = now or timezone.now()
+    return conversation.last_inbound_at is not None and conversation.last_inbound_at > now - WINDOW
+
+
+def _inbox() -> Inbox | None:
+    return Inbox.objects.order_by("created_at").first()
+
+
+def _recognize(phone: str) -> UUID | None:
+    from applications.med_patients.service_api import PatientService
+
+    try:
+        return PatientService().recognize_phone(actor=None, phone=phone)
+    except (InvalidInput, NotFound, Unavailable):
+        return None
+
+
+def _conversation_for(inbox: Inbox, item: InboundMessage) -> Conversation:
+    """The conversation of the number, locked; a new one is tied to the patient the number is."""
+    found = Conversation.objects.select_for_update().filter(phone=item.phone).first()
+    if found is not None:
+        return found
+    row = Conversation(
+        organization_id=inbox.organization_id,
+        inbox=inbox,
+        phone=item.phone,
+        contact_name=item.name,
+        patient_id=_recognize(item.phone),
+        last_message_at=item.at,
+    )
+    try:
+        with transaction.atomic():
+            row.save()
+    except IntegrityError:
+        return Conversation.objects.select_for_update().get(phone=item.phone)
+    return row
+
+
+def receive(messages: Iterable[InboundMessage]) -> int:
+    """Record the patients' messages of a webhook call; returns how many were new.
+
+    The same message again (Meta's retries) changes nothing. A resolved conversation opens again
+    with the patient's message, and the assistant (#127) answers when the inbox has it on.
+    """
+    from . import booking
+
+    inbox = _inbox()
+    if inbox is None:
+        return 0
+    new = 0
+    for item in messages:
+        with transaction.atomic():
+            if ConversationMessage.objects.filter(provider_id=item.provider_id).exists():
+                continue
+            conversation = _conversation_for(inbox, item)
+            row = ConversationMessage(
+                organization_id=inbox.organization_id,
+                conversation=conversation,
+                direction=ConversationMessage.Direction.INBOUND,
+                kind=item.kind,
+                text=item.text,
+                media_type=item.media_type,
+                choice=item.choice,
+                status=ConversationMessage.Status.RECEIVED,
+                provider_id=item.provider_id,
+                at=item.at,
+            )
+            try:
+                with transaction.atomic():
+                    row.save()
+            except IntegrityError:
+                continue
+            if conversation.last_inbound_at is None or item.at > conversation.last_inbound_at:
+                conversation.last_inbound_at = item.at
+            conversation.last_message_at = max(conversation.last_message_at, item.at)
+            conversation.unread += 1
+            if item.name:
+                conversation.contact_name = item.name
+            if conversation.patient_id is None:
+                conversation.patient_id = _recognize(conversation.phone)
+            if conversation.status == Conversation.Status.RESOLVED:
+                conversation.status = Conversation.Status.OPEN
+                conversation.assistant_step, conversation.assistant_offer = "", []
+            conversation.save()
+            if inbox.booking_assistant and conversation.assignee_id is None:
+                booking.answer(conversation, row)
+            new += 1
+    return new
+
+
+def apply_statuses(events: Iterable[ProviderEvent]) -> int:
+    """What Meta says of the answers sent (#126): kept at the most advanced, as for the reminders."""
+    events = sorted(events, key=lambda event: (event.at, RANK.get(event.status, 0)))
+    ids = {event.provider_id for event in events if event.provider_id}
+    if not ids:
+        return 0
+    changed: dict[Any, ConversationMessage] = {}
+    with transaction.atomic():
+        rows = {
+            row.provider_id: row
+            for row in ConversationMessage.objects.select_for_update()
+            .filter(direction=ConversationMessage.Direction.OUTBOUND, provider_id__in=ids, status__in=tuple(RANK))
+            .order_by("sysid")
+        }
+        for event in events:
+            row = rows.get(event.provider_id)
+            if row is None or row.status not in RANK:
+                continue
+            if event.status == "failed":
+                if row.status != ConversationMessage.Status.SENT:
+                    continue
+                row.status, row.error = ConversationMessage.Status.FAILED, event.error or "provider_error"
+            elif RANK.get(event.status, 0) > RANK[row.status]:
+                row.status = event.status
+                if row.delivered_at is None:
+                    row.delivered_at = event.at
+                if event.status == ConversationMessage.Status.READ:
+                    row.read_at = event.at
+            else:
+                continue
+            changed[row.pk] = row
+        for row in changed.values():
+            row.save(update_fields={"status", "error", "delivered_at", "read_at"})
+    return len(changed)
+
+
+# ------------------------------------------------------------------------------- sends
+
+
+def queue(
+    conversation: Conversation,
+    *,
+    kind: str,
+    text: str,
+    author_id: Any = None,
+    options: tuple[tuple[str, str, str], ...] = (),
+    idempotency_key: str = "",
+    actor: Any = None,
+) -> ConversationMessage:
+    """An answer of the clinic or of the assistant, queued for the send job in the same transaction."""
+    now = timezone.now()
+    row = ConversationMessage(
+        organization_id=conversation.organization_id,
+        conversation=conversation,
+        direction=ConversationMessage.Direction.OUTBOUND,
+        kind=kind,
+        text=text,
+        options=[list(option) for option in options],
+        status=ConversationMessage.Status.QUEUED,
+        author_id=author_id,
+        at=now,
+        idempotency_key=idempotency_key,
+    )
+    row.save()
+    conversation.last_message_at = max(conversation.last_message_at, now)
+    conversation.save(update_fields={"last_message_at"})
+    _enqueue(row, attempt=0, run_after=None, actor=actor)
+    return row
+
+
+def _enqueue(row: ConversationMessage, *, attempt: int, run_after: Any, actor: Any = None) -> None:
+    from skeleton.service_api.jobs import JobService
+
+    JobService().enqueue(
+        actor=actor,
+        job_type=SEND_JOB,
+        payload=(("message_id", str(row.pk)),),
+        idempotency_key=f"conversation:{row.pk}:{attempt}",
+        run_after=run_after,
+    )
+
+
+def usage_key(row: ConversationMessage) -> str:
+    return f"conversation:{row.pk}"
+
+
+def _give_back(row: ConversationMessage) -> None:
+    from skeleton.service_api.billing import BillingService
+
+    if row.kind != ConversationMessage.Kind.TEMPLATE:
+        return
+    try:
+        BillingService().void_usage(actor=None, meter=TEMPLATE_METER, idempotency_key=usage_key(row))
+    except (NotFound, Conflict, Unavailable, InvalidInput):
+        pass
+
+
+def _fail(row: ConversationMessage, error: str) -> None:
+    row.status, row.error = ConversationMessage.Status.FAILED, error
+    row.save(update_fields={"status", "error", "attempts"})
+    _give_back(row)
+
+
+def _session(row: ConversationMessage, to: str) -> SessionMessage:
+    options = tuple((str(key), str(title), str(text)) for key, title, text in row.options)
+    if options and len(options) <= 3 and not any(text for _key, _title, text in options):
+        return SessionMessage(row.pk, to, row.text, buttons=tuple((key, title) for key, title, _text in options))
+    return SessionMessage(row.pk, to, row.text, rows=options, list_label=str(services.LIST_LABEL))
+
+
+def send(message_id: UUID) -> str:
+    """Send one answer, in the transaction of the job; a transient error tries again later."""
+    with transaction.atomic():
+        row = (
+            ConversationMessage.objects.select_for_update()
+            .select_related("conversation", "conversation__inbox")
+            .filter(pk=message_id, direction=ConversationMessage.Direction.OUTBOUND)
+            .first()
+        )
+        if row is None or row.status != ConversationMessage.Status.QUEUED:
+            return row.status if row is not None else ""
+        conversation = row.conversation
+        backend = backend_for("whatsapp")
+        row.attempts += 1
+        if backend is None or not conversation.phone:
+            _fail(row, "channel_unavailable")
+            return row.status
+        if row.kind == ConversationMessage.Kind.TEMPLATE:
+            template = conversation.inbox.reopen_template
+            if not template:
+                _fail(row, "template_rejected")
+                return row.status
+            result = backend.send(
+                message=OutgoingMessage(
+                    message_id=row.pk,
+                    channel="whatsapp",
+                    to=conversation.phone,
+                    template=template,
+                    variables=(),
+                    text=row.text,
+                    subject="",
+                )
+            )
+        elif not window_open(conversation):
+            _fail(row, "outside_window")
+            return row.status
+        else:
+            result = backend.send_session(message=_session(row, conversation.phone))
+        now = timezone.now()
+        if result.ok:
+            row.status, row.sent_at, row.provider_id, row.error = (
+                ConversationMessage.Status.SENT,
+                now,
+                result.provider_id,
+                "",
+            )
+            row.save(update_fields={"status", "sent_at", "provider_id", "error", "attempts"})
+            return row.status
+        error = result.error if result.error in services.REASONS else "provider_error"
+        if error in services.TRANSIENT_ERRORS and row.attempts < services.MAX_ATTEMPTS:
+            row.error = error
+            row.save(update_fields={"attempts", "error"})
+            _enqueue(row, attempt=row.attempts, run_after=now + services.retry_delay(row.attempts))
+            return row.status
+        _fail(row, error)
+        return row.status
+
+
+def send_job(*, message_id: Any) -> None:
+    """The job ``med_messages.send_conversation``: one answer of a conversation."""
+    send(UUID(str(message_id)))
+
+
+# ----------------------------------------------------------------------------- retention
+
+
+def retention_job() -> int:
+    """Every day: the text of the messages older than two years is wiped, and the number of a
+    conversation silent for two years with it; returns how many messages were wiped."""
+    limit = timezone.now() - RETENTION
+    rows = ConversationMessage.objects.filter(at__lt=limit, redacted_at__isnull=True).order_by("at", "sysid")
+    wiped = 0
+    now = timezone.now()
+    for row in rows[:5000]:
+        row.text, row.options, row.choice, row.redacted_at = "", [], "", now
+        row.save(update_fields={"text", "options", "choice", "redacted_at"})
+        wiped += 1
+    for conversation in Conversation.objects.filter(last_message_at__lt=limit).exclude(phone="")[:1000]:
+        conversation.phone, conversation.contact_name, conversation.patient_id = "", "", None
+        conversation.assistant_step, conversation.assistant_offer = "", []
+        conversation.save(update_fields={"phone", "contact_name", "patient_id", "assistant_step", "assistant_offer"})
+    return wiped

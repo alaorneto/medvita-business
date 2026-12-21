@@ -263,3 +263,161 @@ class SurveyResponse(OrganizationRecord):
         ]
         indexes = [models.Index(fields=("organization", "created_at"), name="med_msg_survey_when")]
         ordering = ("-created_at", "sysid")
+
+
+class Inbox(SecuredRecord):
+    """The patients' conversations with the clinic (#120): one inbox per organization, made by its setup.
+
+    A container of its own, apart from the center: the reception and the administration answer
+    the conversations; the professionals who read the center's history do not read them.
+    """
+
+    name = models.CharField(max_length=120)
+    # The booking assistant (#127): it offers the published times in the conversation. Off by default.
+    booking_assistant = models.BooleanField(default=False)
+    # The approved WhatsApp template (utility, no variables) that reopens a conversation after the
+    # 24-hour window (#126): outside it, Meta takes only a template.
+    reopen_template = models.CharField(max_length=120, blank=True)
+
+    class Meta(SecuredRecord.Meta):
+        ordering = ("created_at", "sysid")
+
+
+class Conversation(OrganizationRecord):
+    """The conversation of one WhatsApp number with the clinic (#125), with whom it is and who answers it.
+
+    The number is the patient's personal data; the patient is the one Medvita Core recognizes by
+    it (``recognize_phone``), or none. The assistant's step and offer (#127) are the last options
+    sent, so a choice that comes back is checked against them.
+    """
+
+    class Status(models.TextChoices):
+        OPEN = "open", gettext_lazy("Aberta")
+        RESOLVED = "resolved", gettext_lazy("Resolvida")
+
+    inbox = models.ForeignKey(Inbox, on_delete=models.PROTECT, related_name="+")
+    # The number as WhatsApp sends it (digits with the country code); "" once past the retention.
+    phone = models.CharField(max_length=20, blank=True)
+    # The profile name the patient set in WhatsApp, as sent.
+    contact_name = models.CharField(max_length=120, blank=True)
+    patient_id = models.UUIDField(null=True, blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.OPEN)
+    assignee = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, related_name="+", null=True, blank=True)
+    # The last message of the patient: the 24-hour window of free replies runs from it.
+    last_inbound_at = models.DateTimeField(null=True, blank=True)
+    last_message_at = models.DateTimeField()
+    unread = models.PositiveIntegerField(default=0)
+    assistant_step = models.CharField(max_length=20, blank=True)
+    assistant_offer = models.JSONField(default=list, blank=True)
+    immutable_fields = ("inbox_id",)
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "phone"),
+                condition=Q(deleted_at__isnull=True) & ~Q(phone=""),
+                name="med_messages_one_conversation_per_phone",
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=("open", "resolved")), name="med_messages_conversation_status"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=("organization", "status", "last_message_at"), name="med_msg_conv_status"),
+            models.Index(fields=("organization", "patient_id"), name="med_msg_conv_patient"),
+        ]
+        ordering = ("-last_message_at", "sysid")
+
+
+class ConversationMessage(OrganizationRecord):
+    """One message of a conversation (#125, #126): the patient's, an answer of the clinic or of the assistant.
+
+    The text is what the patient or the clinic wrote and may hold health data: a personal field,
+    wiped past the retention (``redacted_at``). A media is recorded by its kind only: the inbox
+    keeps no file of it. The provider's id makes the receipt idempotent.
+    """
+
+    class Direction(models.TextChoices):
+        INBOUND = "in", gettext_lazy("Recebida")
+        OUTBOUND = "out", gettext_lazy("Enviada")
+
+    class Kind(models.TextChoices):
+        TEXT = "text", gettext_lazy("Texto")
+        MEDIA = "media", gettext_lazy("Mídia")
+        CHOICE = "choice", gettext_lazy("Escolha")
+        TEMPLATE = "template", gettext_lazy("Modelo")
+        ASSISTANT = "assistant", gettext_lazy("Assistente")
+
+    class Status(models.TextChoices):
+        RECEIVED = "received", gettext_lazy("Recebida")
+        QUEUED = "queued", gettext_lazy("Na fila")
+        SENT = "sent", gettext_lazy("Enviada")
+        DELIVERED = "delivered", gettext_lazy("Entregue")
+        READ = "read", gettext_lazy("Lida")
+        FAILED = "failed", gettext_lazy("Falhou")
+
+    conversation = models.ForeignKey(Conversation, on_delete=models.PROTECT, related_name="+")
+    direction = models.CharField(max_length=4, choices=Direction.choices)
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    text = models.TextField(max_length=4096, blank=True)
+    # The kind of a media the patient sent (image, audio, video, document, sticker, location, other).
+    media_type = models.CharField(max_length=16, blank=True)
+    # The option the patient chose in a list or a button (#127), as the app sent it.
+    choice = models.CharField(max_length=40, blank=True)
+    # The options an assistant's message offered (#127): ``[[id, title, description], ...]``.
+    options = models.JSONField(default=list, blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices)
+    author = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, related_name="+", null=True, blank=True)
+    provider_id = models.CharField(max_length=120, blank=True)
+    at = models.DateTimeField()
+    sent_at = models.DateTimeField(null=True, blank=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveIntegerField(default=0)
+    # Why a send failed, as a code of the backend's errors: never the provider's text.
+    error = models.CharField(max_length=40, blank=True)
+    idempotency_key = models.CharField(max_length=200, blank=True)
+    redacted_at = models.DateTimeField(null=True, blank=True)
+    immutable_fields = ("conversation_id", "direction", "kind", "author_id", "idempotency_key")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "provider_id"),
+                condition=Q(deleted_at__isnull=True) & ~Q(provider_id=""),
+                name="med_messages_one_conversation_message_per_provider_id",
+            ),
+            models.UniqueConstraint(
+                fields=("organization", "idempotency_key"),
+                condition=Q(deleted_at__isnull=True) & ~Q(idempotency_key=""),
+                name="med_messages_one_conversation_message_per_key",
+            ),
+            models.CheckConstraint(
+                condition=Q(direction__in=("in", "out")), name="med_messages_conversation_direction"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=("organization", "conversation", "at"), name="med_msg_conv_at"),
+            models.Index(fields=("organization", "at"), name="med_msg_conv_msg_at"),
+        ]
+        ordering = ("at", "sysid")
+
+
+class QuickReply(OrganizationRecord):
+    """A ready answer of the inbox (#126): a title to find it and the text, which the attendant can change."""
+
+    inbox = models.ForeignKey(Inbox, on_delete=models.PROTECT, related_name="+")
+    title = models.CharField(max_length=60)
+    text = models.TextField(max_length=1000)
+    is_active = models.BooleanField(default=True)
+    immutable_fields = ("inbox_id",)
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "title"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_messages_one_quick_reply_per_title",
+            ),
+        ]
+        ordering = ("title", "sysid")
