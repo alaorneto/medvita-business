@@ -1,6 +1,6 @@
 {% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_insurance_format %}{% block title %}{% translate "Convênios" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><h1>{% translate "Convênios" %}</h1><p class="page-description">{% translate "As guias das consultas de convênio realizadas. Conferir emite cada guia a partir da carteirinha da consulta, com o preço da tabela da operadora, e põe a conta no Financeiro." %}</p></div>
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Convênios" %}</h1><p class="page-description">{% translate "As guias das consultas de convênio realizadas. Cada consulta concluída já emite a guia e põe a conta da operadora no Financeiro; a guia que não se completa fica a conferir com o motivo, e Conferir a tenta de novo depois de corrigida a causa." %}</p></div>
 {% if book.writable and pending %}<form method="post" action="{% url 'med_insurance:issue' organization_id %}">{% csrf_token %}<button type="submit" class="btn btn-primary">{% blocktranslate count count=pending %}Conferir {{ count }} guia{% plural %}Conferir {{ count }} guias{% endblocktranslate %}</button></form>{% endif %}</div>
 {% include "med_insurance/_nav.html" %}
 {% if not tuss_size %}<div class="message message-warning mb-4" role="status">{% translate "A tabela TUSS ainda não foi carregada nesta instalação: sem ela, nenhuma guia é emitida. Peça ao operador da plataforma o comando load_insurance_tuss." %}</div>{% endif %}

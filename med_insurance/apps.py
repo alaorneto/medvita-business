@@ -75,6 +75,7 @@ class MedInsuranceConfig(AppConfig):
                     "procedure_code",
                     "performed_on",
                     "professional_id",
+                    "tried_at",
                     "number",
                     "operator",
                     "coverage_id",

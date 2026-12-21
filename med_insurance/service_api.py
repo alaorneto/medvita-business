@@ -7,10 +7,11 @@ charges are read and made through the services of Medvita Core, never their tabl
 integer centavos.
 
 A completed appointment paid by a health plan reaches the app by the schedule's event, whose
-consumer runs without an actor: it keeps a pending guide. ``issue_guides``, run by the person who
-bills, reads the appointment's card through ``SchedulingService`` and ``PatientService``, copies
-it into the guide with the operator, the procedure and the price, and makes the charge with this
-app as its origin (ADR 1).
+consumer runs without an actor: it creates the guide and issues it at once, reading the card the
+appointment was booked by (``PatientService.coverage``), copying it into the guide with the
+operator, the procedure and the price, and making the charge with this app as its origin
+(``FinanceService.create_charge_by_origin``). What cannot be completed stays pending with its
+reason; ``issue_guides``, run by the person who bills, is the retry by the same path (ADR 1).
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from typing import Any
 from uuid import UUID
 
 from django.db import transaction
+from django.db.models import Case, F, Value, When
 from django.utils import timezone
 from django.utils.translation import gettext
 
@@ -43,6 +45,9 @@ APP_LABEL = "med_insurance"
 BOOK_TABLE = "med_insurance.insurancebook"
 GUIDE_SEQUENCE = "med_insurance.guide"
 ISSUE_LIMIT = 50
+# ``issue_guides`` looks at up to ``SCAN_FACTOR`` times its limit (at most ``SCAN_MAX``) of pending guides.
+SCAN_FACTOR = 10
+SCAN_MAX = 200
 MAX_AMOUNT = 100_000_000
 
 
@@ -350,6 +355,141 @@ def _views(book: InsuranceBook) -> tuple[list[services.OperatorView], list[servi
         for row in PriceTable.objects.filter(book=book, is_active=True)
     ]
     return operators, tables
+
+
+_NO_PROFESSIONAL = {"professional_name": "", "council_code": "", "council_number": "", "council_state": ""}
+
+
+def _professional(actor: Any, professional_id: UUID | None) -> dict[str, str]:
+    """The professional's name and council as the guide keeps them, read as ``actor``; empty if unreadable."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    if professional_id is None:
+        return dict(_NO_PROFESSIONAL)
+    try:
+        info = SchedulingService().professional(actor=actor, professional_id=professional_id)
+    except (NotFound, Forbidden):
+        return dict(_NO_PROFESSIONAL)
+    number = (info.council_number or "")[:20]
+    return {
+        "professional_name": info.display_name[:200],
+        "council_code": services.council_code(info.council) if number else "",
+        "council_number": number,
+        "council_state": (info.council_state or "")[:2].upper() if number else "",
+    }
+
+
+def fill_councils(actor: Any, book: InsuranceBook, guide_ids: tuple[UUID, ...] | None = None) -> int:
+    """Copy the council into the issued guides that lack it, read as ``actor`` (the consumer cannot read it).
+
+    Only the professional's name, code, number and UF change: the rest of an issued guide is frozen.
+    ``guide_ids`` narrows it to those guides (a batch); otherwise up to ``SCAN_MAX`` of the book.
+    """
+    rows = Guide.objects.filter(book=book, status=Guide.Status.ISSUED, council_number="", professional_id__isnull=False)
+    if guide_ids is not None:
+        rows = rows.filter(pk__in=guide_ids)
+    found = 0
+    cache: dict[UUID, dict[str, str]] = {}
+    for guide_id, professional_id in list(rows.values_list("pk", "professional_id")[:SCAN_MAX]):
+        if professional_id not in cache:
+            cache[professional_id] = _professional(actor, professional_id)
+        values = cache[professional_id]
+        if not values["council_number"]:
+            continue
+        Guide.objects.filter(pk=guide_id, council_number="").update(**values)
+        found += 1
+    return found
+
+
+def _charge(actor: Any, row: Guide, result: services.Assembly) -> UUID:
+    """The operator's charge of the guide, at the default desk, by the origin ``guide:<sysid>``: made once."""
+    from applications.med_finance.service_api import ChargeItemInput, FinanceService
+
+    finance = FinanceService()
+    items = (
+        ChargeItemInput(code=result.procedure_code, description=result.procedure_term[:200], unit_amount=result.amount),
+    )
+    common = {
+        "patient_id": row.patient_id,
+        "items": items,
+        "payer_name": result.operator.name,
+        "payer_document": result.operator.cnpj,
+        "due_date": _today() + timedelta(days=result.operator.payment_days),
+        "origin_app": APP_LABEL,
+        "origin_key": f"guide:{row.pk}",
+        "note": gettext("Convênio %(name)s") % {"name": result.operator.name},
+    }
+    if actor is None:
+        return finance.create_charge_by_origin(actor=None, **common).sysid
+    return finance.create_charge(actor=actor, idempotency_key=f"guide-{row.pk}", **common).charge.sysid
+
+
+def complete_guide(
+    guide_id: UUID,
+    *,
+    actor: Any,
+    coverage: Any,
+    professional: dict[str, str],
+    views: tuple[list[services.OperatorView], list[services.TableView]],
+) -> str:
+    """Issue one pending guide, or record why it waits: the one path of the consumer and of ``issue_guides``.
+
+    ``actor`` is ``None`` for the consumer (system context; the charge by
+    ``create_charge_by_origin``) or the person who bills; ``coverage`` the card the appointment was
+    booked by, read by the caller, or ``None``. Returns "issued", "done" (no longer pending) or the
+    reason. A refusal of the Finance runs in a savepoint and becomes the reason: it never breaks the
+    caller's transaction nor makes the consumer retry.
+    """
+    from skeleton.service_api.sequences import SequenceService
+
+    with transaction.atomic():
+        row = Guide.objects.select_for_update().filter(pk=guide_id).first()
+        if row is None or row.status != Guide.Status.PENDING:
+            return "done"
+        operators, tables = views
+        result = services.assemble(
+            procedure_code=row.procedure_code,
+            performed_on=row.performed_on,
+            coverage=coverage,
+            operators=operators,
+            tables=tables,
+            terms=_term_views({row.procedure_code}),
+        )
+        row.tried_at = timezone.now()
+        if not isinstance(result, str):
+            try:
+                with transaction.atomic():
+                    charge_id = _charge(actor, row, result)
+            except (InvalidInput, NotFound, Forbidden):
+                result = "finance_refused"
+            except Conflict as error:
+                result = f"finance:{error.code}"[:40]
+        if isinstance(result, str):
+            row.reason = result
+            row.save(update_fields={"reason", "tried_at"})
+            return result
+        values = {
+            "status": Guide.Status.ISSUED,
+            "reason": "",
+            "tried_at": row.tried_at,
+            "kind": result.kind,
+            "number": row.number or SequenceService().next_number(actor=actor, key=GUIDE_SEQUENCE).formatted,
+            "operator_id": result.operator.sysid,
+            "coverage_id": result.coverage_id,
+            "card_number": result.card_number,
+            "plan_name": result.plan_name[:120],
+            "card_valid_until": result.card_valid_until,
+            "procedure_term": result.procedure_term,
+            **{key: value for key, value in professional.items() if value or not getattr(row, key)},
+            "amount": result.amount,
+            "charge_id": charge_id,
+            "issued_at": timezone.now(),
+            "issued_by": actor.pk if actor is not None else None,
+        }
+        for field, value in values.items():
+            setattr(row, field, value)
+        row.save(update_fields=set(values))
+        return "issued"
 
 
 # ------------------------------------------------------------------------------------ service
@@ -797,126 +937,56 @@ class InsuranceService(ServiceAPI):
 
     @service_method(read_only=False, since="0.4.0")
     def issue_guides(self, *, actor: Any, limit: int = ISSUE_LIMIT) -> IssueResult:
-        """Issue the pending guides the actor can complete, the oldest appointment first (#107).
+        """Issue again the pending guides the actor can complete, once their cause is fixed (#107).
 
-        For each one, the appointment is read as the actor (``SchedulingService.appointment``) for the
-        card it was booked by, and the card from ``PatientService.coverages``; the operator is the one
-        of the card's ANS registration, the price that of the card's plan table (or the operator's
-        general table) for the appointment type's billing code, a TUSS code. The guide gets its
-        number, a copy of the card, the procedure and the professional, and its charge, made at the
-        actor's default desk with the operator as payer and ``guide:<sysid>`` as origin, so issuing
-        again never makes a second one. A guide that cannot be completed stays pending with its
-        reason; one whose appointment or patient the actor does not read is left for someone who does.
+        The consumer of the completed appointment already tried each guide (ADR 1); this is the
+        retry by the person who bills, by the same path (``complete_guide``). For each one, the
+        appointment is read as the actor (``SchedulingService.appointment``) for the card it was
+        booked by, and the card from ``PatientService.coverages``; the charge is made at the default
+        desk with the operator as payer and ``guide:<sysid>`` as origin, so issuing again never makes
+        a second one. The queue takes first the guides with no reason, then the least recently
+        tried, and scans past those still stuck until ``limit`` are issued or ``SCAN_FACTOR`` times
+        ``limit`` (at most ``SCAN_MAX``) were looked at: stuck guides never block the newer ones.
+        One whose appointment or patient the actor does not read is left for someone who does. The
+        issued guides with no council yet (the consumer cannot read it) get it from
+        ``SchedulingService.professional``.
         Autorização: alteração no livro; leitura da consulta e do paciente; alteração no caixa padrão.
         Erros: NotFound; Forbidden; InvalidInput para ``limit`` fora de 1–50.
         Efeitos: emite as guias e cria as contas; a recusa do Financeiro fica na guia como motivo.
         """
-        from applications.med_finance.service_api import ChargeItemInput, FinanceService
         from applications.med_patients.service_api import PatientService
         from applications.med_scheduling.service_api import SchedulingService
-        from skeleton.service_api.sequences import SequenceService
 
         if type(limit) is not int or not 1 <= limit <= ISSUE_LIMIT:
             raise InvalidInput({"limit": [gettext("Use de 1 a 50.")]})
         book = _book(actor, write=True)
-        operators, tables = _views(book)
-        scheduling, patients, finance = SchedulingService(), PatientService(), FinanceService()
-        pending = list(
-            Guide.objects.filter(book=book, status=Guide.Status.PENDING).order_by("performed_on", "created_at")[:limit]
+        views = _views(book)
+        scheduling, patients = SchedulingService(), PatientService()
+        queue = (
+            Guide.objects.filter(book=book, status=Guide.Status.PENDING)
+            .annotate(stuck=Case(When(reason="", then=Value(0)), default=Value(1)))
+            .order_by("stuck", F("tried_at").asc(nulls_first=True), "performed_on", "created_at")
+            .values_list("pk", "appointment_id", "patient_id")[: min(SCAN_MAX, limit * SCAN_FACTOR)]
         )
-        terms = _term_views({row.procedure_code for row in pending})
-        today = _today()
         issued = waiting = unreadable = 0
-        for row in pending:
+        for guide_id, appointment_id, patient_id in list(queue):
+            if issued >= limit:
+                break
             try:
-                appointment = scheduling.appointment(actor=actor, appointment_id=row.appointment_id).appointment
-                cards = patients.coverages(actor=actor, patient_id=row.patient_id)
+                appointment = scheduling.appointment(actor=actor, appointment_id=appointment_id).appointment
+                cards = patients.coverages(actor=actor, patient_id=patient_id)
             except (NotFound, Forbidden):
                 unreadable += 1
+                Guide.objects.filter(pk=guide_id).update(tried_at=timezone.now())
                 continue
             coverage = next((card for card in cards if card.sysid == appointment.coverage_id), None)
-            result = services.assemble(
-                procedure_code=row.procedure_code,
-                performed_on=row.performed_on,
-                coverage=coverage,
-                operators=operators,
-                tables=tables,
-                terms=terms,
-            )
-            with transaction.atomic():
-                row = Guide.objects.select_for_update().get(pk=row.pk)
-                if row.status != Guide.Status.PENDING:
-                    continue
-                if isinstance(result, str):
-                    if row.reason != result:
-                        row.reason = result
-                        row.save(update_fields={"reason"})
-                    waiting += 1
-                    continue
-                professional = {"professional_name": "", "council_code": "", "council_number": "", "council_state": ""}
-                if appointment.professional_id is not None:
-                    try:
-                        info = scheduling.professional(actor=actor, professional_id=appointment.professional_id)
-                    except (NotFound, Forbidden):
-                        info = None
-                    if info is not None:
-                        professional = {
-                            "professional_name": info.display_name[:200],
-                            "council_code": services.council_code(info.council) if info.council_number else "",
-                            "council_number": info.council_number[:20],
-                            "council_state": (info.council_state or "")[:2].upper(),
-                        }
-                try:
-                    with transaction.atomic():
-                        detail = finance.create_charge(
-                            actor=actor,
-                            patient_id=row.patient_id,
-                            items=(
-                                ChargeItemInput(
-                                    code=result.procedure_code,
-                                    description=result.procedure_term[:200],
-                                    unit_amount=result.amount,
-                                ),
-                            ),
-                            payer_name=result.operator.name,
-                            payer_document=result.operator.cnpj,
-                            due_date=today + timedelta(days=result.operator.payment_days),
-                            origin_app=APP_LABEL,
-                            origin_key=f"guide:{row.pk}",
-                            note=gettext("Convênio %(name)s") % {"name": result.operator.name},
-                            idempotency_key=f"guide-{row.pk}",
-                        )
-                except (InvalidInput, NotFound, Forbidden):
-                    row.reason = "finance_refused"
-                    row.save(update_fields={"reason"})
-                    waiting += 1
-                    continue
-                except Conflict as error:
-                    row.reason = f"finance:{error.code}"[:40]
-                    row.save(update_fields={"reason"})
-                    waiting += 1
-                    continue
-                values = {
-                    "status": Guide.Status.ISSUED,
-                    "reason": "",
-                    "kind": result.kind,
-                    "number": row.number or SequenceService().next_number(actor=actor, key=GUIDE_SEQUENCE).formatted,
-                    "operator_id": result.operator.sysid,
-                    "coverage_id": result.coverage_id,
-                    "card_number": result.card_number,
-                    "plan_name": result.plan_name[:120],
-                    "card_valid_until": result.card_valid_until,
-                    "procedure_term": result.procedure_term,
-                    **professional,
-                    "amount": result.amount,
-                    "charge_id": detail.charge.sysid,
-                    "issued_at": timezone.now(),
-                    "issued_by": actor.pk,
-                }
-                for field, value in values.items():
-                    setattr(row, field, value)
-                row.save(update_fields=set(values))
+            professional = _professional(actor, appointment.professional_id)
+            outcome = complete_guide(guide_id, actor=actor, coverage=coverage, professional=professional, views=views)
+            if outcome == "issued":
                 issued += 1
+            elif outcome != "done":
+                waiting += 1
+        fill_councils(actor, book)
         remaining = Guide.objects.filter(book=book, status=Guide.Status.PENDING).count()
         return IssueResult(issued, waiting, unreadable, remaining)
 

@@ -34,7 +34,7 @@ A autorização de cada método está na docstring dele e no resumo de [spec.md]
 | `guide(*, actor, guide_id) -> GuideInfo` | Uma guia |
 | `appointment_guide(*, actor, appointment_id) -> GuideInfo \| None` | A guia de uma consulta: operadora, plano e preço |
 | `pending_count(*, actor) -> int` | Quantas guias esperam a emissão |
-| `issue_guides(*, actor, limit) -> IssueResult` | Emite as guias pendentes e faz as contas |
+| `issue_guides(*, actor, limit) -> IssueResult` | Tenta de novo as guias pendentes, faz as contas e completa o conselho das emitidas |
 | `discard_guide(*, actor, guide_id, expected_revision) -> GuideInfo` | Descarta uma guia pendente |
 
 ## DTOs
@@ -48,13 +48,13 @@ Os DTOs são congelados, e as datas e horas estão em UTC:
 
 ## Eventos
 
-A app não publica eventos. Ela consome `med_scheduling.appointment_completed` e lê, sem ator, `SchedulingService.appointment_notice` (forma de pagamento, código de faturamento e profissional), para gravar a guia pendente.
+A app não publica eventos. Ela consome `med_scheduling.appointment_completed` e, sem ator, lê `SchedulingService.appointment_notice` (forma de pagamento, código de faturamento, profissional e carteirinha) e `PatientService.coverage`, cria a guia e a emite com a conta de `FinanceService.create_charge_by_origin`.
 
 ## Pontos de extensão usados
 
-- **Financeiro:** `register_charge_origin` e `FinanceService.create_charge`.
+- **Financeiro:** `register_charge_origin` (com `third_party`), `FinanceService.create_charge` e `create_charge_by_origin`.
 - **Agenda médica:** o evento `appointment_completed`, `SchedulingService.appointment_notice`, `appointment` e `professional`.
-- **Pacientes:** o painel em `med_patients.summary`, `PatientService.coverages`, `summaries` e `setup_flow`, `register_setup_step`, `register_retention_guard`, `register_patient_data_provider`, `clinic_today` e `clinic_timezone`.
+- **Pacientes:** o painel em `med_patients.summary`, `PatientService.coverages`, `coverage`, `summaries` e `setup_flow`, `register_setup_step`, `register_retention_guard`, `register_patient_data_provider`, `clinic_today` e `clinic_timezone`.
 - **Núcleo:** a numeração `med_insurance.guide` e a tabela global `TussProcedure`.
 
 ## Histórico de versões

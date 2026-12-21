@@ -61,8 +61,8 @@ def test_an_operator_and_its_table_are_registered_from_the_pages(scenario):
 
 
 def test_the_guides_are_issued_from_the_page_and_link_to_their_charge(scenario):
+    scenario.visit("cons")  # before the operator: waits
     scenario.priced()
-    scenario.visit("cons")
     client = page(scenario.side.finance)
     text = client.get(url(scenario, "home")).content.decode()
     assert "Conferir 1 guia" in text and "A conferir" in text and 'data-label="Situação"' in text
@@ -74,8 +74,8 @@ def test_the_guides_are_issued_from_the_page_and_link_to_their_charge(scenario):
 
 
 def test_the_reception_reads_the_guides_and_the_doctor_does_not(scenario):
-    scenario.priced()
     scenario.visit("cons")
+    scenario.priced()
     text = page(scenario.side.reception).get(url(scenario, "home")).content.decode()
     assert "A conferir" in text and "Conferir 1 guia" not in text and "Descartar" not in text
     assert page(scenario.side.reception).post(url(scenario, "issue"), follow=True).status_code == 200

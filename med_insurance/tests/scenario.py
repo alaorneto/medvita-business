@@ -92,8 +92,9 @@ class Scenario:
         self.table(operator, p10101012=15_000, p40301630=2_500)
         return operator
 
-    def visit(self, kind: str = "cons", *, coverage: Any = "card", day: date | None = None) -> Any:
-        """A visit of ``kind`` booked (by the patient's card unless private), checked in and completed."""
+    def visit(self, kind: str = "cons", *, coverage: Any = "card", day: date | None = None, before: Any = None) -> Any:
+        """A visit of ``kind`` booked (by the patient's card unless private or ``coverage=None``), checked
+        in and completed; ``before()`` runs between the booking and the arrival."""
         scheduling = SchedulingService()
         day = day or next_monday()
         starts = datetime(day.year, day.month, day.day, self.hour, 0, tzinfo=SP)
@@ -109,6 +110,9 @@ class Scenario:
                 coverage_id=card if self.kinds[kind].payment_kind == "insurance" else None,
                 idempotency_key=f"book-{starts.isoformat()}",
             )
+        if before is not None:
+            before()
+        with self.clinic.as_user(self.side.reception) as actor:
             with mock.patch("django.utils.timezone.now", return_value=starts - timedelta(minutes=5)):
                 arrived = scheduling.check_in(
                     actor=actor, appointment_id=booked.sysid, expected_revision=booked.revision
@@ -119,9 +123,28 @@ class Scenario:
             run_pending_jobs()
         return done
 
-    def issue(self, user: Any = None) -> Any:
+    def issue(self, user: Any = None, limit: int = 50) -> Any:
         with self.clinic.as_user(user or self.side.finance) as actor:
-            return InsuranceService().issue_guides(actor=actor)
+            return InsuranceService().issue_guides(actor=actor, limit=limit)
+
+    def card(self, **values: Any) -> Any:
+        """Change the patient's card (the reception's edit), keeping the rest."""
+        data = {
+            "insurer_name": "Saúde Boa",
+            "card_number": "0001234567890",
+            "insurer_code": ANS,
+            "plan_name": "Ouro",
+            "holder_name": "Maria Paciente",
+            "is_primary": True,
+        } | values
+        with self.clinic.as_user(self.side.reception) as actor:
+            self.coverage = PatientService().update_coverage(
+                actor=actor,
+                coverage_id=self.coverage.sysid,
+                data=CoverageInput(**data),
+                expected_revision=self.coverage.revision,
+            )
+        return self.coverage
 
     def guides(self, status: str = "") -> tuple[Any, ...]:
         with self.as_finance() as actor:

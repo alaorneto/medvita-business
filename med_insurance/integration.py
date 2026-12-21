@@ -2,8 +2,10 @@
 
 The consumer runs in the system context of the organization, without an actor. It reads the
 schedule's notice of the appointment (``SchedulingService.appointment_notice``, ``allow_system``)
-for its form of payment and billing code, and writes only this app's rows: a pending guide. The
-card the appointment was booked by is read later, by the person who issues the guide (ADR 1).
+for its form of payment, billing code, professional and card, the card itself
+(``PatientService.coverage``), creates the guide and issues it at once with its charge
+(``FinanceService.create_charge_by_origin``). What it cannot complete stays pending with its reason,
+for the person who bills (ADR 1); the consumer itself never fails on it.
 """
 
 from __future__ import annotations
@@ -31,25 +33,27 @@ def _uuid(value: object) -> UUID | None:
 
 
 def on_appointment_completed(envelope: Any) -> None:
-    """``med_scheduling.appointment_completed``: a pending guide for a visit paid by a health plan (#107).
+    """``med_scheduling.appointment_completed``: the guide and the charge of a visit paid by a health plan (#107).
 
     The form of payment is the appointment's (``payment_kind`` "insurance"); a private or courtesy
-    visit makes nothing. One appointment has one guide: the repeated event changes nothing.
+    visit makes nothing. One appointment has one guide and the guide one charge: the repeated event
+    only tries again a guide still pending. The professional's council is not read here
+    (``SchedulingService.professional`` takes an actor): the guide gets the name from the notice,
+    and the council when a person issues guides or builds the batch.
     """
     from zoneinfo import ZoneInfo
 
-    from applications.med_patients.service_api import clinic_timezone
+    from applications.med_patients.service_api import PatientService, clinic_timezone
     from applications.med_scheduling.service_api import SchedulingService
     from skeleton.service_api import NotFound
 
     from .models import Guide, InsuranceBook
+    from .service_api import _views, complete_guide
     from .services import guide_kind
 
     book = InsuranceBook.objects.order_by("created_at").first()
     patient = _uuid(dict(envelope.data).get("patient"))
     if book is None or patient is None:
-        return
-    if Guide.objects.filter(appointment_id=envelope.record_sysid).exists():
         return
     try:
         notice = SchedulingService().appointment_notice(actor=None, appointment_id=envelope.record_sysid)
@@ -57,19 +61,33 @@ def on_appointment_completed(envelope: Any) -> None:
         return
     if notice.payment_kind != "insurance" or notice.patient_id != patient:
         return
-    started = notice.starts_at if isinstance(notice.starts_at, datetime) else envelope.occurred_at
-    day = started.astimezone(ZoneInfo(clinic_timezone(actor=None).name)).date()
-    code = (notice.billing_code or "").strip()[:40]
-    Guide(
-        organization_id=envelope.organization_id,
-        book=book,
-        appointment_id=envelope.record_sysid,
-        patient_id=patient,
-        kind=guide_kind(code),
-        procedure_code=code,
-        performed_on=day,
-        professional_id=notice.professional_id,
-    ).save()
+    guide = Guide.objects.filter(appointment_id=envelope.record_sysid).first()
+    if guide is None:
+        started = notice.starts_at if isinstance(notice.starts_at, datetime) else envelope.occurred_at
+        day = started.astimezone(ZoneInfo(clinic_timezone(actor=None).name)).date()
+        code = (notice.billing_code or "").strip()[:40]
+        guide = Guide(
+            organization_id=envelope.organization_id,
+            book=book,
+            appointment_id=envelope.record_sysid,
+            patient_id=patient,
+            kind=guide_kind(code),
+            procedure_code=code,
+            performed_on=day,
+            professional_id=notice.professional_id,
+            coverage_id=notice.coverage_id,
+        )
+        guide.save()
+    elif guide.status != Guide.Status.PENDING:
+        return
+    coverage = None
+    if notice.coverage_id is not None:
+        try:
+            coverage = PatientService().coverage(actor=None, coverage_id=notice.coverage_id)
+        except NotFound:
+            coverage = None  # removed since: the guide waits with "no_coverage"
+    professional = {"professional_name": (notice.professional_name or "")[:200]}
+    complete_guide(guide.pk, actor=None, coverage=coverage, professional=professional, views=_views(book))
 
 
 def keeps_patient(*, patient_id: UUID) -> str | None:
@@ -172,7 +190,8 @@ def register_all() -> None:
         owner_app=APP_LABEL,
     )
     register_sequence(SequenceSpec(key=GUIDE_SEQUENCE, period="none", template="{number:08d}", owner_app=APP_LABEL))
-    register_charge_origin(ChargeOrigin(APP_LABEL, gettext_lazy("Convênios")))
+    # Owed by the operator, not the patient: out of the patient's balance (#450).
+    register_charge_origin(ChargeOrigin(APP_LABEL, gettext_lazy("Convênios"), third_party=True))
     register_retention_guard("med_insurance.billing_keeping", keeps_patient)
     register_patient_data_provider("med_insurance.guides", patient_data)
     register_setup_step(SetupStep("med_insurance.book", gettext("Convênios"), "med_insurance:setup", setup_done, 62))

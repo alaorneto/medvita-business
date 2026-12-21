@@ -18,7 +18,7 @@ Faturamento de convênio no padrão TISS: operadoras, tabelas de preço TUSS, a 
 ## Invariantes
 
 1. A carteirinha é do Core: a app a lê por `PatientService.coverages` e só a copia na guia emitida.
-2. Uma guia por consulta (restrição do banco); o consumidor só grava, nunca lê dado do paciente.
+2. Uma guia por consulta (restrição do banco). O consumidor e `issue_guides` emitem pelo mesmo `complete_guide`; o que não se completa fica pendente com o motivo, e a recusa do Financeiro roda num savepoint.
 3. Toda conta é do Financeiro, com a origem `med_insurance` e a chave `guide:<sysid>`.
 4. A carga da TUSS é tudo ou nada.
 5. Nada é excluído; a operadora e a tabela saem por `is_active`, o preço por exclusão lógica, a guia pela situação.

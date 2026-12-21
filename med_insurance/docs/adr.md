@@ -1,39 +1,58 @@
 # Decisões: Convênios
 
-## 1. A guia nasce na consulta e é emitida por quem fatura (#107)
+## 1. A consulta realizada emite a guia e a conta (#107)
 
 ## Context
 
-O consultório quer que a consulta de convênio realizada vire guia e conta sem ninguém lançar à mão. A guia precisa da carteirinha pela qual a consulta foi marcada: o número, o titular, o plano e a operadora.
+O consultório quer que a consulta de convênio realizada vire guia e conta sem ninguém lançar à mão. A guia precisa da carteirinha pela qual a consulta foi marcada: o número, o plano, a validade e a operadora.
 
-O Medvita Core avisa a consulta realizada pelo evento `med_scheduling.appointment_completed`. O consumidor do evento roda em contexto de sistema, sem ator. Ali só valem os métodos `allow_system`:
+O Medvita Core avisa a consulta realizada pelo evento `med_scheduling.appointment_completed`. O consumidor do evento roda em contexto de sistema, sem ator, e só usa os métodos que aceitam `actor=None`. Desde alaorneto/medvita-core#450, o Core oferece o que falta para emitir ali:
 
-- `SchedulingService.appointment_notice` dá a forma de pagamento (`payment_kind`), o código de faturamento e o profissional, mas não a carteirinha (`coverage_id`).
-- `PatientService.coverages` pede quem lê o paciente.
+- `SchedulingService.appointment_notice`, com a forma de pagamento, o código de faturamento, o profissional (o id e o nome) e o `coverage_id`;
+- `PatientService.coverage(actor=None, coverage_id=...)`, que dá a carteirinha;
+- `FinanceService.create_charge_by_origin`, que aceita o pagador;
+- a origem de conta com `third_party=True`, que fica fora do saldo do paciente.
 
-O caminho do Financeiro para tarefas, `create_charge_by_origin`, não tem pagador. Ele também recusa a conta ligada a uma consulta de convênio.
+O conselho do profissional continua sem leitura de sistema: `SchedulingService.professional` pede um ator.
 
 ## Decision
 
-- **Pendente no evento, emitida por quem lê:** é o padrão do Medvita Core para consumidores (`docs/extension-points.md`), como na Receita Saúde e na NFS-e.
-  - O consumidor grava a guia "a conferir" só para `payment_kind` igual a `insurance`, com o que o aviso da consulta dá.
-  - O botão "Conferir N guias" da página da app chama `issue_guides`. Essa pessoa lê a consulta e a carteirinha pelos serviços do Core, e a app copia os dados para a guia.
+- **Emitida no evento:** o consumidor só trata a consulta com `payment_kind` igual a `insurance`. Ele cria a guia e a emite na hora:
+  - lê a carteirinha da consulta;
+  - acha a operadora, o termo TUSS em vigor no dia e o preço;
+  - copia os dados para a guia, faz a conta e dá o número da guia, pela sequência do núcleo, sem ator.
+  - `issued_by` fica vazio, porque não houve pessoa.
+- **Um caminho só:** o consumidor e `issue_guides` chamam a mesma função, `complete_guide`.
+  - A pessoa que fatura usa `issue_guides` para tentar de novo, depois de corrigir a causa (cadastrar a operadora, renovar a carteirinha, dar o preço).
+  - Nos dois caminhos, a origem `guide:<sysid>` garante uma conta por guia: o Financeiro tem a restrição única por origem, e as duas chamadas devolvem a conta que já existe.
+- **O que não se completa espera:**
+  - A guia fica "a conferir" com o motivo, e o consumidor nunca falha nem é repetido por isso.
+  - A recusa do Financeiro roda num savepoint e vira o motivo (`finance_refused` ou `finance:<código>`), sem desfazer a transação do consumidor.
+  - O evento repetido só tenta de novo a guia ainda pendente.
+- **A fila não trava:**
+  - `issue_guides` toma primeiro as guias sem motivo, depois as tentadas há mais tempo (`tried_at`).
+  - Ela passa pelas que continuam presas até emitir `limit` guias ou olhar dez vezes `limit` (no máximo 200).
+  - Assim, guias presas para sempre (consulta marcada sem carteirinha) não escondem as mais novas.
 - **A conta é do Financeiro:**
-  - Ela sai de `create_charge`, feita pela pessoa que emite, no caixa padrão dela.
-  - A conta leva a operadora como pagadora (nome e CNPJ), o vencimento pelo prazo da operadora e a origem `guide:<sysid>`. A origem faz a emissão repetida achar a mesma conta.
+  - A conta leva a operadora como pagadora (nome e CNPJ), o vencimento pelo prazo da operadora e o item TUSS com o valor da tabela.
+  - A origem `med_insurance` é registrada como de terceiro: a conta é recebível da clínica, mas não entra no saldo do paciente.
   - A conta não leva a consulta (`appointment_id`), porque o Financeiro só liga conta a consulta particular.
-- **A guia guarda uma cópia:** o número da carteirinha, o titular, o plano, a validade, o termo TUSS, o valor e o profissional são copiados na emissão. A guia é o documento que a operadora recebe: ela não muda quando o cadastro muda depois.
+- **O conselho vem depois:**
+  - A guia emitida no evento leva o nome do profissional, do aviso da consulta, mas não o conselho.
+  - O conselho é copiado quando uma pessoa chama `issue_guides` ou monta o lote (`fill_councils`), lido como essa pessoa.
+  - Só os campos do profissional mudam; o resto da guia emitida fica como estava.
+- **A guia guarda uma cópia:** o número da carteirinha, o plano, a validade, o termo TUSS, o valor e o profissional são copiados na emissão. A guia é o documento que a operadora recebe e não muda quando o cadastro muda depois.
 - **Sem CID nesta etapa:** a indicação clínica é opcional na guia de consulta, e o Financeiro, que fatura, não lê o prontuário. Quando a guia levar CID, ela entra na trilha de leitura (`record_read`) e no perfil que lê o prontuário.
 
 ### Consequences
 
-- Entre a consulta e a emissão há um passo de quem fatura. Ele também é a conferência que o faturista faz antes do lote.
-- A conta de convênio aparece no Financeiro do paciente, com a operadora como pagadora, porque o Core não tem conta a receber de terceiro.
+- A guia e a conta saem sem passo manual. O faturista só cuida das guias que esperam um motivo.
+- A guia emitida no evento fica sem conselho até a primeira ação de uma pessoa; o lote (#108) a completa ou a bloqueia com o motivo.
+- O app depende do Medvita Core com alaorneto/medvita-core#450 (#454).
 
 ### Fora do escopo
 
-- Emitir no próprio evento: pede ao Medvita Core uma leitura de sistema da carteirinha da consulta.
-- Uma conta a receber da operadora fora do saldo do paciente: pede um ponto de extensão no Financeiro.
+- Ler o conselho no evento: pede ao Medvita Core uma leitura de sistema do profissional (ou o conselho no aviso da consulta).
 
 ## 2. Guia de consulta ou SP/SADT (#107)
 

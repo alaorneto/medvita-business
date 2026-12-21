@@ -123,10 +123,12 @@ class PriceItem(OrganizationRecord):
 class Guide(OrganizationRecord):
     """The TISS guide of one completed appointment paid by a health plan (#107).
 
-    The consumer of ``appointment_completed`` keeps it "pending" with what the event and the
-    schedule's notice give (no actor reads the card there); issuing it, a person who reads the
-    appointment and the patient copies the card, the operator, the procedure and the price, makes
-    the charge and gives the guide its number. ``reason`` says why a pending guide was not issued.
+    The consumer of ``appointment_completed`` creates it and issues it at once, without an actor:
+    the card the appointment was booked by, the operator, the procedure and the price are copied,
+    the charge is made and the guide gets its number (ADR 1). What cannot be completed stays
+    "pending" with ``reason``, and a person who bills issues it once the cause is fixed.
+    ``tried_at`` is the last attempt: the queue goes from the least recently tried, so guides
+    stuck for good never hide the newer ones.
     """
 
     class Kind(models.TextChoices):
@@ -148,7 +150,8 @@ class Guide(OrganizationRecord):
     procedure_code = models.CharField(max_length=40, blank=True)
     performed_on = models.DateField()
     professional_id = models.UUIDField(null=True, blank=True)
-    # Filled when issued, from the services of Medvita Core read by the person who issues.
+    tried_at = models.DateTimeField(null=True, blank=True)
+    # Filled when issued, from the services of Medvita Core.
     number = models.CharField(max_length=20, blank=True)
     operator = models.ForeignKey(Operator, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
     coverage_id = models.UUIDField(null=True, blank=True)
@@ -159,7 +162,8 @@ class Guide(OrganizationRecord):
     procedure_term = models.CharField(max_length=300, blank=True)
     professional_name = models.CharField(max_length=200, blank=True)
     # ``conselhoProfissional`` of the TISS (06 CRM, 08 CRO...), the number and the UF in letters; the
-    # IBGE code of ``dm_UF`` is the batch's conversion (#108).
+    # IBGE code of ``dm_UF`` is the batch's conversion (#108). The consumer cannot read the council
+    # (``SchedulingService.professional`` takes an actor): a person's ``issue_guides`` or batch fills it.
     council_code = models.CharField(max_length=2, blank=True)
     council_number = models.CharField(max_length=20, blank=True)
     council_state = models.CharField(max_length=2, blank=True)
@@ -186,5 +190,8 @@ class Guide(OrganizationRecord):
                 name="med_insurance_issued_guide_complete",
             ),
         ]
-        indexes = [models.Index(fields=("organization", "status", "performed_on"), name="med_insurance_guide_queue")]
+        indexes = [
+            models.Index(fields=("organization", "status", "performed_on"), name="med_insurance_guide_queue"),
+            models.Index(fields=("organization", "status", "tried_at"), name="med_insurance_guide_tries"),
+        ]
         ordering = ("-performed_on", "-created_at", "sysid")

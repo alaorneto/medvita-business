@@ -64,7 +64,7 @@ O A1 do CNPJ guardado pela Assinatura digital só é usado pelo sistema, em job 
 
 A Pré-consulta envia o link pela Mensagens só quando ela está ativa, pelo serviço que a Mensagens exporta (#176); sem ela, a recepção copia o link ou mostra o QR code. As respostas entram no cadastro e no prontuário só pelo membro que as revisa, pelos serviços do Core (`med_intake/docs/adr.md`).
 
-Os Convênios leem a carteirinha do paciente só pelo `PatientService` do Medvita Core e a copiam na guia emitida; a guia nasce, sem ator, do evento da consulta realizada de convênio e é emitida por quem fatura, que lê a carteirinha da consulta e faz a conta no Financeiro (`med_insurance/docs/adr.md`). A tabela TUSS é global, como a CID-10, e o operador a carrega com `load_insurance_tuss`.
+Os Convênios leem a carteirinha do paciente só pelo `PatientService` do Medvita Core e a copiam na guia emitida; a guia nasce e é emitida, sem ator, no evento da consulta realizada de convênio, com a conta da operadora no Financeiro fora do saldo do paciente; o que não se completa espera o faturista (`med_insurance/docs/adr.md`). A tabela TUSS é global, como a CID-10, e o operador a carrega com `load_insurance_tuss`.
 
 Laudo de exame não é app daqui: a emissão é do prontuário do Medvita Core (alaorneto/medvita-core#356). A Assinatura digital assina o laudo emitido pelo encaixe e pelo evento que o Core publica (#160).
 

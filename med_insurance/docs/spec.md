@@ -5,7 +5,7 @@ A app fatura as consultas pagas por convênio no padrão TISS da ANS. Nesta etap
 - **Operadoras e tabelas (#106):** a clínica cadastra as operadoras pelo registro na ANS e a tabela de preço de cada uma, por procedimento TUSS.
 - **Carteirinha:** a carteirinha do paciente continua no cadastro do Medvita Core; a app a lê pelo `PatientService` e a liga à operadora do mesmo registro ANS. O painel **Convênios** do Resumo do paciente mostra a carteirinha a quem lê o paciente.
 - **Tabela TUSS:** global, como a CID-10 do prontuário, carregada pelo operador da plataforma com o comando `load_insurance_tuss`.
-- **Guias (#107):** a consulta de convênio realizada vira uma guia de consulta ou SP/SADT, e cada guia emitida vira uma conta do Financeiro com a origem `med_insurance`.
+- **Guias (#107):** a consulta de convênio realizada vira uma guia de consulta ou SP/SADT, emitida na hora com a conta da operadora no Financeiro (origem `med_insurance`, fora do saldo do paciente).
 
 O lote XML (#108), o demonstrativo e as glosas (#109), a conciliação (#110) e o webservice das operadoras (#111) vêm depois.
 
@@ -15,7 +15,7 @@ O lote XML (#108), o demonstrativo e as glosas (#109), a conciliação (#110) e 
 - **Contêiner:** `InsuranceBook`, um por organização. O Financeiro lê e altera; a recepção só lê. Outros grupos são escolhidos no passo de configuração.
 - **Tabelas derivadas do livro:** operadoras, tabelas de preço, preços e guias.
 - **Tabela global:** `TussProcedure` (código de 8 dígitos, termo, versão `AAAAMM`, `listed`).
-- **Autorização:** os métodos pedem a leitura ou a alteração do livro. As carteirinhas pedem a leitura do paciente (`PatientService.coverages`). A emissão pede também a leitura da consulta e do paciente e a alteração no caixa padrão, porque faz a conta pelo `FinanceService.create_charge`.
+- **Autorização:** os métodos pedem a leitura ou a alteração do livro. As carteirinhas pedem a leitura do paciente (`PatientService.coverages`). A emissão por uma pessoa (`issue_guides`) pede também a leitura da consulta e do paciente e a alteração no caixa padrão, porque faz a conta pelo `FinanceService.create_charge`; a do evento roda sem ator, pelos métodos de sistema do Core.
 - **Operadora:**
   - Tem o registro ANS (6 dígitos, um por organização), o nome, o CNPJ (com os dígitos verificadores) e o prazo de pagamento em dias (0 a 180, padrão 30).
   - Sai por `is_active`; a desativada não recebe guias novas, e as guias dela ficam.
@@ -29,14 +29,17 @@ O lote XML (#108), o demonstrativo e as glosas (#109), a conciliação (#110) e 
   - O arquivo inteiro é conferido antes de gravar: código de 8 dígitos, termo de 1 a 300 caracteres, datas válidas e o fim depois do início, sem código repetido, até 100 mil linhas e 20 MB. A primeira linha inválida recusa tudo, e a mensagem diz a linha, nunca o conteúdo.
   - Sem `--confirm`, só confere. Com ele, grava numa transação: cria e atualiza; o código que saiu da versão nova fica com `listed` falso.
 - **Guia (ADR 1 e 2):**
-  - **Pendente:** o consumidor de `med_scheduling.appointment_completed` roda sem ator. Ele lê `SchedulingService.appointment_notice` e, quando a forma de pagamento da consulta é `insurance`, grava a guia "a conferir" com o paciente, a consulta, o profissional, o dia (no relógio da clínica) e o código de faturamento do tipo de consulta. Consulta particular ou cortesia não gera nada. Uma consulta tem uma guia só, e o evento repetido não muda nada.
-  - **Emissão (`issue_guides`):** quem fatura confere as guias pendentes, das mais antigas para as mais novas, até 50 por vez. Para cada uma, a app lê, como essa pessoa:
-    - a carteirinha pela qual a consulta foi marcada (`coverage_id` da consulta e `PatientService.coverages`);
+  - **No evento:** o consumidor de `med_scheduling.appointment_completed` roda sem ator. Ele lê `SchedulingService.appointment_notice` e, quando a forma de pagamento da consulta é `insurance`, cria a guia com o paciente, a consulta, o profissional, o dia (no relógio da clínica), o código de faturamento do tipo de consulta e a carteirinha da consulta. Em seguida tenta emiti-la, com:
+    - a carteirinha (`PatientService.coverage`, sem ator);
     - a operadora da carteirinha;
-    - o termo TUSS do código de faturamento;
+    - o termo TUSS do código, em vigor no dia;
     - o preço da tabela do plano da carteirinha ou, sem ele, da tabela geral da operadora.
-  - **Guia emitida:** recebe o número da sequência `med_insurance.guide` (8 dígitos; o `numeroGuiaPrestador` do TISS aceita até 20) e cópias da carteirinha (número de até 20 caracteres, plano e validade; a guia TISS não leva o nome do beneficiário), do procedimento e do profissional (nome, código TISS do conselho, número e UF em letras; a conversão para o código IBGE do `dm_UF` é do lote, #108). A conta é confirmada no caixa padrão, com a operadora como pagadora, o vencimento pelo prazo da operadora e a origem `guide:<sysid>`. Emitir de novo nunca faz outra conta.
-  - **Motivos da espera:** a guia que não se completa fica pendente com o motivo: sem carteirinha na consulta, carteirinha vencida no dia, número da carteirinha acima de 20 caracteres, operadora não cadastrada, código fora da TUSS, código fora da vigência no dia, procedimento sem preço ou recusa do Financeiro. A guia de consulta ou paciente que a pessoa não lê fica para quem lê.
+
+    Consulta particular ou cortesia não gera nada. Uma consulta tem uma guia só; o evento repetido só tenta de novo a guia ainda pendente.
+  - **Guia emitida:** recebe o número da sequência `med_insurance.guide` (8 dígitos; o `numeroGuiaPrestador` do TISS aceita até 20) e cópias da carteirinha (número de até 20 caracteres, plano e validade; a guia TISS não leva o nome do beneficiário), do procedimento e do profissional (nome, código TISS do conselho, número e UF em letras; a conversão para o código IBGE do `dm_UF` é do lote, #108). A conta é confirmada no caixa padrão (`create_charge_by_origin`), com a operadora como pagadora, o vencimento pelo prazo da operadora e a origem `guide:<sysid>`; ela fica fora do saldo do paciente. Emitir de novo nunca faz outra conta.
+  - **Conselho:** o evento não lê o conselho do profissional (o Core só o dá a um ator). A guia emitida no evento o recebe quando uma pessoa chama `issue_guides` ou monta o lote.
+  - **Nova tentativa (`issue_guides`):** quem fatura tenta de novo as guias pendentes depois de corrigir a causa, até 50 emitidas por vez, pelo mesmo caminho do evento, lendo a consulta e a carteirinha como essa pessoa. Primeiro vêm as guias sem motivo, depois as tentadas há mais tempo; a busca passa pelas que continuam presas até emitir o limite ou olhar dez vezes o limite (no máximo 200).
+  - **Motivos da espera:** a guia que não se completa fica pendente com o motivo: sem carteirinha na consulta, carteirinha vencida no dia, número da carteirinha acima de 20 caracteres, operadora não cadastrada, código fora da TUSS, código fora da vigência no dia, procedimento sem preço ou recusa do Financeiro (num savepoint: o evento nunca falha por isso). A guia de consulta ou paciente que a pessoa não lê fica para quem lê.
   - **Tipo:** guia de consulta para os códigos TUSS 10101012 e 10101020 (consulta eletiva no consultório e no domicílio); guia SP/SADT para qualquer outro (ADR 2).
   - **Situações:** a conferir (`warning`), emitida (`success`) e descartada (`neutral`), por `register_status`. A guia pendente pode ser descartada; a emitida não.
 - **Retenção:** a guia emitida nos últimos 5 anos impede anonimizar o paciente (faturamento e demonstrativos, [conformidade](../../docs/compliance.md)).
@@ -54,7 +57,7 @@ O lote XML (#108), o demonstrativo e as glosas (#109), a conciliação (#110) e 
 | Trava de retenção | `med_insurance.billing_keeping`, 5 anos da guia emitida |
 | Dados do titular | `med_insurance.guides` |
 | Leitura na trilha | Não se aplica nesta etapa: a guia ainda não leva CID nem conteúdo do prontuário (ADR 1) |
-| Origem de conta | `register_charge_origin` (Convênios) |
+| Origem de conta | `register_charge_origin` (Convênios), de terceiro (`third_party`): fora do saldo do paciente |
 | Encaixes | O painel `med_insurance.cards` em `med_patients.summary` |
 | Consumidores de evento | `med_scheduling.appointment_completed` |
 | Integração externa | Não nesta etapa (#111 começa por ADR) |
@@ -64,5 +67,6 @@ O lote XML (#108), o demonstrativo e as glosas (#109), a conciliação (#110) e 
 
 - O painel Convênios do paciente mostra a carteirinha a quem lê o paciente, e a de outra organização não aparece.
 - A carga inválida da TUSS aborta inteira; a válida cria e atualiza, e o código que saiu fica fora da lista.
-- Concluir a consulta de convênio gera uma guia, e emiti-la gera uma conta com a origem da app.
+- Concluir a consulta de convênio gera uma guia e uma conta com a origem da app, fora do saldo do paciente.
+- A guia que não se completa espera com o motivo e é emitida depois de corrigida a causa; guias presas não travam as mais novas.
 - O evento repetido e a emissão repetida não duplicam a guia nem a conta; a consulta particular não gera nada.

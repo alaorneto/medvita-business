@@ -15,7 +15,7 @@ from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.testing.slots import render_slot_for
 
 from .. import integration
-from ..models import TussProcedure
+from ..models import Guide, TussProcedure
 from ..service_api import InsuranceService, OperatorInput
 from . import scenario as setup
 
@@ -155,24 +155,19 @@ def test_the_card_shows_on_the_patient_page_for_who_reads_the_patient(scenario):
 def test_a_completed_insurance_visit_makes_one_guide_and_one_charge(scenario):
     scenario.priced()
     done = scenario.visit("cons")
-    (pending,) = scenario.guides()
-    assert (pending.status, pending.kind, pending.procedure_code, pending.appointment_id) == (
-        "pending",
+    (guide,) = scenario.guides()
+    assert (guide.status, guide.kind, guide.procedure_code, guide.appointment_id) == (
+        "issued",
         "consultation",
         "10101012",
         done.sysid,
     )
-    assert scenario.charges() == []
-    result = scenario.issue()
-    assert (result.issued, result.waiting, result.unreadable, result.remaining) == (1, 0, 0, 0)
-    (guide,) = scenario.guides()
-    assert (guide.status, guide.number, guide.amount, guide.operator_name) == (
-        "issued",
-        "00000001",
-        15_000,
-        "Saúde Boa",
-    )
+    assert (guide.number, guide.amount, guide.operator_name) == ("00000001", 15_000, "Saúde Boa")
     assert (guide.card_number, guide.plan_name, guide.professional_name) == ("0001234567890", "Ouro", "Dra. Ana")
+    # The consumer cannot read the council: the person who bills fills it.
+    assert (guide.council_code, guide.council_number) == ("", "")
+    with scenario.clinic.as_system():
+        assert Guide.objects.get(pk=guide.sysid).issued_by is None
     (charge,) = scenario.charges()
     assert (charge.sysid, charge.origin_key, charge.total, charge.status) == (
         guide.charge_id,
@@ -188,15 +183,20 @@ def test_a_completed_insurance_visit_makes_one_guide_and_one_charge(scenario):
     with scenario.as_finance() as actor:
         assert InsuranceService().appointment_guide(actor=actor, appointment_id=done.sysid).sysid == guide.sysid
         detail = FinanceService().charge(actor=actor, charge_id=charge.sysid)
+        # Owed by the operator: never the patient's balance.
+        assert FinanceService().patient_balance(actor=actor, patient_id=scenario.patient.sysid) == 0
     assert [(item.code, item.unit_amount) for item in detail.items] == [("10101012", 15_000)]
+    result = scenario.issue()
+    assert (result.issued, result.waiting, result.remaining) == (0, 0, 0)
+    (guide,) = scenario.guides()
+    assert (guide.council_code, guide.council_number, guide.council_state) == ("06", "123456", "SP")
 
 
 def test_an_exam_goes_on_an_sp_sadt_guide(scenario):
     scenario.priced()
     scenario.visit("exam")
-    scenario.issue()
     (guide,) = scenario.guides()
-    assert (guide.kind, guide.amount, guide.procedure_term[:9]) == ("sadt", 2_500, "Hemograma")
+    assert (guide.status, guide.kind, guide.amount, guide.procedure_term[:9]) == ("issued", "sadt", 2_500, "Hemograma")
 
 
 def test_the_repeated_event_and_the_repeated_issue_duplicate_nothing(scenario):
@@ -210,12 +210,28 @@ def test_the_repeated_event_and_the_repeated_issue_duplicate_nothing(scenario):
     )
     with scenario.clinic.as_system():
         integration.on_appointment_completed(envelope)
-    assert len(scenario.guides()) == 1
-    scenario.issue()
+    assert len(scenario.guides()) == 1 and len(scenario.charges()) == 1
     assert scenario.issue().issued == 0
     with scenario.clinic.as_system():
         integration.on_appointment_completed(envelope)
     assert len(scenario.guides()) == 1 and len(scenario.charges()) == 1
+
+
+def test_the_repeated_event_of_a_pending_guide_tries_it_again_once(scenario):
+    done = scenario.visit("cons")
+    assert scenario.guides()[0].reason == "no_operator"
+    scenario.priced()
+    envelope = mock.Mock(
+        record_sysid=done.sysid,
+        organization_id=scenario.clinic.org_a.pk,
+        occurred_at=datetime.now().astimezone(),
+        data={"patient": str(scenario.patient.sysid)},
+    )
+    for _ in range(2):
+        with scenario.clinic.as_system():
+            integration.on_appointment_completed(envelope)
+    (guide,) = scenario.guides()
+    assert guide.status == "issued" and len(scenario.charges()) == 1
 
 
 def test_a_private_visit_makes_nothing(scenario):
@@ -225,18 +241,22 @@ def test_a_private_visit_makes_nothing(scenario):
     assert scenario.issue().issued == 0
 
 
-def test_a_guide_that_cannot_be_completed_waits_with_its_reason(scenario):
+def test_a_guide_that_cannot_be_completed_waits_and_is_issued_once_fixed(scenario):
     scenario.visit("cons")
     scenario.visit("odd")
+    assert {guide.reason for guide in scenario.guides()} == {"no_operator"}
+    assert scenario.charges() == []
     result = scenario.issue()
     assert (result.issued, result.waiting, result.remaining) == (0, 2, 2)
-    assert {guide.reason for guide in scenario.guides()} == {"no_operator"}
     operator = scenario.operator()
     scenario.table(operator, p10101012=12_000)
     result = scenario.issue()
     assert (result.issued, result.waiting) == (1, 1)
     issued = scenario.guides("issued")[0]
     assert issued.amount == 12_000  # the general table: no table of the plan Ouro
+    assert issued.council_number == "123456"  # issued by a person: read at once
+    with scenario.clinic.as_system():
+        assert Guide.objects.get(pk=issued.sysid).issued_by == scenario.side.finance.pk
     (odd,) = scenario.guides("pending")
     assert odd.reason == "no_procedure"
     with scenario.as_finance() as actor:
@@ -246,9 +266,55 @@ def test_a_guide_that_cannot_be_completed_waits_with_its_reason(scenario):
             InsuranceService().discard_guide(actor=actor, guide_id=issued.sysid, expected_revision=issued.revision)
 
 
-def test_a_guide_whose_patient_the_actor_does_not_read_is_left_for_who_reads(scenario):
+def test_a_card_expired_on_the_day_waits_and_is_issued_once_renewed(scenario):
     scenario.priced()
+    day = setup.next_monday()
+    scenario.visit("cons", day=day, before=lambda: scenario.card(valid_until=day - timedelta(days=1)))
+    (guide,) = scenario.guides()
+    assert (guide.status, guide.reason) == ("pending", "card_expired")
+    assert scenario.charges() == []
+    scenario.card(valid_until=day + timedelta(days=365))
+    result = scenario.issue()
+    assert (result.issued, result.remaining) == (1, 0)
+    assert len(scenario.charges()) == 1
+
+
+def test_a_visit_booked_without_a_card_waits_for_good(scenario):
+    scenario.priced()
+    scenario.visit("cons", coverage=None)
+    (guide,) = scenario.guides()
+    assert (guide.status, guide.reason) == ("pending", "no_coverage")
+    assert scenario.issue().waiting == 1
+
+
+def test_stuck_guides_never_block_a_newer_one(scenario):
+    for _ in range(3):
+        scenario.visit("cons", coverage=None)  # no card: stuck for good
+    scenario.visit("cons")  # the operator is missing yet: fixable
+    assert sorted(guide.reason for guide in scenario.guides()) == ["no_coverage"] * 3 + ["no_operator"]
+    scenario.priced()
+    result = scenario.issue(limit=1)
+    assert (result.issued, result.waiting, result.remaining) == (1, 3, 3)
+    assert [guide.card_number for guide in scenario.guides("issued")] == ["0001234567890"]
+
+
+def test_a_refusal_of_the_finance_leaves_the_guide_pending_and_the_consumer_whole(scenario):
+    scenario.priced()
+    with mock.patch(
+        "applications.med_finance.service_api.FinanceService.create_charge_by_origin",
+        side_effect=Conflict("ledger_rejected"),
+    ):
+        scenario.visit("cons")
+    (guide,) = scenario.guides()
+    assert (guide.status, guide.reason, guide.number) == ("pending", "finance:ledger_rejected", "")
+    assert scenario.charges() == []
+    assert scenario.issue().issued == 1
+    assert len(scenario.charges()) == 1
+
+
+def test_a_guide_whose_patient_the_actor_does_not_read_is_left_for_who_reads(scenario):
     scenario.visit("cons")
+    scenario.priced()
     with mock.patch("applications.med_patients.service_api.PatientService.coverages", side_effect=NotFound()):
         result = scenario.issue()
     assert (result.issued, result.unreadable, result.remaining) == (0, 1, 1)
@@ -256,11 +322,10 @@ def test_a_guide_whose_patient_the_actor_does_not_read_is_left_for_who_reads(sce
 
 
 def test_an_issued_guide_keeps_the_patient_and_enters_the_data_report(scenario):
-    scenario.priced()
-    scenario.visit("cons")
     with scenario.clinic.as_system():
         assert integration.keeps_patient(patient_id=scenario.patient.sysid) is None
-    scenario.issue()
+    scenario.priced()
+    scenario.visit("cons")
     with scenario.clinic.as_system():
         assert "5 anos" in integration.keeps_patient(patient_id=scenario.patient.sysid)
     with scenario.as_finance() as actor:
@@ -269,27 +334,3 @@ def test_an_issued_guide_keeps_the_patient_and_enters_the_data_report(scenario):
     with scenario.clinic.as_user(scenario.side.admin) as admin:
         vetoes = PatientService().anonymization_vetoes(actor=admin, patient_id=scenario.patient.sysid)
     assert any("convênio" in item for item in vetoes)
-
-
-def test_the_card_expired_on_the_day_keeps_the_guide_pending(scenario):
-    from applications.med_patients.service_api import CoverageInput
-
-    scenario.priced()
-    day = setup.next_monday()
-    scenario.visit("cons", day=day)
-    with scenario.clinic.as_user(scenario.side.reception) as actor:
-        PatientService().update_coverage(
-            actor=actor,
-            coverage_id=scenario.coverage.sysid,
-            data=CoverageInput(
-                insurer_name="Saúde Boa",
-                card_number="0001234567890",
-                insurer_code=setup.ANS,
-                plan_name="Ouro",
-                valid_until=day - timedelta(days=1),
-                is_primary=True,
-            ),
-            expected_revision=scenario.coverage.revision,
-        )
-    assert scenario.issue().waiting == 1
-    assert scenario.guides()[0].reason == "card_expired"
