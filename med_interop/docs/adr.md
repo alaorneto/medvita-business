@@ -1,0 +1,96 @@
+# Decisões: Interoperabilidade
+
+## 1. O credenciamento na RNDS e os registros enviados (#39)
+
+Situação: **aceita** em 21/12/2026, na implementação do epic #38. As fontes foram lidas em 21/12/2026. O guia novo em `rnds-guia.prod.saude.gov.br`, citado pela Nota Informativa 2/2026, não respondeu nessa data. As questões abertas estão no fim e são conferidas na homologação.
+
+## Context
+
+A RNDS (Rede Nacional de Dados em Saúde) foi criada pela Portaria GM/MS 1.434/2020 (art. 254-A da PRC 1/2017) e inclui os estabelecimentos públicos e privados. O Decreto 12.560/2025 diz que a RNDS é alimentada por estabelecimentos públicos e privados (art. 4º), que os modelos de informação são pactuados na CIT e publicados em portaria (art. 11, § 4º) e que o acesso de profissionais e estabelecimentos fica restrito ao contexto de atendimento (art. 17, parágrafo único). O credenciamento ainda será regulamentado (art. 14, IV).
+
+**Credenciamento** ([passo a passo](https://rnds-guia.saude.gov.br/docs/passo-a-passo/), [portal](https://rnds-guia.saude.gov.br/docs/publico-alvo/gestor/portal/), [FAQ](https://webatendimento.saude.gov.br/faq/rnds)):
+
+- Quem pede é o **gestor**, isto é, o responsável pelo estabelecimento, com CNES válido.
+  - O pedido é feito no [Portal de Serviços do DATASUS](https://servicos-datasus.saude.gov.br/detalhe/urB3hXWTee), com login gov.br, em "Solicitar acesso".
+  - O gestor assina o termo de compromisso.
+- O integrador constrói e homologa o conector.
+- A ida para a produção pede as evidências da homologação: o Bundle enviado, o validador e o identificador devolvido em `location`/`content-location` ([homologar](https://rnds-guia.saude.gov.br/docs/publico-alvo/ti/homologar/)).
+- O **certificado ICP-Brasil é obrigatório** ([certificado](https://rnds-guia.saude.gov.br/docs/publico-alvo/gestor/certificado/)):
+  - pode ser o e-CPF do gestor ou o e-CNPJ do estabelecimento, do tipo A1 (`.pfx`);
+  - tem de ser o mesmo no pedido e na autenticação.
+- O pedido aprovado gera um **identificador do solicitante** por estabelecimento ([identificador](https://rnds-guia.saude.gov.br/docs/publico-alvo/gestor/identificador/)). Ele entra no `identifier.system` dos documentos: `http://www.saude.gov.br/fhir/r4/NamingSystem/BRRNDS-{id}`.
+- A integração é única por estabelecimento, e o token depende do certificado associado a ele ([conector](https://rnds-guia.saude.gov.br/docs/conector/)). Cada clínica cliente se credencia com o próprio CNES e o próprio certificado.
+
+**Autenticação e endereços** ([ambientes](https://rnds-guia.saude.gov.br/docs/rnds/ambientes/), [serviços](https://rnds-guia.saude.gov.br/docs/rnds/servicos/), [conhecer](https://rnds-guia.saude.gov.br/docs/publico-alvo/ti/conhecer/), [erros](https://rnds-guia.saude.gov.br/docs/publico-alvo/ti/erros/)):
+
+| | Homologação | Produção |
+|---|---|---|
+| Autenticação | `ehr-auth-hmg.saude.gov.br` | `ehr-auth.saude.gov.br` |
+| Serviços | `ehr-services.hmg.saude.gov.br` | `{uf}-ehr-services.saude.gov.br` |
+
+- **Token:** `GET /api/token` com TLS mútuo e o certificado. O token vale 30 minutos (EHR-ERR882 quando vence).
+- **Cabeçalhos das chamadas:** `X-Authorization-Server: Bearer <token>` e `Authorization: <CNS do profissional>`, sobre a base `/api/fhir/r4`.
+- **Profissional:** precisa estar lotado no estabelecimento com CBO autorizado (EHR-ERR906).
+- **Idempotência:** um `identifier.value` repetido dá EHR-ERR866, e o documento precisa estar `final` (EHR-ERR924).
+- **Limites e custo:** não há limite de taxa documentado, e não foi achado custo de acesso.
+
+**Modelos** (FHIR R4; [perfis no Simplifier](https://simplifier.net/redenacionaldedadosemsaude/~resources?category=Profile), espelho não oficial do Portal de Serviços):
+
+- **RIA-R, Registro de Imunobiológico Administrado em Rotina** (ativo, 2025-07-18): um Bundle `document` com `Composition` e `Immunization`. A substituição usa `relatesTo` com o código `replaces` ([modelo](https://rnds-guia.saude.gov.br/docs/ria-rotina/mc-ria-r/)). O RIA Campanha foi aposentado em 2026-06-15.
+  - **Obrigatório** para todo sistema que registra vacina, inclusive o privado, pela Portaria GM/MS 5.663/2024 (art. 312-A da PRC 1/2017):
+    - a dose aplicada vai exclusivamente à RNDS, no modelo vigente;
+    - o sistema guarda o identificador e o status do envio;
+    - o envio é feito em até 24 h (15 dias numa sala sem conectividade);
+    - o sistema se adequa em 15 dias a cada revisão técnica.
+  - A Nota Técnica 115/2024-DPNI pede para validar o CPF/CNS do cidadão e o CNS do vacinador antes do envio.
+  - A RDC Anvisa 197/2017, art. 15, I, obriga o serviço de vacinação a registrar as doses, e não enviar é infração sanitária (Nota Informativa 2/2026-CGIIS/DATASUS).
+- **REL, Resultado de Exame Laboratorial:** só COVID-19 e Monkeypox, obrigatório para laboratórios (Portarias 1.792/2020, 1.046/2021, 3.328/2022).
+- **Modelos sem obrigação achada para o consultório privado** ([legislação](https://www.gov.br/saude/pt-br/composicao/seidigi/rnds/legislacao)):
+  - RAC e Contato Assistencial (Portaria 234/2022, atenção primária e especializada);
+  - Sumário de Alta (Portarias 701/2022 e 8.026/2025, hospitalar);
+  - prescrição e dispensação (Portaria SAES 50/2022, dispensadores do SUS e conveniados).
+- **Consultas:** há GET em `Patient`, `Organization`, `Practitioner` e `PractitionerRole`. O histórico do cidadão é exposto ao profissional pelo SUS Digital Profissional, só durante o atendimento.
+
+## Decision
+
+- **O que se envia:** só o **RIA-R**, a dose de vacina aplicada na clínica. É o único registro obrigatório para quem usa o Medvita Business: o consultório e a clínica que vacinam.
+  - O registro de vacina aplicada é da app Interoperabilidade (#40). Quem cria é o profissional que aplica, no atendimento ou na consulta, com estes dados:
+    - o paciente;
+    - a vacina, que é um item `vaccine` do Estoque, com o lote;
+    - o código do imunobiológico e o do fabricante, das tabelas da RNDS, guardados na configuração do item na app;
+    - a dose, a via, o local e a data.
+  - O envio sai em até 24 h, normalmente minutos depois.
+  - A app guarda a situação (a enviar, enviado, recusado com o código) e o identificador devolvido.
+  - Uma correção é um novo RIA-R que substitui o anterior (`relatesTo replaces`).
+- **Credencial:** o certificado A1 do estabelecimento (e-CNPJ) fica no cofre da Assinatura digital (#95).
+  - O Interoperabilidade o usa só em job de sistema, para o TLS mútuo do token (`OutboundService` com `client_certificate`). É o mesmo caminho da NFS-e.
+  - O token de 30 minutos vive só na memória do job: nunca é guardado, e nunca vai para log, evento, erro ou URL.
+  - O identificador do solicitante e o CNES ficam na configuração da app. São dados públicos do estabelecimento.
+- **Profissional e paciente:**
+  - O CNS do profissional que envia vem do cadastro do profissional da Agenda médica (alaorneto/medvita-core#447). Sem CNS, o registro não sai, e a tela diz o que falta.
+  - O paciente é identificado pelo CPF (preferido) ou pelo CNS do cadastro do Medvita Core. Sem nenhum dos dois, o registro não sai.
+- **Ambiente:** homologação ou produção, escolhido na configuração. A UF da produção vem do endereço da clínica. Os hosts são declarados no manifesto.
+- **Chamada externa:** pela interface de backend da app (`RndsBackend`), em job do núcleo, com idempotência pelo `sysid` do registro, usado como `identifier.value`, e nova tentativa. Os testes usam um dublê, e o CI nunca chama a RNDS.
+- **Ficam para depois, por issue própria quando houver demanda ou norma:**
+  - **Consulta do histórico de vacinas e do cadastro do cidadão:** o acesso é restrito ao contexto de atendimento e à interface do SUS Digital Profissional, e a API para terceiros não está documentada.
+
+### Fora do escopo
+
+- **REL:** é de laboratório, e o Medvita Business não é sistema de laboratório.
+- **RAC, Contato Assistencial e Sumário de Alta:** não são obrigatórios para o consultório privado, e foram desenhados para a atenção do SUS e para a internação.
+- **Prescrição e Atestado Digital da RNDS:** a receita é da Prescrição, com o próprio caminho de assinatura e entrega.
+- **Um certificado para várias clínicas:** cada estabelecimento tem a própria credencial.
+
+### Questões abertas (conferidas na homologação)
+
+- O caminho HTTP exato do envio do RIA-R (`POST /api/fhir/r4/Bundle` está documentado para o REL).
+- Se há um cabeçalho de CNES nas versões novas.
+- Se o A3 é aceito (o guia só garante o A1). O cofre já guarda o A1.
+- O prazo de aprovação e as evidências exigidas para o RIA-R.
+
+## Consequences
+
+- A clínica que vacina cumpre a Portaria 5.663/2024 sem outro sistema. A que não vacina não precisa ativar a app.
+- O gestor ainda faz o pedido no portal do DATASUS e envia o certificado. A app só guia: o passo de configuração lista o CNES, o identificador do solicitante, o certificado no cofre e o ambiente.
+- O Medvita Core passa a guardar o CNS do profissional (alaorneto/medvita-core#447).
+- Cada revisão técnica do modelo RIA dá 15 dias de prazo. A versão do perfil usada fica numa constante, e mudá-la é uma issue.
