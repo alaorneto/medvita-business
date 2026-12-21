@@ -45,7 +45,7 @@
 - **Consentimento:** `PatientService.consent_purposes` e, no portal, `grant_consent_in_portal` (#132).
 - **Avisos (#194):** consumidores de `med_finance.receipt_issued` (`med_portal.notice_receipt`, com `FinanceService.receipt_notice`) e de `med_records.document_issued` (`med_portal.notice_document`); `PatientService.send_notice`, em `system_context`.
 - **Escopos do portal (Medvita Core 0.24):** o resolver devolve o par (paciente, escopos) para o acompanhante (#193); as leituras daqui pedem o escopo `act`.
-- **Medvita Core no portal (`allow_external`):** `SchedulingService.public_schedules`, `public_slots` e `book_external` (#46); `FinanceService.portal_receipts` e `portal_receipt` (#48); `clinic_timezone` dá as horas no relógio da clínica.
+- **Medvita Core no portal (`allow_external`):** `SchedulingService.public_schedules`, `public_slots` e `book_external` (#46); `FinanceService.portal_receipts` e `portal_receipt` (#48); `RecordsService.portal_documents` e `portal_document_url` (#198, Medvita Core 0.24); `clinic_timezone` dá as horas no relógio da clínica.
 
 ## Encaixe oferecido
 

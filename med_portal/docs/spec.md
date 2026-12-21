@@ -55,6 +55,15 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
 
 **Recibos (#48).** "Recibos" (`recibos/`) lista os recibos dos pacientes da pessoa, do mais recente ao mais antigo, até 50, por `FinanceService.portal_receipts`. Cada um abre a segunda via (`recibos/<recibo>/`), relida a cada pedido por `portal_receipt`, para imprimir ou salvar em PDF pelo navegador; o anulado vem marcado. Recibo de outro paciente responde como inexistente.
 
+**Documentos (#198).** "Documentos" (`documentos/`) lista os documentos emitidos dos pacientes cuja ligação tem o escopo `documentos`, do mais recente ao mais antigo, até 50, por `RecordsService.portal_documents`:
+
+- cada um mostra o título, o tipo, o código, o paciente, o dia (no relógio da clínica) e o profissional, nunca o texto;
+- "Baixar PDF" (`documentos/<documento>/<pdf>/`) pede ao Medvita Core o endereço do download do portal (`portal_document_url`, que grava a impressão na trilha do prontuário com a origem `portal`) e redireciona para ele; o PDF assinado vem marcado "Assinado" e tem a preferência;
+- o núcleo pergunta de novo ao Prontuário a cada download: rascunho, documento substituído, de outro paciente ou de uma ligação revogada responde 404, e o endereço só leva `sysid`s;
+- sem PDF gerado pela clínica, o documento aparece com "PDF ainda não gerado pela clínica.".
+
+O Receita Saúde não tem PDF aqui: o recibo é emitido e guardado no sistema da Receita Federal, onde o paciente o consulta.
+
 **Aviso de novidade (#194).** Um recibo emitido no caixa (`med_finance.receipt_issued`) ou um documento emitido no prontuário (`med_records.document_issued`) vira um aviso ao paciente, no canal preferido do cadastro, por `PatientService.send_notice` (finalidade `med_patients.contact`, que confere o contato e o consentimento a cada aviso):
 
 - só para o paciente com uma ligação ativa (dele, do representante ou de um acompanhante);
@@ -84,6 +93,7 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
 - Revogar a ligação tira o paciente do portal na requisição seguinte.
 - Quem só lê o portal não convida nem revoga; o método do portal passa no `assert_external_contract` do núcleo.
 - A pessoa vê e abre só os recibos dos pacientes ligados; o recibo de outro paciente e o membro da clínica recebem 404.
+- Os documentos emitidos dos pacientes da pessoa (com o escopo `documentos`) são listados e baixados pelo download do portal do núcleo; o de outro paciente, o rascunho e o substituído respondem 404, e cada download fica na trilha do prontuário.
 - O recibo ou o documento novo do paciente com acesso vira um aviso no canal preferido, só com o endereço do portal; sem acesso ou com o acesso revogado, nada vai.
 - O acompanhante é convidado só com escopos e para paciente maior de idade; vê só o que foi escolhido, não marca nem aceita termo, e o paciente o retira no portal.
 - A página inicial mostra os painéis das apps ativas, e a pré-consulta pendente do paciente ligado aparece nela.

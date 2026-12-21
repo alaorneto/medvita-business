@@ -19,6 +19,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from applications.med_finance.service_api import FinanceService
 from applications.med_patients.service_api import clinic_timezone
+from applications.med_records.service_api import RecordsService
 from applications.med_scheduling.service_api import SchedulingService
 from skeleton.service_api import Conflict
 from skeleton.web.views import portal_page
@@ -50,6 +51,7 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     acting = any("act" in patient.scopes for patient in patients)
     schedules = SchedulingService().public_schedules(actor=request.user) if acting else ()
     receipts = any("receipts" in patient.scopes for patient in patients)
+    documents = any("documents" in patient.scopes for patient in patients)
     return render(
         request,
         "med_portal/portal_home.html",
@@ -58,6 +60,7 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "patients": patients,
             "can_book": bool(schedules),
             "has_receipts": receipts and bool(FinanceService().portal_receipts(actor=request.user)),
+            "has_documents": documents and bool(RecordsService().portal_documents(actor=request.user)),
             "has_companions": acting and bool(PortalService().portal_companions(actor=request.user)),
         },
     )
@@ -124,6 +127,34 @@ def receipt(request: HttpRequest, organization_id: UUID, receipt_id: UUID) -> Ht
         "med_portal/portal_receipt.html",
         {"organization_id": organization_id, "receipt": row, "method": METHODS.get(row.method, row.method)},
     )
+
+
+@portal_page
+@require_safe
+def documents(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The issued documents of the person's patients (#198), newest first, each with its PDF when generated."""
+    names = {patient.sysid: patient.display_name for patient in PortalService().my_patients(actor=request.user)}
+    rows = RecordsService().portal_documents(actor=request.user)
+    return render(
+        request,
+        "med_portal/portal_documents.html",
+        {
+            "organization_id": organization_id,
+            "documents": [(row, names.get(row.patient_id, "")) for row in rows],
+            "zone": _zone(request),
+        },
+    )
+
+
+@portal_page
+@require_safe
+def document_download(request: HttpRequest, organization_id: UUID, document_id: UUID, pdf_id: UUID) -> HttpResponse:
+    """The PDF of an issued document (#198): the core's portal download, asked again on every request.
+
+    The Medvita Core records the download in the chart's trail; the address carries only identifiers.
+    """
+    url = RecordsService().portal_document_url(actor=request.user, document_id=document_id, pdf_id=pdf_id)
+    return redirect(url)
 
 
 @portal_page

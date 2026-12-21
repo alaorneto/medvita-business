@@ -12,6 +12,7 @@ from skeleton.system.slots import Slot
 APP_LABEL = "med_portal"
 # The states of a link in the base's five tones; "expired" is an invitation past its validity.
 LINK_STATUS = "med_portal.link"
+DOCUMENT_STATUS = "med_portal.document"
 
 
 def setup_done(*, actor: Any) -> bool:
@@ -170,6 +171,8 @@ def register_all() -> None:
             "revoked": (gettext_lazy("Revogado"), "neutral"),
         },
     )
+    # #198: a document of the portal whose PDF the professional signed.
+    register_status(DOCUMENT_STATUS, {"signed": (gettext_lazy("Assinado"), "success")})
     register_setup_step(
         SetupStep("med_portal.portal", gettext("Portal do paciente"), "med_portal:setup", setup_done, 49)
     )
