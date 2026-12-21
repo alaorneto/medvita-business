@@ -1,0 +1,13 @@
+{% extends "account/base_entrance.html" %}{% load i18n %}{% block head_title %}{% translate "Teleconsulta" %}{% endblock %}
+{% block content %}<h1>{% translate "Teleconsulta" %}</h1>
+<p class="mt-1.5 text-sm/6 text-body">{% if clinic %}{{ clinic }} · {% endif %}{% blocktranslate %}{{ day }} às {{ time }}{% endblocktranslate %}{% if professional %} · {{ professional }}{% endif %}</p>
+{% if ended %}<p class="mt-4 text-body" role="status">{% translate "Esta teleconsulta já terminou. Se precisar, fale com a clínica." %}</p>
+{% elif early %}<p class="mt-4 text-body" role="status">{% blocktranslate %}A sala abre às {{ opens }}, 15 minutos antes da consulta. Volte a este link nesse horário.{% endblocktranslate %}</p>
+{% else %}<form method="post" class="mt-4">{% csrf_token %}
+<section aria-labelledby="term-heading" class="mt-2"><h2 id="term-heading" class="text-base font-semibold">{{ term_title }}</h2>
+{% for paragraph in term %}<p class="mt-2 text-sm/6 text-body">{{ paragraph }}</p>{% endfor %}
+<p class="mt-2 text-xs text-body-subtle">{% blocktranslate %}Versão {{ term_version }} do termo.{% endblocktranslate %}</p></section>
+<div class="field mt-4"><label class="flex items-start gap-2"><input type="checkbox" name="agree" value="1" required{% if missing %} aria-invalid="true" aria-describedby="agree-error"{% endif %}> <span>{% translate "Li e concordo com o termo da teleconsulta." %}</span></label>{% if missing %}<p id="agree-error" class="field-error">{% translate "Para entrar, marque que concorda com o termo." %}</p>{% endif %}</div>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Concordar e entrar na sala" %}</button></div>
+<p class="mt-3 text-xs text-body-subtle">{% translate "A chamada abre no navegador, sem instalar nada. Prefere ser atendido presencialmente? Fale com a clínica." %}</p></form>{% endif %}
+{% endblock %}

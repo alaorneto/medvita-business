@@ -1,0 +1,35 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Sala da teleconsulta" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Sala da teleconsulta" %}</h1><p class="page-description">{{ patient_name }} · {{ room.starts_at|date:"d/m/Y" }} {{ room.starts_at|time:"H:i" }}–{{ room.ends_at|time:"H:i" }} · {{ room.status|status_badge:domain }}</p></div>
+<div class="flex flex-wrap gap-2">{% if can_enter %}<form method="post" action="{% url 'med_telehealth:enter' organization_id room.appointment_id %}">{% csrf_token %}<button type="submit" class="btn btn-primary">{% translate "Entrar na teleconsulta" %}</button></form>{% endif %}<a class="btn btn-secondary" href="{% url 'med_scheduling:appointment' organization_id room.appointment_id %}">{% translate "Consulta" %}</a></div></div>
+{% if issued %}<section class="card max-w-3xl mb-6" role="status" aria-labelledby="issued-heading"><h2 id="issued-heading">{% translate "Novo link do paciente" %}</h2>
+<p>{% blocktranslate with until=issued.expires_at|date:"d/m/Y H:i" %}Entregue este link ao paciente. Ele vale até {{ until }} e só aparece agora; o link anterior parou de valer.{% endblocktranslate %}</p>
+<p class="mt-2"><code class="break-all">{{ issued.url }}</code></p></section>{% endif %}
+{% if document_link %}<section class="card max-w-3xl mb-6" role="status" aria-labelledby="document-heading"><h2 id="document-heading">{% translate "Link do documento" %}</h2>
+<p>{% blocktranslate with reason=document_reason until=document_link.expires_at|date:"d/m/Y" %}O aviso não foi enviado: {{ reason }}. Entregue este link ao paciente; ele vale até {{ until }} e só aparece agora.{% endblocktranslate %}</p>
+<p class="mt-2"><code class="break-all">{{ document_link.url }}</code></p></section>{% endif %}
+{% if room.closed_reason == "cancelled" %}<p class="message warning mb-4" role="status">{% translate "A consulta foi cancelada: a sala não recebe mais ninguém." %}</p>{% elif room.closed_reason == "in_person" %}<p class="message warning mb-4" role="status">{% translate "A consulta passou a presencial: a sala não recebe mais ninguém." %}</p>{% endif %}
+<section class="mb-6" aria-labelledby="facts-heading"><h2 id="facts-heading">{% translate "A teleconsulta" %}</h2>
+<dl class="stat-grid mb-4">
+{% translate "A sala abre" as label %}{% include "skeleton/web/components/stat.html" with label=label value=room.opens_at|time:"H:i" %}
+{% translate "A sala fecha" as label %}{% include "skeleton/web/components/stat.html" with label=label value=room.closes_at|time:"H:i" %}
+{% translate "Termo do paciente" as label %}{% if room.consented_at %}{% include "skeleton/web/components/stat.html" with label=label value=room.consented_at|time:"H:i" hint=_("aceito, nesta teleconsulta") %}{% else %}{% include "skeleton/web/components/stat.html" with label=label value="—" hint=_("ainda não aceito") %}{% endif %}
+{% translate "Link do paciente" as label %}{% if room.link_sent_at %}{% include "skeleton/web/components/stat.html" with label=label value=room.link_sent_at|time:"H:i" hint=_("enviado") %}{% else %}{% include "skeleton/web/components/stat.html" with label=label value="—" hint=_("não enviado") %}{% endif %}
+</dl>
+<p class="helptext">{% if room.professional_joined_at %}{% blocktranslate with hour=room.professional_joined_at|time:"H:i" %}O profissional entrou às {{ hour }}.{% endblocktranslate %} {% endif %}{% if room.patient_joined_at %}{% blocktranslate with hour=room.patient_joined_at|time:"H:i" %}O paciente entrou às {{ hour }}.{% endblocktranslate %}{% endif %} {% translate "A chamada não é gravada." %}</p>
+<div class="form-actions">{% if room.is_open and telehealth.writable %}<form method="post" action="{% url 'med_telehealth:link' organization_id room.appointment_id %}">{% csrf_token %}<button type="submit" class="btn btn-secondary">{% translate "Gerar novo link do paciente" %}</button></form>{% endif %}
+<form method="post" action="{% url 'med_telehealth:record' organization_id room.appointment_id %}">{% csrf_token %}<button type="submit" class="btn btn-secondary">{% if room.recorded_at %}{% translate "Atualizar o registro no prontuário" %}{% else %}{% translate "Registrar no prontuário" %}{% endif %}</button></form></div>
+{% if room.recorded_at %}<p class="helptext">{% blocktranslate with day=room.recorded_at|date:"d/m/Y" hour=room.recorded_at|time:"H:i" %}Registrada no rascunho do atendimento em {{ day }} às {{ hour }}; o profissional a assina com o atendimento.{% endblocktranslate %}</p>{% endif %}
+</section>
+<section class="mb-6" aria-labelledby="documents-heading"><h2 id="documents-heading">{% translate "Documentos da teleconsulta" %}</h2>
+<p class="helptext">{% translate "A receita e os outros documentos emitidos para o paciente desde a abertura da sala. O paciente recebe o PDF assinado, quando há assinatura digital." %}</p>
+<div class="table-scroll table-stack"><table><caption class="sr-only">{% translate "Documentos da teleconsulta" %}</caption>
+<thead><tr><th scope="col">{% translate "Documento" %}</th><th scope="col">{% translate "Emitido" %}</th><th scope="col">{% translate "Envio" %}</th><th scope="col">{% translate "Ações" %}</th></tr></thead>
+<tbody>{% for item in documents %}<tr>
+<td data-label="{% translate "Documento" %}"><span class="cell-primary">{{ item.title }}</span>{% if item.prescription %}<span class="cell-secondary">{% translate "Receita" %}</span>{% endif %}</td>
+<td data-label="{% translate "Emitido" %}">{{ item.issued_at|time:"H:i" }}</td>
+<td data-label="{% translate "Envio" %}">{% if item.sent_at %}{% blocktranslate with hour=item.sent_at|time:"H:i" %}Enviado às {{ hour }}{% endblocktranslate %}{% else %}<span class="text-body-subtle">{% translate "Não enviado" %}</span>{% endif %}</td>
+<td data-label="{% translate "Ações" %}">{% if telehealth.writable %}<form method="post" action="{% url 'med_telehealth:send_document' organization_id room.appointment_id item.document_id %}">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">{% if item.sent_at %}{% translate "Enviar de novo" %}{% else %}{% translate "Enviar ao paciente" %}{% endif %}<span class="sr-only"> {{ item.title }}</span></button></form>{% endif %}</td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum documento emitido nesta teleconsulta.") icon="documents"|concept_icon %}{% endfor %}</tbody></table></div>
+</section>
+{% endblock %}

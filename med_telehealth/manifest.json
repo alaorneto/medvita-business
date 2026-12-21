@@ -1,0 +1,156 @@
+{
+  "app_config": "applications.med_telehealth.apps.MedTelehealthConfig",
+  "app_id": "io.medvita.telehealth",
+  "app_label": "med_telehealth",
+  "compatibility": {
+    "django": ">=6.1,<6.2",
+    "python": ">=3.12,<3.15",
+    "skeleton": ">=0.38.0,<0.39.0"
+  },
+  "conflicts": {},
+  "dependencies": {
+    "io.medvita.patients": ">=0.27.0,<0.28.0",
+    "io.medvita.records": ">=0.27.0,<0.28.0",
+    "io.medvita.scheduling": ">=0.27.0,<0.28.0"
+  },
+  "description": "Teleconsulta conforme a Resolução CFM 2.314/2022: sala de vídeo por consulta, termo de concordância antes de cada chamada, registro no prontuário e envio dos documentos assinados.",
+  "files": [],
+  "kind": "app",
+  "lifecycle": {
+    "backup": true,
+    "data_retention": "retain",
+    "maintenance": true
+  },
+  "manifest_version": 2,
+  "migrations": {
+    "from_versions": ">=0.0.0",
+    "labels": [
+      "med_telehealth"
+    ],
+    "leaves": [
+      "0002_record_infrastructure"
+    ]
+  },
+  "name": "Telemedicina",
+  "package_name": "med_telehealth",
+  "publisher": "katua-tech",
+  "python_dependencies": [],
+  "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_patients.reception",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_telehealth.telehealth"
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.physician",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_telehealth.telehealth"
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.health_professional",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_telehealth.telehealth"
+          }
+        ]
+      }
+    ],
+    "administration": {
+      "configuration_sections": [],
+      "screens": [
+        {
+          "id": "settings",
+          "kind": "custom",
+          "label": "Teleconsulta",
+          "order": 30,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_telehealth:settings"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
+    },
+    "configuration_fields": [],
+    "default_enabled": false,
+    "documentation_root": "docs",
+    "model_ui": [],
+    "navigation": [
+      {
+        "action": "read",
+        "label": "Teleconsultas",
+        "subject": "Atendimento",
+        "table_key": "med_telehealth.telehealth",
+        "url_name": "med_telehealth:home"
+      }
+    ],
+    "portal_urls": "applications.med_telehealth.portal_urls",
+    "public_links": [
+      {
+        "scope": "patient",
+        "label": "Sala da teleconsulta"
+      },
+      {
+        "scope": "professional",
+        "label": "Entrada do profissional na sala"
+      },
+      {
+        "scope": "document",
+        "label": "Documento da teleconsulta"
+      }
+    ],
+    "secret_fields": [
+      {
+        "name": "jitsi_domain",
+        "label": "Endereço do servidor de vídeo",
+        "help_text": "O nome do servidor Jitsi Meet da plataforma, sem https:// (por exemplo, video.exemplo.com.br). Vale para todas as clínicas.",
+        "scope": "instance"
+      },
+      {
+        "name": "jitsi_app_id",
+        "label": "Identificador do app no servidor de vídeo",
+        "help_text": "O JWT_APP_ID configurado no servidor Jitsi Meet da plataforma. Vale para todas as clínicas.",
+        "scope": "instance"
+      },
+      {
+        "name": "jitsi_app_secret",
+        "label": "Chave secreta do servidor de vídeo",
+        "help_text": "O JWT_APP_SECRET do servidor Jitsi Meet da plataforma, que assina a entrada de cada pessoa na sala. Fica cifrado e nunca aparece de novo. Vale para todas as clínicas.",
+        "scope": "instance"
+      }
+    ],
+    "service_api": {
+      "classes": [
+        "TelehealthService"
+      ],
+      "module": "applications.med_telehealth.service_api"
+    },
+    "urls": "applications.med_telehealth.urls"
+  },
+  "version": "0.3.0"
+}
