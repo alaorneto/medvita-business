@@ -1,0 +1,9 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_inventory_format %}{% block title %}{% translate "Inventários" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Inventários" %}</h1><p class="page-description">{% translate "A contagem de um local: a diferença ao saldo vira ajuste no fechamento, que é selado." %}</p></div><a class="btn btn-ghost" href="{% url 'med_inventory:home' organization_id %}">{% translate "Voltar ao estoque" %}</a></div>
+{% if book.writable and form.fields.location.choices %}<form method="post" class="card mb-6">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% include "med_inventory/_form_grid.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Abrir o inventário" %}</button></div></form>{% endif %}
+<div class="table-scroll table-stack"><table><caption class="sr-only">{% translate "Inventários" %}</caption>
+<thead><tr><th scope="col">{% translate "Inventário" %}</th><th scope="col">{% translate "Local" %}</th><th scope="col">{% translate "Aberto em" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead>
+<tbody>{% for row in rows %}<tr><td data-label="{% translate "Inventário" %}"><a href="{% url 'med_inventory:count' organization_id row.sysid %}">{{ row.code }}</a></td><td data-label="{% translate "Local" %}">{{ location_names|lookup:row.location_id }}</td><td data-label="{% translate "Aberto em" %}">{{ row.opened_at|moment }}</td><td data-label="{% translate "Situação" %}">{{ row.status|status_badge:count_domain }}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum inventário.") icon="tasks"|concept_icon %}{% endfor %}</tbody></table></div>
+{% endblock %}

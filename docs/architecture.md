@@ -50,7 +50,7 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
 | `med_telehealth` | `io.medvita.telehealth` | Telemedicina | Agenda médica, Prontuário, Prescrição, Portal do paciente (opcional) |
 | `med_reception` | `io.medvita.reception` | Recepção | Pacientes, Agenda médica, Mensagens (opcional) |
 | `med_insights` | `io.medvita.insights` | Indicadores | Agenda médica, Financeiro, Convênios (opcional) |
-| `med_inventory` | `io.medvita.inventory` | Estoque | Prontuário, Financeiro |
+| `med_inventory` | `io.medvita.inventory` | Estoque | Prontuário, Financeiro, Pacientes |
 | `med_interop` | `io.medvita.interop` | Interoperabilidade | Pacientes, Prontuário, Assinatura digital |
 | `med_assistant` | `io.medvita.assistant` | Assistente | Prontuário |
 
@@ -74,6 +74,6 @@ No sistema de design **v6** (`DESIGN.md` do Medvita Core, pranchas `E0` e `E2`, 
 |---|---|
 | **Atendimento** | Telemedicina (`med_telehealth`) e Pré-consulta (`med_intake`), além de apps clínicas que criam registros de atendimento |
 | **Relacionamento** | Mensagens (`med_messages`) e Portal do paciente (`med_portal`). Enquanto o Portal não existir ou não estiver contratado, um grupo de um item se junta ao assunto mais próximo — Mensagens entra em **Atendimento** |
-| **Gestão** | Receita Saúde (`med_health_receipt`), Equipamentos (`med_equipment`), Repasse e rateio (`med_payout`), Pacotes (`med_packages`), Indicadores (`med_insights`), além de apps fiscais e financeiras |
+| **Gestão** | Receita Saúde (`med_health_receipt`), Equipamentos (`med_equipment`), Repasse e rateio (`med_payout`), Pacotes (`med_packages`), Estoque (`med_inventory`), Indicadores (`med_insights`), além de apps fiscais e financeiras |
 
 Apps sem entrada própria no trilho (como Assinatura digital, Prescrição e Pagamento online) se plugam nas telas do Core por painéis de extensão, ações e eventos — sempre sem marcador "Business" nem selo de suíte (`docs/extension-points.md`). Planos, suítes e add-ons ficam em **Configurações › Plano e aplicativos**.

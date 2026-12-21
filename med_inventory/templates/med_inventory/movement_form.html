@@ -1,0 +1,6 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{{ title }}</h1><p class="page-description">{{ description }}</p></div><a class="btn btn-ghost" href="{% url 'med_inventory:home' organization_id %}">{% translate "Voltar ao estoque" %}</a></div>
+<form method="post" class="card max-w-4xl">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% include "skeleton/web/components/form-errors.html" %}{% include "med_inventory/_form_grid.html" %}
+<div class="form-actions"><button type="submit" class="btn btn-primary">{{ button }}</button></div></form>
+{% endblock %}

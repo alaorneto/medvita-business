@@ -1,0 +1,12 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_inventory_format %}{% block title %}{{ count.code }} · {% translate "Inventário" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% blocktranslate with code=count.code %}Inventário {{ code }}{% endblocktranslate %}</h1><p class="page-description">{{ location }} · {% translate "aberto em" %} {{ count.opened_at|moment }} · {{ count.status|status_badge:count_domain }}</p></div><a class="btn btn-ghost" href="{% url 'med_inventory:counts' organization_id %}">{% translate "Voltar aos inventários" %}</a></div>
+<form method="post">{% csrf_token %}
+<div class="table-scroll table-stack mb-4"><table><caption class="sr-only">{% translate "Linhas do inventário" %}</caption>
+<thead><tr><th scope="col">{% translate "Item" %}</th><th scope="col">{% translate "Lote" %}</th><th scope="col" class="col-number">{% translate "No sistema ao abrir" %}</th><th scope="col">{% translate "Contado" %}</th></tr></thead>
+<tbody>{% for line in count.lines %}<tr><td data-label="{% translate "Item" %}">{{ line.item_name }}</td><td data-label="{% translate "Lote" %}">{{ line.lot_number|default:"—" }}</td><td class="col-number" data-label="{% translate "No sistema ao abrir" %}">{{ line.expected|qty }} {{ line.unit }}</td>
+<td data-label="{% translate "Contado" %}">{% if writable %}<label class="sr-only" for="counted_{{ line.sysid }}">{% blocktranslate with name=line.item_name %}Contado de {{ name }}{% endblocktranslate %}</label><input id="counted_{{ line.sysid }}" name="counted_{{ line.sysid }}" value="{{ line.counted|qty }}" inputmode="decimal" maxlength="12">{% else %}{{ line.counted|qty|default:"—" }}{% endif %}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("O local não tinha saldo ao abrir.") icon="tables"|concept_icon %}{% endfor %}</tbody></table></div>
+{% if writable and count.lines %}<div class="form-actions"><button type="submit" name="action" value="save" class="btn btn-secondary">{% translate "Gravar a contagem" %}</button><button type="submit" name="action" value="close" class="btn btn-primary">{% translate "Fechar o inventário" %}</button></div>{% endif %}
+</form>
+{% endblock %}
