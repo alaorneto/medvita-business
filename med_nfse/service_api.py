@@ -2,8 +2,8 @@
 
 Authorization (``docs/spec.md``): the book is the container (``read``/``update``). An invoice is also
 restricted to who reads the cash desk of its payment (``FinanceService.desks``). Configuring the
-emitter asks for ``update`` on the book; sending, discarding or trying an invoice again asks for
-``update`` on the book and to write the invoice's cash desk.
+emitter asks for ``update`` on the book; sending, discarding, replacing or trying an invoice again
+asks for ``update`` on the book and to write the invoice's cash desk.
 
 Personal data (the payer's name and CPF or CNPJ) is in the invoice DTO for the pages of who reads
 it, and never in an event, a log, an error, a URL or a file name (the month's file is named after
@@ -20,6 +20,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.translation import gettext
@@ -122,6 +123,10 @@ class InvoiceInfo:
     cancel_requested: bool
     last_error: str
     revision: int
+    # The replacement (#204): the invoice this one replaces, and the one that replaced it.
+    replaces_id: UUID | None = None
+    replaced_by_id: UUID | None = None
+    replace_reason: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +187,9 @@ def invoice_info(row: Invoice) -> InvoiceInfo:
         row.cancel_requested,
         row.last_error,
         row.revision,
+        row.replaces_id,
+        row.replaced_by_id,
+        row.replace_reason,
     )
 
 
@@ -351,6 +359,45 @@ def _emitter_values(values: dict[str, Any]) -> dict[str, Any]:
     if errors:
         raise InvalidInput(errors)
     return clean
+
+
+def _replacement_values(
+    payer_name: object, payer_document: object, description: object, reason: object, reason_text: object
+) -> dict[str, str]:
+    """The corrected data of a replacement, checked, or ``InvalidInput`` with each wrong field (never its value)."""
+    errors: dict[str, list[str]] = {}
+    texts = {
+        name: value if isinstance(value, str) else ""
+        for name, value in (
+            ("payer_name", payer_name),
+            ("payer_document", payer_document),
+            ("description", description),
+            ("reason_text", reason_text),
+        )
+    }
+    document = services.digits(texts["payer_document"])
+    if document and not (services.is_cpf(document) or services.is_cnpj(document)):
+        errors["payer_document"] = [gettext("Informe um CPF ou CNPJ válido, ou deixe em branco.")]
+    name = dps.clean(texts["payer_name"], 300) if document else ""
+    if document and not name:
+        errors["payer_name"] = [gettext("Informe o nome do tomador.")]
+    text = dps.clean(texts["description"], 2000)
+    if not text:
+        errors["description"] = [gettext("Informe a discriminação do serviço.")]
+    if reason not in Invoice.ReplaceReason.values:
+        errors["reason"] = [gettext("Escolha um dos motivos do leiaute nacional.")]
+    motive = dps.clean(texts["reason_text"], services.REPLACE_TEXT[1])
+    if (motive or reason == Invoice.ReplaceReason.OTHER) and len(motive) < services.REPLACE_TEXT[0]:
+        errors["reason_text"] = [gettext("Descreva o motivo com 15 a 255 caracteres (obrigatório em Outros).")]
+    if errors:
+        raise InvalidInput(errors)
+    return {
+        "payer_name": name,
+        "payer_document": document,
+        "description": text,
+        "replace_reason": str(reason),
+        "replace_text": motive,
+    }
 
 
 # ------------------------------------------------------------------------------------ service
@@ -754,6 +801,75 @@ class NfseService(ServiceAPI):
         jobs.enqueue_cancel(actor, row)
         return invoice_info(row)
 
+    @service_method(read_only=False, since="0.4.0")
+    def replace(
+        self,
+        *,
+        actor: Any,
+        invoice_id: UUID,
+        expected_revision: int,
+        reason: str,
+        payer_name: str,
+        payer_document: str,
+        description: str,
+        reason_text: str = "",
+        idempotency_key: str,
+    ) -> InvoiceInfo:
+        """Replace an issued NFS-e by a new one with the payer and the description corrected (#204).
+
+        The new invoice is of the same payment, amount and competence, and is sent as any other: a
+        new DPS number, with the layout's ``subst`` group (the old one's access key, ``reason`` as
+        ``cMotivo`` and ``reason_text`` as ``xMotivo``, required with "99"). When the issuer
+        authorizes it, the old one becomes "replaced" and points to it; a rejection leaves the old
+        one issued and the new one "rejected" with the issuer's code (the municipality's deadline
+        included), to send again or discard.
+        Autorização: alteração no livro e escrita do caixa da nota.
+        Erros: NotFound; Forbidden; InvalidInput por campo (nunca com o valor);
+        Conflict("stale_revision"), ("not_issued") para nota não emitida, ou
+        ("replacement_pending") quando outra substituição da nota está a caminho.
+        Efeitos: cria a nota substituta na fila e um job a envia; a antiga só muda quando a nova
+        sai. A mesma chave devolve a substituta já criada.
+        """
+        row = _invoice(actor, invoice_id, write=True)
+        _key(idempotency_key)
+        sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-nfse:replace:{row.pk}:{idempotency_key}")
+        existing = Invoice.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return invoice_info(existing)
+        _check_revision(row, expected_revision)
+        if row.status != Invoice.Status.ISSUED:
+            raise Conflict("not_issued")
+        values = _replacement_values(payer_name, payer_document, description, reason, reason_text)
+        pending = Invoice.objects.filter(replaces=row, status__in=services.OPEN_REPLACEMENT)
+        if pending.exists():
+            raise Conflict("replacement_pending")
+        replacement = Invoice(
+            sysid=sysid,
+            organization_id=row.organization_id,
+            book_id=row.book_id,
+            emitter_id=row.emitter_id,
+            payment_id=row.payment_id,
+            charge_id=row.charge_id,
+            desk_id=row.desk_id,
+            patient_id=row.patient_id,
+            status=Invoice.Status.QUEUED,
+            environment=row.environment,
+            amount=row.amount,
+            paid_at=row.paid_at,
+            competence=row.competence,
+            charge_code=row.charge_code,
+            provider_cnpj=row.provider_cnpj,
+            replaces=row,
+            **values,
+        )
+        try:
+            with transaction.atomic():
+                replacement.save()
+        except (IntegrityError, ValidationError):  # Another replacement won the race.
+            raise Conflict("replacement_pending") from None
+        jobs.enqueue_emit(actor, replacement)
+        return invoice_info(replacement)
+
     @service_method(read_only=True, since="0.4.0")
     def danfse(self, *, actor: Any, invoice_id: UUID) -> DanfseInfo:
         """What the DANFSe of an issued invoice prints (NT 008), from its authorized XML.
@@ -779,6 +895,7 @@ class NfseService(ServiceAPI):
             ("Descrição do código", ("infNFSe", "xTribNac")),
             ("NBS", ("cServ", "cNBS")),
             ("Discriminação do serviço", ("cServ", "xDescServ")),
+            ("Chave da NFS-e substituída", ("subst", "chSubstda")),
             ("Tomador", ("toma", "xNome")),
             ("CPF do tomador", ("toma", "CPF")),
             ("CNPJ do tomador", ("toma", "CNPJ")),
@@ -801,7 +918,7 @@ class NfseService(ServiceAPI):
         """The month's NFS-e for the accountant (#16): the totals and the ZIP of the authorized XMLs.
 
         The month is the issuance's, in the practice's zone; a cancellation keeps the invoice in its
-        month, marked. The file is named after the emitter's CNPJ and the month, never a person.
+        month, marked, and a replaced one stays in its month, out of the totals (its replacement counts). The file is named after the emitter's CNPJ and the month, never a person.
         Autorização: leitura do livro e do caixa de cada nota.
         Erros: NotFound; InvalidInput para mês inválido.
         Efeitos: nenhum.
@@ -817,15 +934,15 @@ class NfseService(ServiceAPI):
             .order_by("issued_at", "sysid")
         )
         lines, documents = [], {}
+        label = {Invoice.Status.CANCELLED: "cancelada", Invoice.Status.REPLACED: "substituida"}
         for row in rows:
-            cancelled = row.status == Invoice.Status.CANCELLED
             lines.append(
                 services.MonthLine(
                     row.access_key,
                     row.nfse_number,
                     timezone.localtime(row.issued_at, zone).date(),
                     row.competence,
-                    "cancelada" if cancelled else "emitida",
+                    label.get(row.status, "emitida"),
                     row.amount,
                     row.payer_document,
                     row.payer_name,

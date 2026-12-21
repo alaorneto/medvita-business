@@ -8,7 +8,7 @@ from typing import Any
 from django import forms
 from django.utils.translation import gettext_lazy
 
-from .models import Emitter
+from .models import Emitter, Invoice
 
 
 class SetupForm(forms.Form):
@@ -136,6 +136,43 @@ class EmitterForm(forms.Form):
         self.fields["certificate"].choices = [("", gettext_lazy("Nenhum"))] + [
             (str(item.sysid), item.alias or item.subject_name) for item in certificates
         ]
+
+
+class ReplaceForm(forms.Form):
+    """The replacement of an issued NFS-e (#204): the corrected payer and description, and the motive."""
+
+    reason = forms.ChoiceField(label=gettext_lazy("Motivo da substituição"), choices=Invoice.ReplaceReason.choices)
+    reason_text = forms.CharField(
+        label=gettext_lazy("Descrição do motivo"),
+        required=False,
+        max_length=255,
+        help_text=gettext_lazy("Obrigatória em Outros: de 15 a 255 caracteres. Sai na nota nova."),
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
+    )
+    payer_document = forms.CharField(
+        label=gettext_lazy("CPF ou CNPJ do tomador"),
+        required=False,
+        max_length=18,
+        help_text=gettext_lazy("Em branco, a nota nova sai sem tomador."),
+        widget=forms.TextInput(attrs={"inputmode": "numeric", "autocomplete": "off"}),
+    )
+    payer_name = forms.CharField(
+        label=gettext_lazy("Nome do tomador"),
+        required=False,
+        max_length=300,
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
+    )
+    description = forms.CharField(
+        label=gettext_lazy("Discriminação do serviço"),
+        max_length=2000,
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+
+    def clean(self) -> dict[str, Any]:
+        values = super().clean()
+        if values.get("reason") == Invoice.ReplaceReason.OTHER and len((values.get("reason_text") or "").strip()) < 15:
+            self.add_error("reason_text", gettext_lazy("Descreva o motivo com pelo menos 15 caracteres."))
+        return values
 
 
 def hundredths(value: Decimal | None) -> int | None:

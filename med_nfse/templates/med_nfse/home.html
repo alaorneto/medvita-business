@@ -1,21 +1,22 @@
 {% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_nfse_format %}{% block title %}{% translate "NFS-e" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><h1>{% translate "NFS-e" %}</h1><p class="page-description">{% translate "A nota fiscal de serviço de cada pagamento do consultório, no emissor nacional: confira os pagamentos novos, envie as notas e acompanhe o cancelamento dos estornos." %}</p></div>
+<div class="page-header"><div class="min-w-0"><h1>{% translate "NFS-e" %}</h1><p class="page-description">{% translate "A nota fiscal de serviço de cada pagamento do consultório, no emissor nacional: confira os pagamentos novos, envie as notas, substitua a nota emitida com erro e acompanhe o cancelamento dos estornos." %}</p></div>
 {% if book.writable %}<form method="post" action="{% url 'med_nfse:review' organization_id %}">{% csrf_token %}<button type="submit" class="btn btn-primary">{% blocktranslate count count=to_review %}Conferir {{ count }} pagamento{% plural %}Conferir {{ count }} pagamentos{% endblocktranslate %}</button></form>{% endif %}</div>
 {% with section="home" %}{% include "med_nfse/_nav.html" %}{% endwith %}
 {% if not emitter or not emitter.enabled %}<div class="alert alert-info mb-4" role="status">{% translate "A emissão está desligada. O cadastro do emitente fica em Configurações › NFS-e." %}</div>{% elif emitter.environment == "restricted" %}<div class="alert alert-warning mb-4" role="status">{% translate "As notas vão para a produção restrita do emissor nacional: servem para testar e não têm valor fiscal." %}</div>{% endif %}
 <nav class="link-tabs" aria-label="{% translate "Situação" %}">{% for key, label in tabs %}<a href="?tab={{ key }}"{% if key == tab %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
 <div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Notas" %}</caption>
 <thead><tr><th scope="col">{% translate "Pagamento" %}</th><th scope="col">{% translate "Tomador" %}</th><th scope="col">{% translate "Valor" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col">{% translate "Ação" %}</th></tr></thead>
-<tbody>{% for row, error in rows %}<tr>
+<tbody>{% for row, error, link in rows %}<tr>
 <td data-label="{% translate "Pagamento" %}">{{ row.paid_at|date:"d/m/Y" }}<br><span class="cell-secondary">{{ row.charge_code }}</span></td>
 <td data-label="{% translate "Tomador" %}">{% if row.payer_document %}{{ row.payer_name }}<br><span class="cell-secondary">{{ row.payer_document }}</span>{% else %}{% translate "Não identificado" %}{% endif %}</td>
 <td class="col-number" data-label="{% translate "Valor" %}">{{ row.amount|reais }}</td>
-<td data-label="{% translate "Situação" %}">{{ row.status|status_badge:status_domain }}{% if row.nfse_number %}<br><span class="cell-secondary">{% blocktranslate with number=row.nfse_number %}NFS-e {{ number }}{% endblocktranslate %}</span>{% endif %}{% if error %}<br><span class="cell-secondary">{{ error }}</span>{% endif %}</td>
+<td data-label="{% translate "Situação" %}">{{ row.status|status_badge:status_domain }}{% if row.nfse_number %}<br><span class="cell-secondary">{% blocktranslate with number=row.nfse_number %}NFS-e {{ number }}{% endblocktranslate %}</span>{% endif %}{% if link %}<br><span class="cell-secondary">{{ link }}</span>{% endif %}{% if error %}<br><span class="cell-secondary">{{ error }}</span>{% endif %}</td>
 <td class="col-actions">{% if row.access_key %}<a class="btn btn-ghost btn-sm" href="{% url 'med_nfse:danfse' organization_id row.sysid %}">{% translate "DANFSe" %}</a>{% endif %}
 {% if book.writable %}
 {% if row.status == "in_review" or row.status == "rejected" %}<form method="post" action="{% url 'med_nfse:invoice_action' organization_id row.sysid 'emit' %}">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ row.revision }}"><button type="submit" class="btn btn-secondary btn-sm">{% if row.status == "rejected" %}{% translate "Enviar de novo" %}{% else %}{% translate "Enviar" %}{% endif %}</button></form>
 <form method="post" action="{% url 'med_nfse:invoice_action' organization_id row.sysid 'discard' %}">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ row.revision }}"><button type="submit" class="btn btn-ghost btn-sm">{% translate "Descartar" %}</button></form>{% endif %}
+{% if row.status == "issued" %}<a class="btn btn-secondary btn-sm" href="{% url 'med_nfse:replace' organization_id row.sysid %}">{% translate "Substituir" %}</a>{% endif %}
 {% if row.status == "cancel_refused" %}<form method="post" action="{% url 'med_nfse:invoice_action' organization_id row.sysid 'cancel' %}">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ row.revision }}"><button type="submit" class="btn btn-secondary btn-sm">{% translate "Pedir o cancelamento de novo" %}</button></form>{% endif %}
 {% endif %}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma nota nesta situação.") icon="billing"|concept_icon %}{% endfor %}</tbody></table></div>
 {% endblock %}

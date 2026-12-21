@@ -104,8 +104,11 @@ class MedNfseConfig(AppConfig):
                     "cancelled_at",
                     "attempts",
                     "last_error",
+                    "replaces",
+                    "replace_reason",
+                    "replaced_by",
                 ),
-                personal_fields=("payer_name", "payer_document", "dps_xml", "nfse_xml"),
+                personal_fields=("payer_name", "payer_document", "dps_xml", "nfse_xml", "replace_text"),
                 access_parent="book",
             )
         )

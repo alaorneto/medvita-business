@@ -20,19 +20,26 @@ from .models import Emitter, Invoice, PaymentNotice
 Status = Invoice.Status
 
 # Who may follow each situation. "rejected" goes back to the queue once corrected; an issued invoice
-# only goes to its cancellation, and a refused cancellation can be tried again.
+# goes to its cancellation, or is "replaced" when its replacement is authorized (#204: the issuer
+# registers the replacement on it even while its cancellation is on the way); a refused
+# cancellation can be tried again.
 TRANSITIONS: dict[str, frozenset[str]] = {
     Status.IN_REVIEW: frozenset({Status.QUEUED, Status.DISCARDED}),
     Status.QUEUED: frozenset({Status.ISSUED, Status.REJECTED, Status.DISCARDED}),
     Status.REJECTED: frozenset({Status.QUEUED, Status.DISCARDED}),
-    Status.ISSUED: frozenset({Status.CANCEL_PENDING}),
-    Status.CANCEL_PENDING: frozenset({Status.CANCELLED, Status.CANCEL_REFUSED}),
-    Status.CANCEL_REFUSED: frozenset({Status.CANCEL_PENDING}),
+    Status.ISSUED: frozenset({Status.CANCEL_PENDING, Status.REPLACED}),
+    Status.CANCEL_PENDING: frozenset({Status.CANCELLED, Status.CANCEL_REFUSED, Status.REPLACED}),
+    Status.CANCEL_REFUSED: frozenset({Status.CANCEL_PENDING, Status.REPLACED}),
     Status.CANCELLED: frozenset(),
     Status.DISCARDED: frozenset(),
+    Status.REPLACED: frozenset(),
 }
 # What reached the issuer: kept for the fiscal period and listed in the month's report.
-FISCAL_STATUSES = (Status.ISSUED, Status.CANCEL_PENDING, Status.CANCELLED, Status.CANCEL_REFUSED)
+FISCAL_STATUSES = (Status.ISSUED, Status.CANCEL_PENDING, Status.CANCELLED, Status.CANCEL_REFUSED, Status.REPLACED)
+# What a payment's reversal no longer touches: the NFS-e that left the issuer's books or never got there.
+CLOSED_STATUSES = (Status.CANCELLED, Status.DISCARDED, Status.REPLACED)
+# A replacement of an issued NFS-e still on its way (#204): the next one waits for it.
+OPEN_REPLACEMENT = (Status.QUEUED, Status.REJECTED)
 # The issuer's codes the screen explains in words; any other is shown as ``rejected:<code>``.
 ERROR_CODES = {
     "municipality_not_adhered",
@@ -42,6 +49,8 @@ ERROR_CODES = {
     "dps_invalid",
 }
 CANCEL_REASON = "Pagamento estornado no caixa"
+# xMotivo of a replacement: required with the motive "99" (Outros), from 15 to 255 characters (TSMotivo).
+REPLACE_TEXT = (15, 255)
 
 
 def can_move(current: str, target: str) -> bool:
@@ -161,7 +170,7 @@ def month_csv(lines: list[MonthLine]) -> str:
         )
         if line.status == "cancelada":
             cancelled += line.amount
-        else:
+        elif line.status == "emitida":  # A replaced NFS-e counts in its replacement, never twice.
             issued += line.amount
     writer.writerow(())
     writer.writerow(("total_emitido", f"{issued // 100},{issued % 100:02d}"))

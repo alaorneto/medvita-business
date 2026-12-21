@@ -6,7 +6,9 @@ Regras do repositório: [`../AGENTS.md`](../AGENTS.md), e por ele as do núcleo 
 
 A NFS-e nacional de cada pagamento do consultório (CNPJ): o cadastro do emitente, o aviso do pagamento, a conferência, a DPS assinada com o A1 da clínica e enviada ao emissor nacional, o DANFSe, o cancelamento depois do estorno e o relatório do mês para a contabilidade.
 
-**Não faz:** emissor de município fora do padrão nacional, A3 em token ou cartão, substituição de nota, NFS-e de pessoa física (é o Receita Saúde) e apuração de tributos (ADR 1).
+A nota emitida com erro é substituída por uma nova (grupo `subst` da DPS); a antiga fica "substituída".
+
+**Não faz:** emissor de município fora do padrão nacional, A3 em token ou cartão, substituição por decisão do Fisco, NFS-e de pessoa física (é o Receita Saúde) e apuração de tributos (ADR 1).
 
 ## Tabelas
 

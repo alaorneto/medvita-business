@@ -1,5 +1,8 @@
 """The DPS and the cancellation request of the national NFS-e, written as canonical XML and signed (#13, #14, #15).
 
+A replacement (#204) is a DPS with the ``subst`` group: the access key of the NFS-e it replaces and
+the layout's motive.
+
 The layout is the national one, v1.02 (``DPS_v1.02.xsd``, Anexo I of the national NFS-e). Every
 element is written by this module, so the serializer writes the C14N 1.0 form at once: one default
 namespace, attributes in order, the C14N escapes, no comment and no blank between elements. The
@@ -131,6 +134,15 @@ class DpsData:
     ibs_cst: str
     ibs_class: str
     operation_code: str
+    # The replacement (#204): the access key of the NFS-e replaced, the motive (cMotivo) and its text.
+    replaces_key: str = ""
+    replace_reason: str = ""
+    replace_text: str = ""
+
+
+# ``TSChaveNFSe`` and ``TSCodJustSubst`` of the layout.
+ACCESS_KEY = re.compile(r"[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]")
+REPLACE_REASONS = ("01", "02", "03", "04", "05", "99")
 
 
 def dps_id(municipality: str, cnpj: str, series: str, number: int) -> str:
@@ -160,6 +172,30 @@ def _payer(data: DpsData) -> str | None:
         raise DpsError("payer_document")
     name = clean(data.payer_name, 300)
     return el("toma", [identity, el("xNome", name) if name else None])
+
+
+def _substitution(data: DpsData) -> str | None:
+    """The ``subst`` group of a replacement: the replaced NFS-e's key and the motive (``TCSubstituicao``).
+
+    ``xMotivo`` is optional in the layout, from 15 to 255 characters; the app asks for it with "99".
+    """
+    if not data.replaces_key:
+        return None
+    if not ACCESS_KEY.fullmatch(data.replaces_key):
+        raise DpsError("replaces_key")
+    if data.replace_reason not in REPLACE_REASONS:
+        raise DpsError("replace_reason")
+    text = clean(data.replace_text, 255)
+    if (text or data.replace_reason == "99") and len(text) < 15:
+        raise DpsError("replace_text")
+    return el(
+        "subst",
+        [
+            el("chSubstda", data.replaces_key),
+            el("cMotivo", data.replace_reason),
+            el("xMotivo", text) if text else None,
+        ],
+    )
 
 
 def _taxes(data: DpsData) -> str:
@@ -260,6 +296,7 @@ def info_dps(data: DpsData) -> tuple[str, str]:
             el("tpEmit", "1"),
             el("finNFSe", "0"),
             el("cLocEmi", data.municipality),
+            _substitution(data),
             provider,
             _payer(data),
             el("indDest", "0"),
