@@ -1,0 +1,14 @@
+from django.urls import path
+
+from . import views
+
+app_name = "med_insurance"
+urlpatterns = [
+    path("", views.home, name="home"),
+    path("issue/", views.issue, name="issue"),
+    path("guides/<uuid:guide_id>/discard/", views.discard, name="discard"),
+    path("operators/", views.operators, name="operators"),
+    path("operators/<uuid:operator_id>/", views.operator, name="operator"),
+    path("tables/<uuid:table_id>/", views.table, name="table"),
+    path("setup/", views.setup, name="setup"),
+]

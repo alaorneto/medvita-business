@@ -1,0 +1,6 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Convênios" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Convênios" %}</h1></div></div>
+{% include "skeleton/web/components/empty-state.html" with message=_("Os convênios ainda não foram configurados nesta organização, ou você não os consulta.") hint=_("A configuração cria o livro das operadoras, tabelas de preço e guias e diz quem fatura e quem consulta.") icon="tables"|concept_icon %}
+<p><a class="btn btn-secondary" href="{% url 'med_insurance:setup' organization_id %}">{% translate "Configurar os convênios" %}</a></p>
+{% endblock %}

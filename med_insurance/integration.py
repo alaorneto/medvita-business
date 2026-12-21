@@ -1,0 +1,193 @@
+"""How the Convênios app plugs into Medvita Core: the consumer of completed visits, the registries and the panel.
+
+The consumer runs in the system context of the organization, without an actor. It reads the
+schedule's notice of the appointment (``SchedulingService.appointment_notice``, ``allow_system``)
+for its form of payment and billing code, and writes only this app's rows: a pending guide. The
+card the appointment was booked by is read later, by the person who issues the guide (ADR 1).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from django.utils.translation import gettext, gettext_lazy
+
+APP_LABEL = "med_insurance"
+GUIDE_DOMAIN = "med_insurance.guide"
+OPERATOR_DOMAIN = "med_insurance.operator"
+PANEL_CODE = "med_insurance.cards"
+# The years an issued guide keeps the patient from being anonymized: the billing to the operator
+# and its statements (docs/compliance.md).
+KEEP_YEARS = 5
+
+
+def _uuid(value: object) -> UUID | None:
+    try:
+        return UUID(str(value)) if value else None
+    except ValueError:
+        return None
+
+
+def on_appointment_completed(envelope: Any) -> None:
+    """``med_scheduling.appointment_completed``: a pending guide for a visit paid by a health plan (#107).
+
+    The form of payment is the appointment's (``payment_kind`` "insurance"); a private or courtesy
+    visit makes nothing. One appointment has one guide: the repeated event changes nothing.
+    """
+    from zoneinfo import ZoneInfo
+
+    from applications.med_patients.service_api import clinic_timezone
+    from applications.med_scheduling.service_api import SchedulingService
+    from skeleton.service_api import NotFound
+
+    from .models import Guide, InsuranceBook
+    from .services import guide_kind
+
+    book = InsuranceBook.objects.order_by("created_at").first()
+    patient = _uuid(dict(envelope.data).get("patient"))
+    if book is None or patient is None:
+        return
+    if Guide.objects.filter(appointment_id=envelope.record_sysid).exists():
+        return
+    try:
+        notice = SchedulingService().appointment_notice(actor=None, appointment_id=envelope.record_sysid)
+    except NotFound:
+        return
+    if notice.payment_kind != "insurance" or notice.patient_id != patient:
+        return
+    started = notice.starts_at if isinstance(notice.starts_at, datetime) else envelope.occurred_at
+    day = started.astimezone(ZoneInfo(clinic_timezone(actor=None).name)).date()
+    code = (notice.billing_code or "").strip()[:40]
+    Guide(
+        organization_id=envelope.organization_id,
+        book=book,
+        appointment_id=envelope.record_sysid,
+        patient_id=patient,
+        kind=guide_kind(code),
+        procedure_code=code,
+        performed_on=day,
+        professional_id=notice.professional_id,
+    ).save()
+
+
+def keeps_patient(*, patient_id: UUID) -> str | None:
+    """Retention guard: a guide issued in the last five years keeps the patient (billing to the operator)."""
+    from datetime import date
+
+    from django.utils import timezone
+
+    from .models import Guide
+
+    today = timezone.localdate()
+    try:
+        since = today.replace(year=today.year - KEEP_YEARS)
+    except ValueError:  # 29 February
+        since = date(today.year - KEEP_YEARS, 2, 28)
+    if Guide.objects.filter(patient_id=patient_id, status=Guide.Status.ISSUED, performed_on__gte=since).exists():
+        return gettext("O paciente tem guia de convênio no prazo de guarda do faturamento (5 anos).")
+    return None
+
+
+def patient_data(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...]:
+    """Section of the data subject's report: the number, operator and situation of each guide the actor reads."""
+    from skeleton.service_api import NotFound
+
+    from .models import Guide, InsuranceBook, Operator
+    from .service_api import _queryset
+
+    try:
+        book = _queryset(InsuranceBook, actor).get()
+    except (InsuranceBook.DoesNotExist, InsuranceBook.MultipleObjectsReturned, NotFound):
+        return ()
+    rows = _queryset(Guide, actor).filter(book=book, patient_id=patient_id).order_by("performed_on", "sysid")
+    names = dict(Operator.objects.filter(book=book).values_list("sysid", "name"))
+    labels = dict(Guide.Status.choices)
+    return tuple(
+        (
+            gettext("Guia de convênio de %(day)s") % {"day": row.performed_on.strftime("%d/%m/%Y")},
+            " · ".join(part for part in (str(labels[row.status]), row.number, names.get(row.operator_id, "")) if part),
+        )
+        for row in rows[:100]
+    )
+
+
+def cards_panel(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any] | None:
+    """Panel "Convênios" of the patient's summary: each card of the patient and the operator it is billed to.
+
+    Shown to whoever reads the patient (``PatientService.coverages``); the operator only to who
+    reads the book. Nothing when the patient has no card.
+    """
+    from .service_api import InsuranceService
+
+    cards = InsuranceService().patient_cards(actor=actor, patient_id=patient_id)
+    if not cards:
+        return None
+    return {"cards": cards, "linked": cards[0].linked}
+
+
+def setup_done(*, actor: Any) -> bool:
+    from .service_api import InsuranceService
+
+    return InsuranceService().is_set_up(actor=actor)
+
+
+def contributions() -> tuple[Any, ...]:
+    from skeleton.system.slots import SlotContribution
+
+    return (
+        SlotContribution(
+            slot="med_patients.summary",
+            name=PANEL_CODE,
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Convênios"),
+            order=42,
+            context=cards_panel,
+            template="med_insurance/_cards_panel.html",
+        ),
+    )
+
+
+def register_all() -> None:
+    """Called in ``ready()``: the consumer, the sequence, the registries of Medvita Core and the panel."""
+    from applications.med_finance.service_api import ChargeOrigin, register_charge_origin
+    from applications.med_patients.service_api import (
+        SetupStep,
+        register_patient_data_provider,
+        register_retention_guard,
+        register_setup_step,
+    )
+    from skeleton.events.registry import register_consumer
+    from skeleton.sequences.registry import SequenceSpec, register_sequence
+    from skeleton.system.slots import contribute
+    from skeleton.web.vocabulary import register_status
+
+    from .service_api import GUIDE_SEQUENCE
+
+    register_consumer(
+        "med_scheduling.appointment_completed",
+        "med_insurance.guide_on_completed",
+        on_appointment_completed,
+        owner_app=APP_LABEL,
+    )
+    register_sequence(SequenceSpec(key=GUIDE_SEQUENCE, period="none", template="{number:08d}", owner_app=APP_LABEL))
+    register_charge_origin(ChargeOrigin(APP_LABEL, gettext_lazy("Convênios")))
+    register_retention_guard("med_insurance.billing_keeping", keeps_patient)
+    register_patient_data_provider("med_insurance.guides", patient_data)
+    register_setup_step(SetupStep("med_insurance.book", gettext("Convênios"), "med_insurance:setup", setup_done, 62))
+    # The guide's and the operator's situations in the five fixed tones of the base (v6, #144).
+    register_status(
+        GUIDE_DOMAIN,
+        {
+            "pending": (gettext_lazy("A conferir"), "warning"),
+            "issued": (gettext_lazy("Emitida"), "success"),
+            "discarded": (gettext_lazy("Descartada"), "neutral"),
+        },
+    )
+    register_status(
+        OPERATOR_DOMAIN,
+        {"active": (gettext_lazy("Ativa"), "success"), "inactive": (gettext_lazy("Inativa"), "neutral")},
+    )
+    for item in contributions():
+        contribute(item)

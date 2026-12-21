@@ -1,0 +1,91 @@
+{
+  "app_config": "applications.med_insurance.apps.MedInsuranceConfig",
+  "app_id": "io.medvita.insurance",
+  "app_label": "med_insurance",
+  "compatibility": {
+    "django": ">=6.1,<6.2",
+    "python": ">=3.12,<3.15",
+    "skeleton": ">=0.38.0,<0.39.0"
+  },
+  "conflicts": {},
+  "dependencies": {
+    "io.medvita.finance": ">=0.28.0,<0.29.0",
+    "io.medvita.patients": ">=0.28.0,<0.29.0",
+    "io.medvita.scheduling": ">=0.28.0,<0.29.0"
+  },
+  "description": "Faturamento de convênios: operadoras pelo registro ANS, tabelas de preço por procedimento TUSS, a carteirinha do paciente ligada à operadora e as guias de consulta e SP/SADT das consultas realizadas, cada uma com a conta no Financeiro.",
+  "files": [],
+  "kind": "app",
+  "lifecycle": {
+    "backup": true,
+    "data_retention": "retain",
+    "maintenance": true
+  },
+  "manifest_version": 2,
+  "migrations": {
+    "from_versions": ">=0.0.0",
+    "labels": [
+      "med_insurance"
+    ],
+    "leaves": [
+      "0002_record_infrastructure"
+    ]
+  },
+  "name": "Convênios",
+  "package_name": "med_insurance",
+  "publisher": "katua-tech",
+  "python_dependencies": [],
+  "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_patients.reception",
+        "table_permissions": [
+          {
+            "actions": [
+              "read"
+            ],
+            "table_key": "med_insurance.insurancebook"
+          }
+        ]
+      },
+      {
+        "profile": "med_finance.finance",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_insurance.insurancebook"
+          }
+        ]
+      }
+    ],
+    "administration": {
+      "configuration_sections": [],
+      "screens": [],
+      "sections": []
+    },
+    "configuration_fields": [],
+    "default_enabled": false,
+    "documentation_root": "docs",
+    "model_ui": [],
+    "navigation": [
+      {
+        "action": "read",
+        "label": "Convênios",
+        "subject": "Gestão",
+        "table_key": "med_insurance.insurancebook",
+        "url_name": "med_insurance:home"
+      }
+    ],
+    "service_api": {
+      "classes": [
+        "InsuranceService"
+      ],
+      "module": "applications.med_insurance.service_api"
+    },
+    "urls": "applications.med_insurance.urls"
+  },
+  "version": "0.3.0"
+}

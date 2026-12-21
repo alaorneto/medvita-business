@@ -1,0 +1,62 @@
+# API de serviço: Convênios
+
+`applications.med_insurance.service_api.InsuranceService`, no contrato do núcleo:
+
+- os métodos são keyword-only, com `actor`;
+- os DTOs são congelados;
+- as alterações levam `expected_revision`;
+- as criações levam `idempotency_key`.
+
+A autorização de cada método está na docstring dele e no resumo de [spec.md](spec.md#contract). Dinheiro em centavos inteiros.
+
+## Serviços
+
+| Método | Para quê |
+|---|---|
+| `setup(*, actor, writer_group_ids, reader_group_ids, idempotency_key) -> BookInfo` | Cria o livro e o compartilha |
+| `book(*, actor) -> BookInfo` | O livro e se o ator o altera |
+| `is_set_up(*, actor) -> bool` | Se o livro existe (passo do assistente) |
+| `procedures(*, actor, codes) -> tuple[ProcedureInfo, ...]` | Os procedimentos da TUSS carregada, por código |
+| `tuss_size(*, actor) -> int` | Quantos procedimentos da TUSS estão carregados |
+| `operators(*, actor, active_only) -> tuple[OperatorInfo, ...]` | As operadoras |
+| `operator(*, actor, operator_id) -> OperatorInfo` | Uma operadora |
+| `add_operator(*, actor, data, idempotency_key) -> OperatorInfo` | Uma operadora nova, pelo registro ANS |
+| `update_operator(*, actor, operator_id, data, is_active, expected_revision) -> OperatorInfo` | Muda ou desativa a operadora |
+| `price_tables(*, actor, operator_id) -> tuple[PriceTableInfo, ...]` | As tabelas de uma operadora |
+| `price_table(*, actor, table_id) -> PriceTableDetail` | Uma tabela com os preços |
+| `add_price_table(*, actor, operator_id, name, plan_name, idempotency_key) -> PriceTableInfo` | Uma tabela nova, de um plano ou de todos |
+| `set_price_table_active(*, actor, table_id, active, expected_revision) -> PriceTableInfo` | Desativa ou reativa a tabela |
+| `add_price(*, actor, table_id, code, amount, idempotency_key) -> PriceItemInfo` | O preço de um código TUSS |
+| `update_price(*, actor, item_id, amount, expected_revision) -> PriceItemInfo` | Muda o preço |
+| `remove_price(*, actor, item_id, expected_revision) -> None` | Retira o preço (exclusão lógica) |
+| `patient_cards(*, actor, patient_id) -> tuple[CardInfo, ...]` | As carteirinhas do paciente no Core e a operadora de cada uma |
+| `guides(*, actor, status, limit) -> tuple[GuideInfo, ...]` | As guias, de uma situação ou todas |
+| `guide(*, actor, guide_id) -> GuideInfo` | Uma guia |
+| `appointment_guide(*, actor, appointment_id) -> GuideInfo \| None` | A guia de uma consulta: operadora, plano e preço |
+| `pending_count(*, actor) -> int` | Quantas guias esperam a emissão |
+| `issue_guides(*, actor, limit) -> IssueResult` | Emite as guias pendentes e faz as contas |
+| `discard_guide(*, actor, guide_id, expected_revision) -> GuideInfo` | Descarta uma guia pendente |
+
+## DTOs
+
+Os DTOs são congelados, e as datas e horas estão em UTC:
+
+- `BookInfo`, `OperatorInput` e `OperatorInfo`;
+- `PriceTableInfo`, `PriceItemInfo` e `PriceTableDetail`;
+- `ProcedureInfo` e `CardInfo`;
+- `GuideInfo` e `IssueResult`.
+
+## Eventos
+
+A app não publica eventos. Ela consome `med_scheduling.appointment_completed` e lê, sem ator, `SchedulingService.appointment_notice` (forma de pagamento, código de faturamento e profissional), para gravar a guia pendente.
+
+## Pontos de extensão usados
+
+- **Financeiro:** `register_charge_origin` e `FinanceService.create_charge`.
+- **Agenda médica:** o evento `appointment_completed`, `SchedulingService.appointment_notice`, `appointment` e `professional`.
+- **Pacientes:** o painel em `med_patients.summary`, `PatientService.coverages`, `summaries` e `setup_flow`, `register_setup_step`, `register_retention_guard`, `register_patient_data_provider`, `clinic_today` e `clinic_timezone`.
+- **Núcleo:** a numeração `med_insurance.guide` e a tabela global `TussProcedure`.
+
+## Histórico de versões
+
+- 0.4.0: a app nasce, com todos os métodos acima (#106, #107).

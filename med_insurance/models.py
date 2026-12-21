@@ -1,0 +1,190 @@
+"""Tables of the Convênios app: the book (container), the operators, their price tables and the guides.
+
+The book belongs to the finance (who bills) and is read by the reception; everything else derives
+from it (``access_parent``). The TUSS table is global, like the ICD-10 of the records, and written
+only by ``load_insurance_tuss``. Rows of Medvita Core (the patient, the appointment, the charge) are
+referenced by ``PROTECT`` foreign keys and read only through their services; the patient's health
+plan card and the professional are kept by ``sysid`` and copied into the guide when it is issued,
+because the guide is the document the operator receives. Money is in integer centavos. Nothing is
+deleted: an operator and a table leave by ``is_active``, a price by its tombstone, a guide by its
+status.
+"""
+
+from __future__ import annotations
+
+from django.db import models
+from django.db.models import Q
+from django.utils.translation import gettext_lazy
+
+from skeleton.common.models import OrganizationRecord, SecuredRecord, SystemRecord
+
+
+class TussProcedure(SystemRecord):
+    """A procedure of the TUSS (ANS, table 22), global to the platform and written only by the load.
+
+    The repository does not ship the table: the operator loads the file the ANS publishes.
+    ``version`` is the TUSS release (``AAAAMM``) the term came from; ``listed`` turns false when a
+    newer load no longer has the code, which stays for the tables and guides that use it. A guide
+    bills the code in force on the day of the visit (TISS, Componente Organizacional): ``valid_from``
+    and ``valid_until`` are the term's start and end of validity, empty when the file has none.
+    """
+
+    code = models.CharField(max_length=8, unique=True)
+    term = models.CharField(max_length=300)
+    version = models.CharField(max_length=6)
+    valid_from = models.DateField(null=True, blank=True)
+    valid_until = models.DateField(null=True, blank=True)
+    listed = models.BooleanField(default=True)
+    search_text = models.CharField(max_length=320, db_index=True)
+
+    class Meta(SystemRecord.Meta):
+        ordering = ("code",)
+
+
+class InsuranceBook(SecuredRecord):
+    """The book of the operators, price tables and guides of the organization: one, made by the setup."""
+
+    name = models.CharField(max_length=120)
+
+    class Meta(SecuredRecord.Meta):
+        ordering = ("created_at", "sysid")
+
+
+class Operator(OrganizationRecord):
+    """A health plan operator the clinic bills, by its registration at the ANS (6 digits)."""
+
+    book = models.ForeignKey(InsuranceBook, on_delete=models.PROTECT, related_name="+")
+    ans_code = models.CharField(max_length=6)
+    name = models.CharField(max_length=120)
+    cnpj = models.CharField(max_length=14)
+    # Days from the guide to the due date of its charge: the operator's payment term.
+    payment_days = models.PositiveIntegerField(default=30)
+    is_active = models.BooleanField(default=True)
+    immutable_fields = ("book_id",)
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.CheckConstraint(condition=Q(ans_code__regex=r"^[0-9]{6}$"), name="med_insurance_operator_ans"),
+            models.CheckConstraint(condition=Q(cnpj__regex=r"^[0-9]{14}$"), name="med_insurance_operator_cnpj"),
+            models.CheckConstraint(condition=Q(payment_days__lte=180), name="med_insurance_operator_days"),
+            models.UniqueConstraint(
+                fields=("organization", "ans_code"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_insurance_one_operator_per_ans",
+            ),
+        ]
+        ordering = ("name", "sysid")
+
+
+class PriceTable(OrganizationRecord):
+    """The prices an operator pays: for one plan of it (``plan_name``) or, empty, for every plan."""
+
+    book = models.ForeignKey(InsuranceBook, on_delete=models.PROTECT, related_name="+")
+    operator = models.ForeignKey(Operator, on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=120)
+    plan_name = models.CharField(max_length=120, blank=True)
+    # The plan name folded (no accents, lower case, single spaces), to match the patient's card.
+    plan_key = models.CharField(max_length=120, blank=True)
+    is_active = models.BooleanField(default=True)
+    immutable_fields = ("book_id", "operator_id")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "operator", "plan_key"),
+                condition=Q(deleted_at__isnull=True, is_active=True),
+                name="med_insurance_one_table_per_plan",
+            ),
+        ]
+        ordering = ("plan_key", "name", "sysid")
+
+
+class PriceItem(OrganizationRecord):
+    """The value of one TUSS procedure in a table, in centavos."""
+
+    table = models.ForeignKey(PriceTable, on_delete=models.PROTECT, related_name="+")
+    code = models.CharField(max_length=8)
+    amount = models.PositiveIntegerField()
+    immutable_fields = ("table_id", "code")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.CheckConstraint(condition=Q(code__regex=r"^[0-9]{8}$"), name="med_insurance_price_code"),
+            models.CheckConstraint(condition=Q(amount__gte=1), name="med_insurance_price_amount"),
+            models.UniqueConstraint(
+                fields=("organization", "table", "code"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_insurance_one_price_per_code",
+            ),
+        ]
+        ordering = ("code", "sysid")
+
+
+class Guide(OrganizationRecord):
+    """The TISS guide of one completed appointment paid by a health plan (#107).
+
+    The consumer of ``appointment_completed`` keeps it "pending" with what the event and the
+    schedule's notice give (no actor reads the card there); issuing it, a person who reads the
+    appointment and the patient copies the card, the operator, the procedure and the price, makes
+    the charge and gives the guide its number. ``reason`` says why a pending guide was not issued.
+    """
+
+    class Kind(models.TextChoices):
+        CONSULTATION = "consultation", gettext_lazy("Guia de consulta")
+        SADT = "sadt", gettext_lazy("Guia SP/SADT")
+
+    class Status(models.TextChoices):
+        PENDING = "pending", gettext_lazy("A conferir")
+        ISSUED = "issued", gettext_lazy("Emitida")
+        DISCARDED = "discarded", gettext_lazy("Descartada")
+
+    book = models.ForeignKey(InsuranceBook, on_delete=models.PROTECT, related_name="+")
+    appointment = models.ForeignKey("med_scheduling.Appointment", on_delete=models.PROTECT, related_name="+")
+    patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    status = models.CharField(max_length=9, choices=Status.choices, default=Status.PENDING)
+    reason = models.CharField(max_length=40, blank=True)
+    # The billing code of the appointment's type: the TUSS procedure the guide bills.
+    procedure_code = models.CharField(max_length=40, blank=True)
+    performed_on = models.DateField()
+    professional_id = models.UUIDField(null=True, blank=True)
+    # Filled when issued, from the services of Medvita Core read by the person who issues.
+    number = models.CharField(max_length=20, blank=True)
+    operator = models.ForeignKey(Operator, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    coverage_id = models.UUIDField(null=True, blank=True)
+    # ``numeroCarteira`` of the TISS: up to 20 characters. The guide carries no beneficiary name.
+    card_number = models.CharField(max_length=20, blank=True)
+    plan_name = models.CharField(max_length=120, blank=True)
+    card_valid_until = models.DateField(null=True, blank=True)
+    procedure_term = models.CharField(max_length=300, blank=True)
+    professional_name = models.CharField(max_length=200, blank=True)
+    # ``conselhoProfissional`` of the TISS (06 CRM, 08 CRO...), the number and the UF in letters; the
+    # IBGE code of ``dm_UF`` is the batch's conversion (#108).
+    council_code = models.CharField(max_length=2, blank=True)
+    council_number = models.CharField(max_length=20, blank=True)
+    council_state = models.CharField(max_length=2, blank=True)
+    amount = models.PositiveIntegerField(default=0)
+    charge = models.ForeignKey("med_finance.Charge", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    issued_at = models.DateTimeField(null=True, blank=True)
+    issued_by = models.UUIDField(null=True, blank=True)
+    immutable_fields = ("book_id", "appointment_id", "patient_id", "performed_on")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "appointment"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_insurance_one_guide_per_appointment",
+            ),
+            models.UniqueConstraint(
+                fields=("organization", "number"),
+                condition=Q(deleted_at__isnull=True) & ~Q(number=""),
+                name="med_insurance_one_guide_per_number",
+            ),
+            models.CheckConstraint(
+                condition=~Q(status="issued") | (~Q(number="") & Q(operator__isnull=False) & Q(charge__isnull=False)),
+                name="med_insurance_issued_guide_complete",
+            ),
+        ]
+        indexes = [models.Index(fields=("organization", "status", "performed_on"), name="med_insurance_guide_queue")]
+        ordering = ("-performed_on", "-created_at", "sysid")

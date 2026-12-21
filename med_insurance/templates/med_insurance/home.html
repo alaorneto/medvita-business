@@ -1,0 +1,20 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_insurance_format %}{% block title %}{% translate "Convênios" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Convênios" %}</h1><p class="page-description">{% translate "As guias das consultas de convênio realizadas. Conferir emite cada guia a partir da carteirinha da consulta, com o preço da tabela da operadora, e põe a conta no Financeiro." %}</p></div>
+{% if book.writable and pending %}<form method="post" action="{% url 'med_insurance:issue' organization_id %}">{% csrf_token %}<button type="submit" class="btn btn-primary">{% blocktranslate count count=pending %}Conferir {{ count }} guia{% plural %}Conferir {{ count }} guias{% endblocktranslate %}</button></form>{% endif %}</div>
+{% include "med_insurance/_nav.html" %}
+{% if not tuss_size %}<div class="message message-warning mb-4" role="status">{% translate "A tabela TUSS ainda não foi carregada nesta instalação: sem ela, nenhuma guia é emitida. Peça ao operador da plataforma o comando load_insurance_tuss." %}</div>{% endif %}
+<nav class="link-tabs" aria-label="{% translate "Situação" %}">{% for key, label in tabs %}<a href="?tab={{ key }}"{% if key == tab %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Guias" %}</caption>
+<thead><tr><th scope="col" class="col-date">{% translate "Consulta" %}</th><th scope="col">{% translate "Paciente" %}</th><th scope="col">{% translate "Guia" %}</th><th scope="col">{% translate "Procedimento" %}</th><th scope="col">{% translate "Operadora" %}</th><th scope="col" class="amount col-num">{% translate "Valor" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-actions">{% translate "Ação" %}</th></tr></thead>
+<tbody>{% for row, patient, reason in rows %}<tr>
+<td data-label="{% translate "Consulta" %}">{{ row.performed_on|moment:"date" }}{% if row.professional_name %}<span class="cell-secondary">{{ row.professional_name }}</span>{% endif %}</td>
+<td data-label="{% translate "Paciente" %}">{% if patient %}{{ patient.display_name }}<span class="cell-secondary">{{ patient.code }}</span>{% else %}—{% endif %}</td>
+<td data-label="{% translate "Guia" %}">{{ row.number|default:"—" }}<span class="cell-secondary">{% if row.kind == "consultation" %}{% translate "Guia de consulta" %}{% else %}{% translate "Guia SP/SADT" %}{% endif %}</span></td>
+<td data-label="{% translate "Procedimento" %}"><span translate="no">{{ row.procedure_code|default:"—" }}</span>{% if row.procedure_term %}<span class="cell-secondary">{{ row.procedure_term }}</span>{% endif %}</td>
+<td data-label="{% translate "Operadora" %}">{{ row.operator_name|default:"—" }}{% if row.card_number %}<span class="cell-secondary">{% translate "Carteirinha" %} <span translate="no">{{ row.card_number }}</span>{% if row.plan_name %} · {{ row.plan_name }}{% endif %}</span>{% endif %}</td>
+<td class="amount col-num" data-label="{% translate "Valor" %}">{% if row.amount %}{{ row.amount|reais }}{% else %}—{% endif %}</td>
+<td data-label="{% translate "Situação" %}">{{ row.status|status_badge:guide_domain }}{% if reason %}<span class="cell-secondary">{{ reason }}</span>{% endif %}</td>
+<td class="col-actions" data-label="{% translate "Ação" %}">{% if row.charge_id %}<a href="{% url 'med_finance:charge' organization_id row.charge_id %}">{% translate "Ver a conta" %}</a>{% elif book.writable and row.status == "pending" %}<form method="post" action="{% url 'med_insurance:discard' organization_id row.sysid %}">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ row.revision }}"><button type="submit" class="btn btn-ghost btn-sm">{% translate "Descartar" %}</button></form>{% endif %}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=8 message=_("Nenhuma guia nesta situação.") icon="documents"|concept_icon %}{% endfor %}</tbody></table></div>
+{% endblock %}
