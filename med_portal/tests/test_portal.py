@@ -91,10 +91,13 @@ def test_the_legal_representative_of_two_patients_sees_both(ready):
 
 
 def test_who_receives_the_invitation(ready, subtests):
-    """Only the registry's email of the patient or of a legal representative; never a typed address."""
+    """Only the registry's email of the patient or of a legal representative; never a typed address.
+
+    Another guardian is a companion (#193), invited only with what they see (``test_companions``).
+    """
     with subtests.test("not the legal representative"), pytest.raises(InvalidInput) as refused:
         ready.invite(ready.child, str(ready.grandmother.sysid))
-    assert "representante legal" in str(refused.value.errors["recipient"][0])
+    assert "acompanhante" in str(refused.value.errors["recipient"][0])
     with subtests.test("patient without email"), pytest.raises(InvalidInput):
         ready.invite(ready.child)
     with subtests.test("a guardian of another patient"), pytest.raises(InvalidInput):
@@ -187,8 +190,8 @@ def test_the_portal_method_keeps_the_core_contract(ready, clinic):
     from contextlib import contextmanager
 
     kit = external_scenario("med-portal")
-    clinic.activate("med_patients", kit.a, kit.b)
-    clinic.activate("med_portal", kit.a, kit.b)
+    for label in ("med_patients", "med_scheduling", "med_finance", "med_records", "med_portal"):
+        clinic.activate(label, kit.a, kit.b)
 
     @contextmanager
     def disabled():

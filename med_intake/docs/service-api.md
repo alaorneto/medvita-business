@@ -30,9 +30,11 @@
 | `update_appointment_type_form(*, actor, link_id, form_id, days_before, is_active, expected_revision) -> TypeFormInfo` | Troca o formulário ou os dias, ou desliga o envio do tipo |
 | `sendable_forms(*, actor) -> tuple[FormInfo, ...]` | Os formulários ativos e publicados, que um pedido pode usar (#173) |
 | `appointment_requests(*, actor, appointment_id) -> tuple[RequestInfo, ...]` | Os pedidos de uma consulta, o mais antigo primeiro |
-| `patient_requests(*, actor, patient_id) -> tuple[RequestInfo, ...]` | Os pedidos de um paciente, o mais novo primeiro (o Portal, #47, usa) |
+| `patient_requests(*, actor, patient_id) -> tuple[RequestInfo, ...]` | Os pedidos de um paciente, o mais novo primeiro |
 | `request_form(*, actor, appointment_id, form_id, idempotency_key) -> IssuedRequest` | Pede o formulário ao paciente da consulta e devolve o link, só aqui |
 | `resend(*, actor, request_id, expected_revision) -> IssuedRequest` | Novo link para um pedido aberto: desativa o anterior, reabre o bloqueado e zera as tentativas |
+| `portal_requests(*, actor) -> tuple[PortalIntake, ...]` | No portal (`allow_external`, #47): os pedidos pendentes dos pacientes da pessoa, antes do prazo e de consulta ainda por acontecer, o prazo mais perto primeiro, até 20 |
+| `submit_in_portal(*, actor, request_id) -> PortalSubmission` | No portal (`allow_external`, #47): envia as respostas de um pedido da lista; sela como pelo link, ou devolve a seção com resposta obrigatória faltando |
 
 Os erros de campo vêm em `InvalidInput` com o nome do campo da tela: `name`, `description`, `title`, `block`, `section`, `question`, `type`, `label`, `help`, `unit`, `min_value`, `max_value`, `choices`, `condition`, `appointment_type_id`, `form_id`, `days_before`. Os conflitos são `stale_revision`, `form_exists`, `nothing_to_publish`, `type_linked`, `already_set_up` e, nos pedidos, `request_exists`, `request_closed`, `appointment_closed`, `no_birth_date` e `patient_unavailable`.
 
@@ -42,17 +44,23 @@ Os erros de campo vêm em `InvalidInput` com o nome do campo da tela: `name`, `d
 
 `RequestInfo` (#173): a consulta, o paciente e o formulário pelo `sysid`, o nome e o número da versão, a situação (`expired` para o pedido aberto depois do prazo), o prazo, as tentativas erradas, quantos links saíram e as datas; nunca a resposta, o rascunho ou a data de nascimento. `IssuedRequest`: o pedido, o link (fora do `repr`) e até quando o núcleo o aceita.
 
+`PortalIntake` (#47): o pedido, o paciente (`sysid` e nome de exibição), o nome do formulário, o início e o profissional da consulta, o prazo e se a resposta já começou; nunca a resposta. `PortalSubmission`: se a resposta foi selada e, se não, a seção que falta. As etapas da resposta no portal são a página da própria app (`portal.answer`, autorizada como `portal_requests`); só o envio passa pelo serviço.
+
 ## Pontos de extensão usados
 
 - **Medvita Core:**
-  - `SchedulingService.appointment_types` (o tipo de consulta de cada vínculo), `appointment` (a consulta do pedido, lida pelo ator) e `appointment_notice` (a clínica, a data e a situação na página pública e nos consumidores, sem ator);
-  - `PatientService.summary` (a data de nascimento, lida pelo ator que pede);
+  - `SchedulingService.appointment_types` (o tipo de consulta de cada vínculo), `appointment` (a consulta do pedido, lida pelo ator), `appointment_notice` (a clínica, a data e a situação na página pública e nos consumidores, sem ator) e `portal_appointments` (a consulta dos pedidos no portal, #47);
+  - `PatientService.summary` (a data de nascimento, lida pelo ator que pede) e `portal_patients` (os pacientes da pessoa no portal);
+  - `clinic_timezone` (a data e a hora da consulta na página do portal);
   - eventos `med_scheduling.appointment_cancelled` e `appointment_rescheduled` (consumidores `med_intake.cancel_on_cancelled` e `med_intake.deadline_on_rescheduled`);
+  - o próprio `med_intake.form_answered` (consumidor `med_intake.revoke_on_answered`: revoga o link do pedido respondido no portal, onde a página não enfileira job);
   - encaixes `med_scheduling.appointment_actions` ("Enviar pré-consulta", `med_intake.send`) e `med_scheduling.appointment_panels` ("Pré-consulta", `med_intake.requests`).
 - **Núcleo:**
   - `AccessService` (`capabilities` e `grant_record_access` no `setup`);
   - `PublicLinkService` (escopo `answer`, `register_public_link("med_intake.answer")`), `EventService` e `JobService` (o job `med_intake.revoke_link`, que desativa o link depois de uma resposta ou de um bloqueio: a página não desativa o próprio link enquanto o núcleo conta o uso dele);
-  - `register_status("med_intake.request")`.
+  - `register_status("med_intake.request")`;
+  - `runtime.portal_urls` (a página da resposta no portal, `/portal/<organização>/apps/med_intake/<pedido>/`).
+- **Encaixe do Portal do paciente:** `med_portal.home_panels` ("Pré-consultas pendentes", `med_intake.pending`), pelo nome, sem depender do Portal.
 - **Registries de `med_patients`:** `register_setup_step("med_intake.center", order 70)`, `register_timeline_provider("med_intake.requests")` e `register_patient_data_provider("med_intake.requests")`.
 
 **Evento publicado:** `med_intake.form_answered` (tabela `med_intake.intakerequest`, campos `appointment` e `patient`, os `sysid`).
@@ -60,6 +68,7 @@ Os erros de campo vêm em `InvalidInput` com o nome do campo da tela: `name`, `d
 ## Histórico de versões
 
 - 0.1.0: primeira versão (epic #170).
+- 0.4.0: a pré-consulta no portal do paciente (#47): `portal_requests`, `submit_in_portal`, `PortalIntake` e `PortalSubmission`, a página da resposta no portal e o consumidor `med_intake.revoke_on_answered`.
 
 ## Revisão das respostas
 

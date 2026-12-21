@@ -19,6 +19,7 @@ the form. It never shows the patient's name, a document or anything of the regis
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -263,7 +264,33 @@ def answer(visit: PublicLinkVisit) -> PublicLinkPage:
     typed = visit.form.get("birth_date", "")
     if not requesting.birth_matches(row, answering.parse_date(typed)):
         return _wrong_date(row, {**base, "typed": typed.strip()[:10]})
-    return _verified(visit, row, {**base, **_when(notice), "birth_date": typed.strip()})
+    return _verified(visit.form, row, {**base, **_when(notice), "birth_date": typed.strip()})
+
+
+def answer_in_portal(
+    row: IntakeRequest, *, when: dict[str, str], post: bool, form: Mapping[str, str]
+) -> PublicLinkPage:
+    """The same steps in the patient portal (#47): the portal's link already identifies the patient.
+
+    The caller (``portal.answer``) checked that the request is pending, of a patient the person
+    acts for, before its deadline and of an appointment still to happen, and locked it for a POST.
+    No birth date is asked. Sending is not a step here: ``IntakeService.submit_in_portal`` seals,
+    and ``portal_sent`` draws what follows.
+    """
+    base: dict[str, Any] = {**when, "portal": True}
+    return _verified(form if post else {}, row, base)
+
+
+def portal_sent(row: IntakeRequest | None, *, when: dict[str, str], missing: str) -> PublicLinkPage:
+    """After sending in the portal: "Respostas enviadas", or the section with a required answer missing."""
+    base: dict[str, Any] = {**when, "portal": True}
+    if row is None or not missing:
+        return _page({**base, "step": "done"})
+    definition = spec.normalized(row.version.definition)
+    draft = answering.answered(definition, row.draft or {})
+    section = next(item for item in definition["sections"] if item["key"] == missing)
+    text = gettext("Faltam respostas obrigatórias nesta parte.")
+    return _show(definition, section, draft, base, message=text, status=400)
 
 
 def _wrong_date(row: IntakeRequest, base: dict[str, Any]) -> PublicLinkPage:
@@ -279,16 +306,16 @@ def _wrong_date(row: IntakeRequest, base: dict[str, Any]) -> PublicLinkPage:
     return _page({**base, "step": "birth", "error": error})
 
 
-def _verified(visit: PublicLinkVisit, row: IntakeRequest, base: dict[str, Any]) -> PublicLinkPage:
+def _verified(form: Mapping[str, str], row: IntakeRequest, base: dict[str, Any]) -> PublicLinkPage:
     definition = spec.normalized(row.version.definition)
     draft = answering.answered(definition, row.draft or {})
     sections = {section["key"]: section for section in definition["sections"]}
-    step = visit.form.get("step", "")
-    if step == "section" and visit.form.get("section") in sections:
-        return _section_post(visit, row, definition, draft, sections[visit.form["section"]], base)
-    if step == "goto" and visit.form.get("section") in sections:
-        return _show(definition, sections[visit.form["section"]], draft, base)
-    if step == "submit":
+    step = form.get("step", "")
+    if step == "section" and form.get("section") in sections:
+        return _section_post(form, row, definition, draft, sections[form["section"]], base)
+    if step == "goto" and form.get("section") in sections:
+        return _show(definition, sections[form["section"]], draft, base)
+    if step == "submit" and not base.get("portal"):
         return _submit(row, definition, draft, base)
     first = answering.visible_sections(definition, draft)
     if not first:
@@ -345,7 +372,7 @@ def _neighbour(definition: dict[str, Any], section: dict[str, Any], answers: dic
 
 
 def _section_post(
-    visit: PublicLinkVisit,
+    form: Mapping[str, str],
     row: IntakeRequest,
     definition: dict[str, Any],
     draft: dict[str, Any],
@@ -353,9 +380,9 @@ def _section_post(
     base: dict[str, Any],
 ) -> PublicLinkPage:
     earlier = _without(draft, section)
-    going_back = visit.form.get("go") == "back"
+    going_back = form.get("go") == "back"
     # Back keeps what is right on the page; a blank required answer is asked for on the way forward.
-    values, errors = answering.read_section(section, visit.form, earlier, require=not going_back)
+    values, errors = answering.read_section(section, form, earlier, require=not going_back)
     if going_back:
         if not errors:
             draft = answering.answered(definition, {**earlier, **values})
@@ -364,7 +391,7 @@ def _section_post(
         previous = _neighbour(definition, section, draft, -1)
         return _show(definition, previous or section, draft, base)
     if errors:
-        fields = {name: value for name, value in visit.form.items() if name not in ("birth_date", "step", "section")}
+        fields = {name: value for name, value in form.items() if name not in ("birth_date", "step", "section")}
         return _show(definition, section, draft, base, fields=fields, errors=errors, status=400)
     draft = answering.answered(definition, {**earlier, **values})
     row.draft = draft
@@ -383,14 +410,29 @@ def _review(definition: dict[str, Any], answers: dict[str, Any], base: dict[str,
 def _submit(
     row: IntakeRequest, definition: dict[str, Any], draft: dict[str, Any], base: dict[str, Any]
 ) -> PublicLinkPage:
+    gap = seal_answers(row, definition, draft)
+    if gap is not None:
+        text = gettext("Faltam respostas obrigatórias nesta parte.")
+        return _show(definition, gap, draft, base, message=text, status=400)
+    return _page({**base, "step": "done"})
+
+
+def seal_answers(
+    row: IntakeRequest, definition: dict[str, Any], draft: dict[str, Any], *, actor: Any = None
+) -> dict[str, Any] | None:
+    """Seal the answers and close the request; the first section with a required answer missing, or ``None``.
+
+    By the public page (``actor=None``, in ``system_context``) the link's revocation goes to a job;
+    in the portal (#47) the consumer of ``med_intake.form_answered`` revokes it, because the portal
+    does not queue jobs. ``med_intake.form_answered`` names the actor: none by the link, the person
+    in the portal.
+    """
     from skeleton.common.sealing import digest
     from skeleton.service_api.events import EventService
 
     gap = answering.missing(definition, draft)
     if gap is not None:
-        section = next(item for item in definition["sections"] if item["key"] == gap)
-        text = gettext("Faltam respostas obrigatórias nesta parte.")
-        return _show(definition, section, draft, base, message=text, status=400)
+        return next(item for item in definition["sections"] if item["key"] == gap)
     now = timezone.now()
     answers = answering.answered(definition, draft)
     sealed = IntakeAnswer(organization_id=row.organization_id, request=row, answers=answers)
@@ -402,16 +444,17 @@ def _submit(
         q["destination"].startswith(("patient.", "coverage.")) and answers.get(q["key"])
         for _, q in spec.questions(definition)
     )
-    requesting.revoke_later(row)
+    if actor is None:
+        requesting.revoke_later(row)
     row.status, row.answered_at, row.draft = IntakeRequest.Status.ANSWERED, now, {}
     row.save()
     EventService().publish(
-        actor=None,
+        actor=actor,
         event_type=EVENT,
         record_id=row.pk,
         data=(("appointment", str(row.appointment_id)), ("patient", str(row.patient_id))),
     )
-    return _page({**base, "step": "done"})
+    return None
 
 
-__all__ = ["answer"]
+__all__ = ["answer", "answer_in_portal", "portal_sent", "seal_answers"]

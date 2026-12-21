@@ -20,7 +20,7 @@ class MedOnlinePaymentsConfig(AppConfig):
         from skeleton.system.registry import TableSpec, register
 
         from .integration import register_all
-        from .models import PaymentAccount, PaymentLink
+        from .models import PaymentAccount, PaymentLink, Prepayment
 
         register_app(AppManifest.from_json(Path(self.path) / "manifest.json", app_config=self))
         register(
@@ -28,7 +28,16 @@ class MedOnlinePaymentsConfig(AppConfig):
                 model=PaymentAccount,
                 description=gettext_lazy("A conta da clínica no provedor de pagamento online."),
                 label=gettext_lazy("Conta de pagamento online"),
-                read_fields=("name", "owner", "visibility", "provider", "link_hours", "max_installments"),
+                read_fields=(
+                    "name",
+                    "owner",
+                    "visibility",
+                    "provider",
+                    "link_hours",
+                    "max_installments",
+                    "prepaid_schedules",
+                    "prepay_hours",
+                ),
                 write_fields=(),
                 expose_api=True,
             )
@@ -52,6 +61,26 @@ class MedOnlinePaymentsConfig(AppConfig):
                     "provider_payment_id",
                     "payment",
                     "paid_at",
+                ),
+                access_parent="account",
+            )
+        )
+        register(
+            TableSpec(
+                model=Prepayment,
+                description=gettext_lazy(
+                    "Os pagamentos antecipados das consultas marcadas no portal, do pedido ao pagamento ou ao prazo."
+                ),
+                read_fields=(
+                    "account",
+                    "appointment_id",
+                    "patient_id",
+                    "starts_at",
+                    "deadline",
+                    "charge",
+                    "link",
+                    "status",
+                    "reason",
                 ),
                 access_parent="account",
             )

@@ -4,12 +4,13 @@ O link de pagamento de uma conta, por Pix ou cartão, pago na página do Mercado
 
 ## Contract
 
-**Dependências.** Financeiro (a conta a receber, o pagamento online e a conta online do caixa, Medvita Core 0.22) e Pacientes (o passo do assistente). Todas pelo `service_api`.
+**Dependências.** Financeiro (a conta a receber, o pagamento online e a conta online do caixa, Medvita Core 0.22; a conta criada e cancelada pela origem, 0.24), Pacientes (o passo do assistente e os pacientes do portal) e Agenda (o aviso da consulta, a confirmação e o cancelamento pelo paciente, 0.24). Todas pelo `service_api` e pelos eventos.
 
 **Tabelas.**
 
 - `PaymentAccount`: contêiner, um por organização, com o provedor, a validade dos links e as parcelas do cartão.
 - `PaymentLink`: o link de uma conta a receber, derivado da conta de pagamento. Guarda a conta a receber, o título ("Conta C123"), o valor, as formas, a validade, a situação, o motivo em código e os identificadores do Mercado Pago (a página, o pagamento) e do pagamento registrado.
+- `Prepayment` (#49): o pagamento antecipado de uma consulta marcada no portal, derivado da conta de pagamento. Guarda a consulta, o paciente (só o `sysid`), o horário marcado, o prazo, a conta a receber, o link, a situação e o motivo em código.
 - Sem dado pessoal: o link nunca guarda o pagador.
 
 **Credenciais.** São segredos de app da organização (`runtime.secret_fields`), gravados em Configurações › Aplicativos e nunca devolvidos à tela:
@@ -45,6 +46,22 @@ Só os jobs e o verificador do webhook os leem, em `system_context`. Nenhum apar
 5. **Devolvido** (estorno total, devolução do MED do Pix, contestação do cartão): o pagamento é estornado por `FinanceService.reverse_online_payment`, que reabre a conta e anula o recibo vivo, e o link fica "devolvido". Um estorno parcial no Mercado Pago não muda nada aqui: a recepção o acerta no caixa.
 6. Um segundo pagamento pela mesma página não é registrado (`other_payment`): a clínica o devolve.
 
+**Pagamento antecipado do agendamento online (#49).**
+
+1. Em Configurações › Pagamento online, quem altera a conta escolhe as agendas com pagamento antecipado e o prazo para pagar (1 a 168 horas). Só entram as agendas que a pessoa lê.
+2. **Na marcação:** o consumidor de `med_scheduling.appointment_booked` lê o aviso da consulta (`appointment_notice`). Para uma consulta marcada no portal (`booked_online`), numa agenda escolhida, particular e ainda "marcada", ele:
+   - cria a conta a receber pela origem `med_online_payments` (`FinanceService.create_charge_by_origin`, chave `prepay:<consulta>`), com o código de cobrança do tipo de consulta;
+   - abre o link de Pix ou cartão do valor, válido até o prazo: as horas da conta a partir da marcação, nunca depois do horário da consulta;
+   - agenda o job do prazo.
+
+   Sem código de cobrança, sem preço ou com o prazo já vencido, o pagamento antecipado fica "não gerado" com o motivo, e a consulta segue como as outras.
+3. **No portal**, o painel "Pagamento antecipado" (encaixe `med_portal.home_panels`) mostra a consulta, o valor, o prazo e o botão para a página do Mercado Pago, a quem age pelo paciente (escopo `act`).
+4. **Pago:** registrado o pagamento (Recebimento, passo 3), a app confirma a consulta pelo paciente (`SchedulingService.confirm_by_patient`, com o horário marcado). Consulta remarcada ou cancelada nesse meio tempo fica paga com o motivo, e a clínica decide com o paciente.
+5. **Prazo vencido sem pagamento:** o job cancela a consulta pelo paciente (`cancel_by_patient`), a conta a receber (`cancel_charge_by_origin`) e o link; o horário volta para a agenda. Um pagamento que o Mercado Pago confirme depois fica no link com `charge_not_open`, para a clínica devolver.
+6. **Consulta cancelada antes do pagamento:** o consumidor de `appointment_cancelled` cancela a conta a receber e o link.
+
+**Situações do pagamento antecipado.** Aguardando pagamento, Pago, Prazo vencido, Cancelado e Não gerado, nos cinco tons da base.
+
 **Situações do link.** Gerando, Aberto, Vencido (aberto fora da validade), Pago, Cancelado, Não gerado e Devolvido, nos cinco tons da base. Nada é apagado fisicamente.
 
 ## Acceptance
@@ -56,4 +73,5 @@ Só os jobs e o verificador do webhook os leem, em `system_context`. Nenhum apar
 - O webhook repetido não registra duas vezes; o webhook com assinatura inválida, sem assinatura ou sem o segredo da clínica é recusado com 401 e não grava nada.
 - Um pagamento devolvido no Mercado Pago estorna o pagamento e reabre a conta.
 - Quem não lê a conta de pagamento não vê o painel; quem só lê não gera nem cancela.
+- A consulta marcada no portal numa agenda com pagamento antecipado só é confirmada depois do pagamento; sem pagamento no prazo, ela, a conta e o link são cancelados; cancelada antes, a conta e o link também.
 - O CI nunca chama o Mercado Pago: os testes usam o `outbound_double` do núcleo.

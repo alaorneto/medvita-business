@@ -5,12 +5,12 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.34.0,<0.35.0"
+    "skeleton": ">=0.35.0,<0.36.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.22.0,<0.23.0",
-    "io.medvita.records": ">=0.22.0,<0.23.0"
+    "io.medvita.patients": ">=0.24.0,<0.25.0",
+    "io.medvita.records": ">=0.24.0,<0.25.0"
   },
   "description": "Receita estruturada a partir do prontuário: medicamentos do catálogo da Anvisa ou digitados, posologia, quantidade e via, emitida como documento do prontuário e assinada com ICP-Brasil pela Assinatura digital.",
   "files": [],
@@ -27,7 +27,7 @@
       "med_prescription"
     ],
     "leaves": [
-      "0008_record_infrastructure"
+      "0010_record_infrastructure"
     ]
   },
   "name": "Prescrição",
@@ -64,7 +64,16 @@
     "default_enabled": false,
     "documentation_root": "docs",
     "model_ui": [],
-    "navigation": [],
+    "navigation": [
+      {
+        "action": "update",
+        "label": "Renovações de receita",
+        "subject": "Atendimento",
+        "table_key": "med_prescription.prescriptionpad",
+        "url_name": "med_prescription:renewals"
+      }
+    ],
+    "portal_urls": "applications.med_prescription.portal_urls",
     "public_links": [
       {
         "label": "Baixar a receita",

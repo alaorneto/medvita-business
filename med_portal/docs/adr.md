@@ -67,3 +67,46 @@ O paciente não é membro da organização, e o Portal do paciente (#44) é o pr
 - **Para as próximas issues:** todo método do portal parte do resolver desta app, e nenhuma rota recebe o `sysid` de um paciente sem conferir a ligação.
 - **Para a cobrança:** cada pessoa admitida conta em `external_people` no aceite.
 - **A rever** se o núcleo passar a verificar telefone, ou se a suíte quiser mais de uma app admitindo pacientes no portal.
+
+## 2. O convite pelo telefone do cadastro (#191)
+
+Situação: **aceita** em 21/12/2026.
+
+### Context
+
+O ADR 1 convidava só pelo e-mail, porque o aceite do núcleo só conferia e-mail. Muitos pacientes só têm telefone com WhatsApp. O Skeleton v0.35.0 convida também pelo número (alaorneto/skeleton#1422): confirma o número com um código de 6 dígitos e deixa a entrega para um canal que a app declara.
+
+### Decision
+
+- O convite pelo telefone usa só o número do cadastro (paciente ou responsável), convertido para E.164; a recepção nunca digita um número.
+- A entrega é do app Mensagens, pelo WhatsApp da clínica (`MessagesService.send_access`), descoberto pelo registro público de serviços, como na pré-consulta. Sem o Mensagens ativo, o convite pelo WhatsApp é recusado.
+- O canal roda depois do commit no contexto de sistema da clínica (Skeleton v0.35.0), para chegar ao número e ao token da clínica e medir o consumo.
+- Só a mensagem do Mensagens fica registrada, sem número, link nem código; a ligação guarda o canal.
+- O envio segue o consentimento de contato do paciente, como os outros avisos.
+
+### Consequences
+
+- Um paciente sem e-mail entra no portal pelo WhatsApp e confirma que o número é dele.
+- Cada convite e cada código custam uma mensagem de utilidade do WhatsApp da clínica.
+- Fica fora: SMS (nenhum provedor declarado) e o convite por um número fora do cadastro.
+
+## 3. A inscrição do paciente já cadastrado (#192)
+
+Situação: **aceita** em 21/12/2026.
+
+### Context
+
+O ADR 1 só admitia por convite. O Skeleton v0.35.0 abre a inscrição de uma app (alaorneto/skeleton#1423): a pessoa prova o e-mail, informa o que a app pede, e o reconhecedor da app diz qual registro ela é.
+
+### Decision
+
+- A clínica liga a inscrição em **Pessoas externas**; desligada por padrão.
+- O reconhecimento pede duas coisas: o e-mail verificado da conta, igual ao do cadastro, e a data de nascimento. O Medvita Core compara (`recognize_portal_patient`), porque a app não lê o cadastro.
+- Só um paciente vivo, ativo e maior de idade, sem acesso ativo, é reconhecido. O menor entra pelo convite do representante legal; dois pacientes com o mesmo e-mail e a mesma data não são reconhecidos.
+- Toda recusa é a resposta neutra do núcleo, que não diz se o paciente existe; os limites de tentativa são os do núcleo.
+
+### Consequences
+
+- O paciente com e-mail no cadastro entra sem pedir convite.
+- Quem conhece o e-mail e a data de nascimento de alguém não entra sem a caixa de e-mail dessa pessoa.
+- Fica fora: cadastrar paciente novo pela inscrição e a inscrição do responsável.

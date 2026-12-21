@@ -105,8 +105,8 @@ def catalog_option(rx, query: str):
         return PrescriptionService().search_medications(actor=doctor, query=query)
 
 
-def issued(rx, *items) -> Any:
-    info = rx.fill(rx.start(), *items)
+def issued(rx, *items, key: str = "rx") -> Any:
+    info = rx.fill(rx.start(key), *items)
     service = PrescriptionService()
     with rx.doctor() as doctor:
         review = service.review_prescription(

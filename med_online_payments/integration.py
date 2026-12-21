@@ -10,6 +10,7 @@ from django.utils.translation import gettext, gettext_lazy
 APP_LABEL = "med_online_payments"
 # The states of a payment link in the base's five tones; "expired" is an open link past its validity.
 LINK_STATUS = "med_online_payments.link"
+PREPAYMENT_STATUS = "med_online_payments.prepayment"
 
 
 def setup_done(*, actor: Any) -> bool:
@@ -91,6 +92,15 @@ def contributions() -> tuple[Any, ...]:
             context=charge_panel,
             template="med_online_payments/_charge_panel.html",
         ),
+        SlotContribution(
+            slot="med_portal.home_panels",
+            name="med_online_payments.prepayments",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Pagamento antecipado"),
+            order=5,
+            context=portal_panel,
+            template="med_online_payments/portal_panel.html",
+        ),
     )
 
 
@@ -124,6 +134,47 @@ def register_jobs() -> None:
     register_inbound_webhook(f"{APP_LABEL}.{payments.WEBHOOK_CODE}", WebhookVerifier(), payments.NOTICE_JOB)
 
 
+def register_prepayments() -> None:
+    """The prepayment of the online booking (#49): the charge origin, the agenda's consumers and the deadline job."""
+    from applications.med_finance.service_api import ChargeOrigin, register_charge_origin
+    from skeleton.events.registry import register_consumer
+    from skeleton.jobs.registry import JobType, register_job_type
+
+    from . import prepayments
+
+    register_charge_origin(ChargeOrigin(APP_LABEL, gettext_lazy("Pagamento antecipado do agendamento online")))
+    register_consumer(
+        "med_scheduling.appointment_booked",
+        "med_online_payments.prepay_on_booked",
+        prepayments.on_appointment_booked,
+        owner_app=APP_LABEL,
+    )
+    register_consumer(
+        "med_scheduling.appointment_cancelled",
+        "med_online_payments.prepay_on_cancelled",
+        prepayments.on_appointment_cancelled,
+        owner_app=APP_LABEL,
+    )
+    register_job_type(
+        JobType(
+            code=prepayments.DEADLINE_JOB,
+            handler=prepayments.deadline_job,
+            payload_schema={"prepayment_id": "uuid"},
+            run_as="system",
+            owner_app=APP_LABEL,
+            queue="default",
+        )
+    )
+
+
+def portal_panel(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
+    """Panel "Pagamento antecipado" of the portal's home (#49): the appointments waiting for the payment."""
+    from .service_api import OnlinePaymentsService
+
+    rows = OnlinePaymentsService().portal_prepayments(actor=actor)
+    return {"prepayments": rows} if rows else None
+
+
 def register_all() -> None:
     """Called in ``ready()``: the jobs, the webhook, the setup step and the charge's panel."""
     from applications.med_patients.service_api import SetupStep, register_setup_step
@@ -131,6 +182,17 @@ def register_all() -> None:
     from skeleton.web.vocabulary import register_status
 
     register_jobs()
+    register_prepayments()
+    register_status(
+        PREPAYMENT_STATUS,
+        {
+            "waiting": (gettext_lazy("Aguardando pagamento"), "brand"),
+            "paid": (gettext_lazy("Pago"), "success"),
+            "expired": (gettext_lazy("Prazo vencido"), "warning"),
+            "cancelled": (gettext_lazy("Cancelado"), "neutral"),
+            "failed": (gettext_lazy("Não gerado"), "danger"),
+        },
+    )
     register_status(
         LINK_STATUS,
         {

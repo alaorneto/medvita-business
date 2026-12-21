@@ -24,6 +24,11 @@
 | `save_favorite(*, actor, name, items, idempotency_key) -> FavoriteInfo` | Salva os itens como favorito (um item) ou protocolo (vários), sem dado do paciente (#134) |
 | `retire_favorite(*, actor, favorite_id, expected_revision) -> FavoriteInfo` | Arquiva um favorito do ator (#134) |
 | `apply_favorite(*, actor, prescription_id, favorite_id, expected_revision) -> PrescriptionInfo` | Soma os itens do favorito aos do rascunho, sem repetir (#134) |
+| `portal_renewables(*, actor) -> tuple[RenewableInfo, ...]` | No portal (`allow_external`, #131): as receitas comuns do último ano dos pacientes da pessoa, com a resposta do último pedido |
+| `request_renewal(*, actor, prescription_id, note="") -> RenewableInfo` | No portal (`allow_external`, #131): pede a renovação ao autor; um pedido pendente é devolvido como está |
+| `renewal_requests(*, actor) -> tuple[RenewalInfo, ...]` | Os pedidos pendentes das receitas do ator (#131) |
+| `approve_renewal(*, actor, request_id, expected_revision) -> PrescriptionInfo` | Abre o rascunho com os itens da receita de origem; só o autor (#131) |
+| `refuse_renewal(*, actor, request_id, reason, expected_revision) -> RenewalInfo` | Recusa com o motivo que a pessoa lê no portal; só o autor (#131) |
 
 `DOCUMENT_KIND` (`"med_prescription.prescription"`) é o `kind` do documento clínico da receita, o que o `med_records.document_issued` publica.
 
@@ -43,10 +48,12 @@
 | `ControlledMatch` | `substance`, `list_code`, `rule`, `note` |
 | `DuplicateAlert` | `number`, `medication_id`, `name`, `dose`, `route`, `frequency`: o item que cita um medicamento em uso do prontuário (#103), só informativo |
 | `PrescriptionReview` | `prescription`, `allergy_ids` |
+| `RenewableInfo` | `prescription_id`, `patient_id`, `patient_name`, `issued_at`, `medications`, `request_id`, `request_status`, `refusal` (#131) |
+| `RenewalInfo` | `sysid`, `source_id`, `chart_id`, `patient_id`, `patient_name`, `medications`, `note`, `status`, `created_at`, `renewal_id`, `revision` (#131) |
 
 ## Erros
 
-`NotFound` para receituário, receita ou prontuário ilegível (e para o rascunho de outra pessoa); `Forbidden` para quem não prescreve, não escreve no prontuário ou não é o autor; `InvalidInput` com os campos `items.<n>.<campo>` ou `items` (receita sem item); `Conflict` com `issued`, `stale_revision`, `allergy`, `professional_required`, `already_set_up`, `not_issued`, `pdf_pending` e `link_unavailable` (#104), e, na receita de controle especial (#101), `notification_required`, `proscribed`, `address_required` e `limit_unconfirmed`. As mensagens citam o número do item, nunca a substância. `InvalidInput` também traz `items` (receita longa demais), `items.<n>.quantity` (quantidade sem extenso), `justification` (mais de três substâncias da C1 sem ela, ou mais de 500 caracteres) e `kind`.
+`NotFound` para receituário, receita ou prontuário ilegível (e para o rascunho de outra pessoa); `Forbidden` para quem não prescreve, não escreve no prontuário ou não é o autor; `InvalidInput` com os campos `items.<n>.<campo>` ou `items` (receita sem item); `Conflict` com `issued`, `stale_revision`, `allergy`, `professional_required`, `already_set_up`, `not_issued`, `pdf_pending` e `link_unavailable` (#104), `renewal_decided` (#131), e, na receita de controle especial (#101), `notification_required`, `proscribed`, `address_required` e `limit_unconfirmed`. As mensagens citam o número do item, nunca a substância. `InvalidInput` também traz `items` (receita longa demais), `items.<n>.quantity` (quantidade sem extenso), `justification` (mais de três substâncias da C1 sem ela, ou mais de 500 caracteres) e `kind`.
 
 ## Pontos de extensão usados
 
@@ -57,8 +64,12 @@
 - **Pacientes:** `contact_for` com `med_patients.contact` e `clinic_timezone` (#104).
 - **Núcleo (#104):** `PublicLinkService` (`issue`, `attach_document`, `revoke`) e `register_public_link("med_prescription.download")`; `DocumentService().get` para achar o PDF derivado (assinado); `MailService().send`.
 
-A app ainda não publica eventos nem oferece registries.
+- **Portal do paciente (#131):** o encaixe `med_portal.home_panels` (`med_prescription.renewals`, ordem 30), por nome, sem dependência; `PatientService.portal_patients` e `ExternalAccessService.me`; as páginas em `runtime.portal_urls`.
+- **Eventos e avisos (#131):** publica `med_prescription.renewal_requested` (campo `source`), consumido pela própria app (`med_prescription.notify_renewal`) para o aviso `med_prescription.renewal_requested` ao autor.
+
+A app não oferece registries.
 
 ## Histórico de versões
 
 - 0.1.0: primeira versão (epic #99).
+- 0.4.0: a renovação pelo portal do paciente (#131): `portal_renewables`, `request_renewal`, `renewal_requests`, `approve_renewal`, `refuse_renewal`, `RenewableInfo` e `RenewalInfo`, e o evento `med_prescription.renewal_requested`.

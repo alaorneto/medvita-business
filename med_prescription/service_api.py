@@ -40,7 +40,14 @@ from skeleton.service_api import (
 
 from . import favorites as favorite_rules
 from . import services
-from .models import ControlledSubstance, MedicationProduct, Prescription, PrescriptionFavorite, PrescriptionPad
+from .models import (
+    ControlledSubstance,
+    MedicationProduct,
+    Prescription,
+    PrescriptionFavorite,
+    PrescriptionPad,
+    RenewalRequest,
+)
 
 APP_LABEL = "med_prescription"
 PAD_TABLE = "med_prescription.prescriptionpad"
@@ -61,6 +68,8 @@ __all__ = [
     "PrescriptionItem",
     "PrescriptionReview",
     "PrescriptionService",
+    "RenewableInfo",
+    "RenewalInfo",
     "SharedLink",
     "SharingInfo",
 ]
@@ -231,6 +240,41 @@ class PrescriptionInfo:
     duplicates: tuple[DuplicateAlert, ...] = ()
     # The patient's link (#104), for an issued prescription only.
     sharing: SharingInfo | None = None
+
+
+@dataclass(frozen=True)
+class RenewableInfo:
+    """An issued prescription the person may ask to renew in the portal (#131), with the last request.
+
+    ``medications`` are the names of the items (health data of the patient, shown only to who acts
+    for them). ``request_status`` is empty with no request yet; ``refusal`` is the author's reason.
+    """
+
+    prescription_id: UUID
+    patient_id: UUID
+    patient_name: str
+    issued_at: datetime
+    medications: tuple[str, ...]
+    request_id: UUID | None
+    request_status: str
+    refusal: str
+
+
+@dataclass(frozen=True)
+class RenewalInfo:
+    """A renewal request in the author's queue (#131): the source prescription, the patient and the note."""
+
+    sysid: UUID
+    source_id: UUID
+    chart_id: UUID
+    patient_id: UUID
+    patient_name: str
+    medications: tuple[str, ...]
+    note: str
+    status: str
+    created_at: datetime
+    renewal_id: UUID | None
+    revision: int
 
 
 @dataclass(frozen=True)
@@ -498,6 +542,97 @@ def _info(actor: Any, pad: PrescriptionPad, row: Prescription, chart: Any) -> Pr
         duplicates=_duplicates(actor, row) if writable else (),
         sharing=_sharing(row),
     )
+
+
+# The issued prescriptions the portal offers to renew (#131): common ones of the last year, at most this many.
+RENEWABLE_DAYS = 365
+RENEWABLES = 20
+RENEWAL_NOTE_LIMIT = 300
+REFUSAL_LIMIT = 200
+RENEWAL_EVENT = "med_prescription.renewal_requested"
+RENEWAL_TABLE = "med_prescription.renewalrequest"
+
+
+def _medications(row: Prescription) -> tuple[str, ...]:
+    return tuple(item.get("medication", "") for item in row.items or () if item.get("medication"))
+
+
+def _renewables(actor: Any, *, only: UUID | None = None) -> list[tuple[Prescription, Any]]:
+    """The common prescriptions issued in the last year to the patients the person acts for, newest first.
+
+    A prescription with an item of a controlled list is never offered (#131: out of scope).
+    """
+    from django.utils import timezone
+
+    from applications.med_patients.service_api import PatientService
+    from skeleton.tenancy.context import current_context
+
+    if not current_context().external:
+        raise Forbidden()
+    patients = {item.sysid: item for item in PatientService().portal_patients(actor=actor, scope="act")}
+    if not patients:
+        return []
+    rows = Prescription.objects.filter(
+        patient_id__in=tuple(patients),
+        status=Prescription.Status.ISSUED,
+        kind=Prescription.Kind.COMMON,
+        issued_at__gte=timezone.now() - timedelta(days=RENEWABLE_DAYS),
+    )
+    if only is not None:
+        rows = rows.filter(pk=only)
+    found = []
+    for row in rows.order_by("-issued_at", "sysid")[:RENEWABLES]:
+        if _kind(row, _controls(row.items or [])) == Prescription.Kind.COMMON:
+            found.append((row, patients[row.patient_id]))
+    return found
+
+
+def _renewable_info(row: Prescription, patient: Any, request: RenewalRequest | None) -> RenewableInfo:
+    return RenewableInfo(
+        prescription_id=row.pk,
+        patient_id=row.patient_id,
+        patient_name=patient.display_name,
+        issued_at=row.issued_at,
+        medications=_medications(row),
+        request_id=request.pk if request else None,
+        request_status=request.status if request else "",
+        refusal=request.refusal if request else "",
+    )
+
+
+def _renewal_info(row: RenewalRequest, patient_name: str) -> RenewalInfo:
+    return RenewalInfo(
+        sysid=row.pk,
+        source_id=row.source_id,
+        chart_id=row.source.chart_id,
+        patient_id=row.patient_id,
+        patient_name=patient_name,
+        medications=_medications(row.source),
+        note=row.note,
+        status=row.status,
+        created_at=row.created_at,
+        renewal_id=row.renewal_id,
+        revision=row.revision,
+    )
+
+
+def _pending_renewal(actor: Any, request_id: Any, expected_revision: Any) -> RenewalRequest:
+    """A pending request of the actor's own prescription, locked; anyone else's is NotFound."""
+    revision = _revision(expected_revision)
+    pad = _pad(actor, write=True)
+    row = (
+        RenewalRequest.objects.select_for_update()
+        .select_related("source")
+        .filter(pk=as_uuid(request_id, field="request_id"), pad=pad, author=actor.pk)
+        .first()
+    )
+    if row is None:
+        raise NotFound()
+    if row.status != RenewalRequest.Status.PENDING:
+        raise Conflict("renewal_decided", gettext("O pedido já foi respondido."))
+    if row.revision != revision:
+        raise Conflict("stale_revision", gettext("O pedido mudou desde que a página abriu."))
+    return row
 
 
 def _record_read(actor: Any, row: Prescription) -> None:
@@ -1164,3 +1299,131 @@ class PrescriptionService(ServiceAPI):
         return self.update_prescription(
             actor=actor, prescription_id=row.pk, items=tuple(merged), expected_revision=expected_revision
         )
+
+    # ---------------------------------------------------------------- renewal from the portal (#131)
+
+    @service_method(read_only=True, since="0.4.0", allow_external=True)
+    def portal_renewables(self, *, actor: Any) -> tuple[RenewableInfo, ...]:
+        """In the portal: the common prescriptions issued in the last year to the person's patients, with the last request.
+
+        Newest first, at most 20. A prescription of special control is never listed.
+        Autorização: só no portal, pelo vínculo do paciente (``PatientService.portal_patients``).
+        Erros: Forbidden fora do portal; NotFound sem acesso externo ativo.
+        Efeitos: nenhum.
+        """
+        found = _renewables(actor)
+        latest: dict[UUID, RenewalRequest] = {}
+        for request in RenewalRequest.objects.filter(source_id__in=[row.pk for row, _ in found]).order_by(
+            "-created_at", "sysid"
+        ):
+            latest.setdefault(request.source_id, request)
+        return tuple(_renewable_info(row, patient, latest.get(row.pk)) for row, patient in found)
+
+    @service_method(read_only=False, since="0.4.0", allow_external=True)
+    def request_renewal(self, *, actor: Any, prescription_id: UUID, note: str = "") -> RenewableInfo:
+        """In the portal: ask the author to renew a listed prescription; a pending request is returned as it is.
+
+        ``note`` (até 300 caracteres) é o que a pessoa quer dizer ao médico.
+        Autorização: só no portal, pelo vínculo do paciente.
+        Erros: Forbidden fora do portal; NotFound para receita fora da lista; InvalidInput para nota longa.
+        Efeitos: grava o pedido para o autor e publica ``med_prescription.renewal_requested``, que o avisa.
+        """
+        from skeleton.service_api.events import EventService
+        from skeleton.service_api.external import ExternalAccessService
+
+        if not isinstance(note, str) or len(note) > RENEWAL_NOTE_LIMIT or "\x00" in note:
+            raise InvalidInput({"note": [gettext("Escreva até 300 caracteres.")]})
+        found = _renewables(actor, only=as_uuid(prescription_id, field="prescription_id"))
+        if not found:
+            raise NotFound()
+        source, patient = found[0]
+        row = (
+            RenewalRequest.objects.select_for_update()
+            .filter(source=source, status=RenewalRequest.Status.PENDING)
+            .first()
+        )
+        if row is None:
+            access = ExternalAccessService().me(actor=actor)
+            row = RenewalRequest(
+                organization_id=source.organization_id,
+                pad_id=source.pad_id,
+                source=source,
+                patient_id=source.patient_id,
+                author=source.author,
+                person=actor.pk,
+                access=access.sysid,
+                note=note.strip(),
+            )
+            row.save()
+            EventService().publish(
+                actor=actor, event_type=RENEWAL_EVENT, record_id=row.pk, data=(("source", str(source.pk)),)
+            )
+        return _renewable_info(source, patient, row)
+
+    @service_method(read_only=True, since="0.4.0")
+    def renewal_requests(self, *, actor: Any) -> tuple[RenewalInfo, ...]:
+        """The pending renewal requests of the actor's own prescriptions, oldest first (at most 50).
+
+        Autorização: alteração no receituário; só os pedidos das receitas que o ator emitiu.
+        Erros: NotFound para receituário ilegível; Forbidden para quem não prescreve.
+        Efeitos: nenhum (os itens só vão para a trilha quando a receita é aberta).
+        """
+        from applications.med_patients.service_api import PatientService
+
+        pad = _pad(actor, write=True)
+        rows = list(
+            RenewalRequest.objects.select_related("source")
+            .filter(pad=pad, author=actor.pk, status=RenewalRequest.Status.PENDING)
+            .order_by("created_at", "sysid")[:50]
+        )
+        names: dict[UUID, str] = {}
+        for row in rows:
+            if row.patient_id not in names:
+                try:
+                    names[row.patient_id] = (
+                        PatientService().summary(actor=actor, patient_id=row.patient_id).display_name
+                    )
+                except NotFound:
+                    names[row.patient_id] = ""
+        return tuple(_renewal_info(row, names[row.patient_id]) for row in rows)
+
+    @service_method(read_only=False, since="0.4.0")
+    def approve_renewal(self, *, actor: Any, request_id: UUID, expected_revision: int) -> PrescriptionInfo:
+        """Approve a renewal request: a new draft of the same chart, with the items of the source prescription.
+
+        O médico confere e emite a receita nova pelo fluxo normal (revisão, emissão e assinatura).
+        Aprovar de novo o mesmo pedido não acontece: ele deixa a fila.
+        Autorização: só o autor da receita, que prescreve e escreve no prontuário.
+        Erros: NotFound; Forbidden; Conflict("renewal_decided", "stale_revision").
+        Efeitos: cria o rascunho e grava a aprovação, com a receita nova.
+        """
+        from django.utils import timezone
+
+        row = _pending_renewal(actor, request_id, expected_revision)
+        draft = self.start_prescription(actor=actor, chart_id=row.source.chart_id, idempotency_key=f"renewal-{row.pk}")
+        items = tuple(dict(item) for item in row.source.items or ())
+        renewed = self.update_prescription(
+            actor=actor, prescription_id=draft.header.sysid, items=items, expected_revision=draft.revision
+        )
+        row.status, row.decided_by, row.decided_at = RenewalRequest.Status.APPROVED, actor.pk, timezone.now()
+        row.renewal_id = renewed.header.sysid
+        row.save()
+        return renewed
+
+    @service_method(read_only=False, since="0.4.0")
+    def refuse_renewal(self, *, actor: Any, request_id: UUID, reason: str, expected_revision: int) -> RenewalInfo:
+        """Refuse a renewal request with the reason the person reads in the portal (até 200 caracteres).
+
+        Autorização: só o autor da receita.
+        Erros: NotFound; Forbidden; InvalidInput sem motivo; Conflict("renewal_decided", "stale_revision").
+        Efeitos: grava a recusa e o motivo.
+        """
+        from django.utils import timezone
+
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > REFUSAL_LIMIT:
+            raise InvalidInput({"reason": [gettext("Escreva o motivo (até 200 caracteres).")]})
+        row = _pending_renewal(actor, request_id, expected_revision)
+        row.status, row.decided_by, row.decided_at = RenewalRequest.Status.REFUSED, actor.pk, timezone.now()
+        row.refusal = reason.strip()
+        row.save()
+        return _renewal_info(row, "")

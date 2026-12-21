@@ -127,10 +127,27 @@ def clinical_visible(*, actor, patient_id, **kwargs):
     return any(row.answered_at for row in IntakeService().patient_requests(actor=actor, patient_id=patient_id))
 
 
+def portal_panel(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
+    """Panel "Pré-consultas pendentes" of the portal's home (#47): the forms the person has to answer."""
+    from .service_api import IntakeService
+
+    rows = IntakeService().portal_requests(actor=actor)
+    return {"requests": rows} if rows else None
+
+
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
     return (
+        SlotContribution(
+            slot="med_portal.home_panels",
+            name="med_intake.pending",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Pré-consultas pendentes"),
+            context=portal_panel,
+            template="med_intake/portal_panel.html",
+            order=20,
+        ),
         SlotContribution(
             slot="med_patients.notices",
             name="med_intake.review",
@@ -254,6 +271,12 @@ def register_requests() -> None:
         "med_scheduling.appointment_cancelled",
         "med_intake.cancel_on_cancelled",
         requesting.on_appointment_cancelled,
+        owner_app=APP_LABEL,
+    )
+    register_consumer(
+        ANSWERED_EVENT,
+        "med_intake.revoke_on_answered",
+        requesting.on_form_answered,
         owner_app=APP_LABEL,
     )
     register_consumer(

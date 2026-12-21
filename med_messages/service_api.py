@@ -236,10 +236,17 @@ def rule_info(row: ReminderRule) -> ReminderRuleInfo:
 
 @dataclass(frozen=True, slots=True)
 class LinkMessage:
+    """A kind of message with a link (or, with ``placeholder="codigo"``, a one-time code) of another app.
+
+    The app declares it in ``link_messages`` of its service (a tuple of these fields, in order). A
+    kind with a code (#191) goes only by ``send_access``, to the number the app gives.
+    """
+
     code: str
     label: str
     default_template: str
     purpose: str
+    placeholder: str = "link"
 
 
 _LINKS: dict[str, LinkMessage] = {}
@@ -289,7 +296,15 @@ def _register(message, caller):
     ):
         raise ValueError("Invalid link message")
     markers = services.template_fields(message.default_template)
-    if len(message.default_template) > 1000 or "link" not in markers or "descadastro" in markers:
+    if message.placeholder not in ("link", "codigo"):
+        raise ValueError("Invalid link placeholder")
+    if (
+        len(message.default_template) > 1000
+        or message.placeholder not in markers
+        or "descadastro" in markers
+        or services.kind_error(message.code, markers)
+        or (message.placeholder == "codigo" and set(markers) != {"codigo"})
+    ):
         raise ValueError("Invalid link template")
     _LINKS[message.code] = message
     return message
@@ -392,8 +407,13 @@ def _fill_template(row: MessageTemplate, *, name: object, body: object, whatsapp
             )
             errors["body"] = [text]
         else:
-            if row.kind in _LINKS and "link" not in fields:
+            placeholder = _LINKS[row.kind].placeholder if row.kind in _LINKS else ""
+            if placeholder == "link" and "link" not in fields:
                 errors["body"] = [gettext("Inclua o marcador {link}.")]
+            elif placeholder == "codigo" and set(fields) != {"codigo"}:
+                errors["body"] = [gettext("Use só o marcador {codigo}: o código de acesso vai sozinho.")]
+            elif placeholder != "codigo" and "codigo" in fields:
+                errors["body"] = [gettext("O marcador {codigo} é só da mensagem do código de acesso.")]
             problem = services.kind_error(row.kind, fields)
             if problem:
                 errors["body"] = [
@@ -408,6 +428,7 @@ def _fill_template(row: MessageTemplate, *, name: object, body: object, whatsapp
                             "O aviso da clínica leva só {aviso}, o texto que o outro aplicativo pede."
                         ),
                         "notice_outside": gettext("{aviso} é só do aviso da clínica."),
+                        "code_fields": gettext("O código de acesso vai sozinho: use só {codigo}."),
                     }[problem]
                 ]
     if not isinstance(whatsapp_template, str) or not _WHATSAPP_TEMPLATE.match(whatsapp_template):
@@ -632,6 +653,118 @@ class MessagesService(ServiceAPI):
             else:
                 reminders.send(row.pk, link_values=values)
                 row.refresh_from_db()
+        return message_info(row)
+
+    @service_method(read_only=False, since="0.4.0", allow_system=True)
+    def send_access(
+        self,
+        *,
+        actor: Any,
+        patient_id: UUID,
+        kind: str,
+        phone: str,
+        expires_at: datetime,
+        source_ref: UUID,
+        idempotency_key: str,
+        link: str = "",
+        code: str = "",
+    ) -> MessageInfo:
+        """Send by WhatsApp the link or the one-time code of a portal invitation by phone (#191), now.
+
+        For the phone channel of the app that invites (the core calls it after the commit, in the
+        organization's system context). ``phone`` is the registry's number the app chose, in E.164;
+        the number, the link and the code live only in this call: the message's row keeps none of
+        them. The consent is the patient's for the kind's purpose; the consumption is the WhatsApp
+        meter's. A failure of the provider is not retried here: the person asks for another code.
+        Autorização: sistema, tipo da app chamadora ativa.
+        Erros: Forbidden; InvalidInput para número fora do E.164, link inseguro, código que não tem
+        6 dígitos ou o marcador errado do tipo; Conflict sem central.
+        Efeitos: a mensagem (sem contato nem texto), o consumo e o envio pelo provedor.
+        """
+        from django.utils import timezone
+
+        from . import reminders
+        from .backends import backend_for
+        from .backends.base import OutgoingMessage
+
+        _system_only(actor)
+        if not isinstance(kind, str) or kind not in _active_links() or _link_owner() != kind.split(".")[0]:
+            raise Forbidden()
+        spec = _LINKS[kind]
+        patient = as_uuid(patient_id, field="patient_id")
+        source = as_uuid(source_ref, field="source_ref")
+        if not isinstance(phone, str) or not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
+            raise InvalidInput({"phone": [gettext("Informe o telefone no formato internacional.")]})
+        value = link if spec.placeholder == "link" else code
+        if spec.placeholder == "codigo":
+            valid = bool(not link and isinstance(code, str) and re.fullmatch(r"[0-9]{6}", code))
+        else:
+            valid = bool(not code and isinstance(link, str) and link.startswith("https://") and " " not in link)
+        if not valid or not isinstance(expires_at, datetime) or timezone.is_naive(expires_at):
+            raise InvalidInput({spec.placeholder: [gettext("Informe o link ou o código do convite.")]})
+        center = MessageCenter.objects.select_for_update().first()
+        if not center:
+            raise Conflict("not_set_up")
+        key = str(uuid.uuid5(center.pk, kind + ":" + _key(idempotency_key)))
+        existing = Message.objects.filter(idempotency_key=key).first()
+        if existing:
+            if existing.patient_id != patient or existing.subject_id != source or existing.kind != kind:
+                raise Conflict("idempotency_mismatch")
+            return message_info(existing)
+        template = MessageTemplate.objects.filter(center=center, kind=kind).first()
+        if template is None:
+            template = _link_template(center, kind)
+            template.save()
+        contact = _contact(patient, spec.purpose)
+        status, _channel, reason = services.decision(contact)
+        row = Message(
+            sysid=uuid.uuid5(center.pk, key),
+            organization_id=center.organization_id,
+            center=center,
+            patient_id=patient,
+            kind=kind,
+            purpose=spec.purpose,
+            channel="whatsapp",
+            status=status,
+            reason=reason,
+            subject_id=source,
+            idempotency_key=key,
+            template=template,
+        )
+        row.save()
+        if status != Message.Status.QUEUED:
+            return message_info(row)
+        if expires_at <= timezone.now():
+            reminders._close(row, Message.Status.CANCELLED, "access_expired", counted=False)
+            return message_info(row)
+        backend = backend_for("whatsapp")
+        if backend is None:
+            reminders._close(row, Message.Status.BLOCKED, "channel_unavailable", counted=False)
+            return message_info(row)
+        if not reminders._count(row):
+            reminders._close(row, Message.Status.BLOCKED, "quota_exceeded", counted=False)
+            return message_info(row)
+        text, variables = services.render(template.body, {spec.placeholder: value})
+        result = backend.send(
+            message=OutgoingMessage(
+                message_id=row.pk,
+                channel="whatsapp",
+                to=phone,
+                template=template.whatsapp_template,
+                variables=variables,
+                text=text,
+                subject=template.name,
+            )
+        )
+        row.attempts = 1
+        if result.ok:
+            row.status, row.sent_at, row.provider_id = Message.Status.SENT, timezone.now(), result.provider_id
+            row.save(update_fields={"status", "sent_at", "provider_id", "attempts"})
+        else:
+            row.last_error = result.error if result.error in services.REASONS else "provider_error"
+            row.status, row.reason = Message.Status.FAILED, row.last_error
+            row.save(update_fields={"status", "reason", "attempts", "last_error"})
+            reminders._give_back(row)
         return message_info(row)
 
     @service_method(read_only=False, since="0.1.0", allow_system=True)

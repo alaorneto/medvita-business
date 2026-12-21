@@ -43,16 +43,16 @@ def expiry_link(user: Any, row: Any) -> str | None:
 
 
 def expiry_authorized(user: Any, notification: Any) -> bool:
-    """Re-checked at fan-out: the person still reads the vault (the recipient was named by the sweep)."""
-    from skeleton.service_api import NotFound
+    """Re-checked at fan-out: the person still reads the vault (the recipient was named by the sweep).
 
-    from .service_api import SignatureService
+    The fan-out runs in system context of the organization, where a service method with the
+    person as actor finds no vault (#199): the access policy is checked directly.
+    """
+    from skeleton.access.policies import authorized_queryset
 
-    try:
-        SignatureService().vault(actor=user)
-    except NotFound:
-        return False
-    return True
+    from .models import SignatureVault
+
+    return authorized_queryset(SignatureVault, user=user, action="read").exists()
 
 
 def register_jobs() -> None:

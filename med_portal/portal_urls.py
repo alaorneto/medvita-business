@@ -6,4 +6,12 @@ from . import portal_views
 
 urlpatterns = [
     path("", portal_views.home, name="home"),
+    path("marcar/", portal_views.booking, name="booking"),
+    path("marcar/<uuid:schedule_id>/<uuid:type_id>/", portal_views.slots, name="slots"),
+    path("recibos/", portal_views.receipts, name="receipts"),
+    path("recibos/<uuid:receipt_id>/", portal_views.receipt, name="receipt"),
+    path("documentos/", portal_views.documents, name="documents"),
+    path("documentos/<uuid:document_id>/<uuid:pdf_id>/", portal_views.document_download, name="document_download"),
+    path("acompanhantes/", portal_views.companions, name="companions"),
+    path("termos/<uuid:term_id>/<uuid:patient_id>/", portal_views.term, name="term"),
 ]

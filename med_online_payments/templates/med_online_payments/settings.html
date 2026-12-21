@@ -5,5 +5,9 @@
 {% if account.writable %}<form method="post" class="card max-w-xl">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ account.revision }}">{% include "skeleton/web/components/form-errors.html" %}{% include "med_online_payments/_fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar" %}</button></div></form>
 {% else %}<dl class="value-grid"><dt>{% translate "Validade do link" %}</dt><dd>{% blocktranslate count hours=account.link_hours %}{{ hours }} hora{% plural %}{{ hours }} horas{% endblocktranslate %}</dd><dt>{% translate "Parcelas no cartão" %}</dt><dd>{{ account.max_installments }}</dd></dl>{% endif %}
 </section>
+<section class="mb-8" aria-labelledby="prepay-heading"><h2 id="prepay-heading" class="mb-2">{% translate "Pagamento antecipado do agendamento online" %}</h2>
+{% if account.writable %}<form method="post" class="card max-w-xl">{% csrf_token %}<input type="hidden" name="form" value="prepayment"><input type="hidden" name="expected_revision" value="{{ account.revision }}">{% with form=prepayment %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar" %}</button></div></form>
+{% else %}<dl class="value-grid"><dt>{% translate "Agendas" %}</dt><dd>{% for value in account.prepaid_schedules %}{% for key, name in schedule_names.items %}{% if key == value %}{{ name }}{% endif %}{% endfor %}{% if not forloop.last %}, {% endif %}{% empty %}{% translate "Nenhuma" %}{% endfor %}</dd><dt>{% translate "Prazo para pagar" %}</dt><dd>{% blocktranslate count hours=account.prepay_hours %}{{ hours }} hora{% plural %}{{ hours }} horas{% endblocktranslate %}</dd></dl>{% endif %}
+</section>
 <section aria-labelledby="connect-heading" class="card max-w-3xl">{% include "med_online_payments/_connect.html" %}</section>
 {% endblock %}

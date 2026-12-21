@@ -48,6 +48,8 @@ __all__ = [
     "FormInfo",
     "IntakeService",
     "IssuedRequest",
+    "PortalIntake",
+    "PortalSubmission",
     "QuestionInfo",
     "QuestionInput",
     "RequestInfo",
@@ -175,6 +177,28 @@ class RequestInfo:
     cancelled_at: datetime | None
     created_at: datetime
     revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class PortalIntake:
+    """A form the patient has to answer, as the patient portal lists it (#47): never the answers nor the draft."""
+
+    sysid: UUID
+    patient_id: UUID
+    patient_name: str
+    form_name: str
+    appointment_starts_at: datetime
+    professional_name: str
+    deadline: datetime
+    started: bool
+
+
+@dataclass(frozen=True, slots=True)
+class PortalSubmission:
+    """The result of sending the answers in the portal (#47): sealed, or the section still missing an answer."""
+
+    answered: bool
+    missing_section: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1284,6 +1308,80 @@ class IntakeService(ServiceAPI):
         row.imports[str(head.sysid)] = {"by": str(actor.pk), "items": list(selected)}
         row.status = IntakeRequest.Status.RECORD_REVIEWED
         row.save()
+
+    @service_method(read_only=True, since="0.4.0", allow_external=True)
+    def portal_requests(self, *, actor: Any) -> tuple[PortalIntake, ...]:
+        """The forms the person has to answer in the portal (#47), the nearest deadline first, at most 20.
+
+        Only pending requests of the patients the portal links to the person, before the deadline and
+        of an appointment still to happen (scheduled, confirmed or arrived); an answered, cancelled,
+        blocked or expired one is not listed.
+        Autorização: só no portal, pelo vínculo do paciente (``PatientService.portal_patients``).
+        Erros: Forbidden fora do portal; NotFound sem acesso externo ativo.
+        Efeitos: nenhum.
+        """
+        rows = portal_rows(actor)
+        return tuple(
+            PortalIntake(
+                row.pk,
+                row.patient_id,
+                patients[row.patient_id].display_name,
+                row.version.name,
+                appointment.starts_at,
+                appointment.professional_name,
+                row.deadline,
+                bool(row.draft),
+            )
+            for row, appointment, patients in rows
+        )
+
+    @service_method(read_only=False, since="0.4.0", allow_external=True)
+    def submit_in_portal(self, *, actor: Any, request_id: UUID) -> PortalSubmission:
+        """Send the answers of a listed request in the portal (#47): sealed as by the link.
+
+        A required answer still missing answers with its section and seals nothing. The link of the
+        request is revoked by the consumer of ``med_intake.form_answered``.
+        Autorização: só no portal, pelo vínculo do paciente.
+        Erros: Forbidden fora do portal; NotFound para pedido que não está na lista do portal.
+        Efeitos: sela a resposta, fecha o pedido e publica ``med_intake.form_answered`` com a pessoa como ator.
+        """
+        from . import answering, public
+
+        found = next(iter(portal_rows(actor, lock=True, only=as_uuid(request_id, field="request_id"))), None)
+        if found is None:
+            raise NotFound()
+        row = found[0]
+        definition = spec.normalized(row.version.definition)
+        gap = public.seal_answers(row, definition, answering.answered(definition, row.draft or {}), actor=actor)
+        return PortalSubmission(gap is None, gap["key"] if gap else "")
+
+
+def portal_rows(actor: Any, *, lock: bool = False, only: UUID | None = None) -> list[tuple[Any, Any, dict]]:
+    """The pending requests of the portal's patients with their appointment still to happen, by deadline."""
+    from django.utils import timezone
+
+    from applications.med_patients.service_api import PatientService
+    from applications.med_scheduling.service_api import SchedulingService
+
+    patients = {item.sysid: item for item in PatientService().portal_patients(actor=actor, scope="act")}
+    if not patients:
+        return []
+    appointments = {
+        item.sysid: item
+        for item in SchedulingService().portal_appointments(actor=actor)
+        if item.status in requesting.SENDABLE
+    }
+    rows = IntakeRequest.objects.filter(
+        patient_id__in=patients,
+        appointment_id__in=appointments,
+        status=IntakeRequest.Status.PENDING,
+        deadline__gt=timezone.now(),
+    ).select_related("version")
+    if only is not None:
+        rows = rows.filter(pk=only)
+    if lock:
+        rows = rows.select_for_update(of=("self",))
+    return [(row, appointments[row.appointment_id], patients) for row in rows.order_by("deadline", "pk")[:20]]
 
 
 def request_info(row: IntakeRequest) -> RequestInfo:

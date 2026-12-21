@@ -29,6 +29,10 @@ class PaymentAccount(SecuredRecord):
     # How long a link stays open, and how many installments a card payment may have.
     link_hours = models.PositiveSmallIntegerField(default=48)
     max_installments = models.PositiveSmallIntegerField(default=1)
+    # The prepayment of the online booking (#49): the schedules (their ``sysid``) whose appointments
+    # booked in the portal are paid before they are confirmed, and the hours the patient has to pay.
+    prepaid_schedules = models.JSONField(default=list, blank=True)
+    prepay_hours = models.PositiveSmallIntegerField(default=24)
     immutable_fields = ("provider",)
 
     class Meta(SecuredRecord.Meta):
@@ -39,6 +43,9 @@ class PaymentAccount(SecuredRecord):
             models.CheckConstraint(
                 condition=Q(max_installments__gte=1, max_installments__lte=12),
                 name="med_online_payments_max_installments",
+            ),
+            models.CheckConstraint(
+                condition=Q(prepay_hours__gte=1, prepay_hours__lte=168), name="med_online_payments_prepay_hours"
             ),
         ]
         ordering = ("created_at", "sysid")
@@ -94,5 +101,46 @@ class PaymentLink(OrganizationRecord):
                 condition=~Q(provider_payment_id=""),
                 name="med_online_payments_one_link_per_payment",
             ),
+        ]
+        ordering = ("created_at", "sysid")
+
+
+class Prepayment(OrganizationRecord):
+    """The prepayment of an appointment booked in the portal (#49), from the booking to the payment.
+
+    Made by the consumer of ``appointment_booked`` for a schedule that asks it: the charge of the
+    appointment (``FinanceService.create_charge_by_origin``) and its link, open until ``deadline``
+    (the account's hours, never past the appointment). Paid, the app confirms the appointment for
+    the patient; past the deadline unpaid, it cancels the appointment, the charge and the link.
+    ``starts_at`` is the time booked: the confirmation is refused when it moved. ``reason`` is a
+    code (``no_price``, ``rescheduled``...), never a text. No personal data but the patient's id.
+    """
+
+    class Status(models.TextChoices):
+        WAITING = "waiting", gettext_lazy("Aguardando pagamento")
+        PAID = "paid", gettext_lazy("Pago")
+        EXPIRED = "expired", gettext_lazy("Prazo vencido")
+        CANCELLED = "cancelled", gettext_lazy("Cancelado")
+        FAILED = "failed", gettext_lazy("Não gerado")
+
+    account = models.ForeignKey(PaymentAccount, on_delete=models.PROTECT, related_name="+")
+    appointment_id = models.UUIDField()
+    patient_id = models.UUIDField()
+    starts_at = models.DateTimeField()
+    deadline = models.DateTimeField()
+    charge = models.ForeignKey("med_finance.Charge", on_delete=models.PROTECT, related_name="+", null=True, blank=True)
+    link = models.ForeignKey(PaymentLink, on_delete=models.PROTECT, related_name="+", null=True, blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.WAITING)
+    reason = models.CharField(max_length=40, blank=True)
+    immutable_fields = ("account_id", "appointment_id", "patient_id", "starts_at")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "appointment_id"), name="med_online_payments_one_prepayment"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=("organization", "patient_id", "status"), name="med_online_payments_prepay_pt"),
         ]
         ordering = ("created_at", "sysid")

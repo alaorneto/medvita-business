@@ -20,7 +20,7 @@ class MedPortalConfig(AppConfig):
         from skeleton.system.registry import TableSpec, register
 
         from .integration import register_all
-        from .models import Portal, PortalLink
+        from .models import Portal, PortalLink, PortalTerm, PortalTermAcceptance, PortalTermVersion
 
         register_app(AppManifest.from_json(Path(self.path) / "manifest.json", app_config=self))
         register(
@@ -50,6 +50,32 @@ class MedPortalConfig(AppConfig):
                     "revoked_at",
                 ),
                 access_parent="portal",
+            )
+        )
+        register(
+            TableSpec(
+                model=PortalTerm,
+                description=gettext_lazy("Os termos que o portal pede ao paciente para aceitar, um por finalidade."),
+                read_fields=("portal", "purpose", "title", "current_version", "is_active"),
+                access_parent="portal",
+            )
+        )
+        register(
+            TableSpec(
+                model=PortalTermVersion,
+                description=gettext_lazy("As versões do texto de cada termo, que nunca mudam."),
+                read_fields=("term", "number", "title", "digest"),
+                access_parent="term",
+            )
+        )
+        register(
+            TableSpec(
+                model=PortalTermAcceptance,
+                description=gettext_lazy(
+                    "A evidência de cada aceite no portal: a versão, o paciente, o acesso e a hora, sem e-mail."
+                ),
+                read_fields=("version", "patient", "access_id", "digest", "accepted_at", "consent_id"),
+                access_parent="version",
             )
         )
         register_all()

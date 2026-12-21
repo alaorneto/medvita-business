@@ -534,3 +534,53 @@ def favorite_list(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     except (NotFound, Forbidden):
         raise Http404 from None
     return render(request, "med_prescription/favorites.html", {"organization_id": organization_id, "favorites": rows})
+
+
+RENEWAL_CONFLICTS = {
+    "renewal_decided": gettext("O pedido já foi respondido."),
+    "stale_revision": gettext("O pedido mudou desde que a página abriu. Tente de novo."),
+}
+
+
+def renewals(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The author's queue of renewal requests from the portal (#131): approve opens the new draft, refuse tells why."""
+    service = _service()
+    if request.method == "POST":
+        try:
+            revision = int(request.POST.get("expected_revision", ""))
+        except ValueError:
+            revision = 0
+        request_id = request.POST.get("request_id", "")
+        try:
+            with transaction.atomic():
+                if request.POST.get("decision") == "approve":
+                    renewed = service.approve_renewal(
+                        actor=request.user, request_id=request_id, expected_revision=revision
+                    )
+                else:
+                    service.refuse_renewal(
+                        actor=request.user,
+                        request_id=request_id,
+                        reason=request.POST.get("reason", ""),
+                        expected_revision=revision,
+                    )
+                    renewed = None
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput:
+            messages.error(request, gettext("Escreva o motivo da recusa (até 200 caracteres)."))
+        except Conflict as conflict:
+            messages.error(request, RENEWAL_CONFLICTS.get(conflict.code, gettext("Não foi possível responder.")))
+        else:
+            if renewed is not None:
+                messages.success(request, gettext("Receita nova aberta com os itens da anterior. Confira e emita."))
+                return HttpResponseRedirect(
+                    reverse("med_prescription:edit", args=(organization_id, renewed.header.sysid))
+                )
+            messages.success(request, gettext("Pedido recusado. O paciente vê o motivo no portal."))
+        return HttpResponseRedirect(request.path)
+    try:
+        rows = service.renewal_requests(actor=request.user)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    return render(request, "med_prescription/renewals.html", {"organization_id": organization_id, "requests": rows})

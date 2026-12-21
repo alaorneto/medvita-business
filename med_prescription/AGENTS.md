@@ -12,7 +12,7 @@ A receita estruturada do prontuário: os itens, a busca no catálogo da Anvisa, 
 
 - **Global:** `MedicationProduct` e `ControlledSubstance`, escritas só por `load_medications` e `load_controlled_substances`.
 - **Contêiner:** `PrescriptionPad`.
-- **Derivadas:** `Prescription`, com os itens em `sensitive_fields`, e `PrescriptionFavorite` (#134), do médico que a salvou, sem dado de paciente.
+- **Derivadas:** `Prescription`, com os itens em `sensitive_fields`, e `PrescriptionFavorite` (#134), do médico que a salvou, sem dado de paciente. `RenewalRequest` (#131): o pedido de renovação feito no portal, com a mensagem em `sensitive_fields`; só o autor da receita responde.
 
 ## Invariantes
 
