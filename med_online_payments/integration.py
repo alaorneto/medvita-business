@@ -10,6 +10,8 @@ from django.utils.translation import gettext, gettext_lazy
 APP_LABEL = "med_online_payments"
 # The states of a payment link in the base's five tones; "expired" is an open link past its validity.
 LINK_STATUS = "med_online_payments.link"
+BANK_LINE_STATUS = "med_online_payments.bank_line"
+TERMINAL_STATUS = "med_online_payments.terminal"
 PREPAYMENT_STATUS = "med_online_payments.prepayment"
 
 
@@ -35,6 +37,12 @@ REASONS = {
         "Pago no Mercado Pago por uma forma que o caixa não registra: registre à mão."
     ),
     "refunded": gettext_lazy("Devolvido ao paciente no Mercado Pago."),
+    "terminal_busy": gettext_lazy("A maquininha já tem uma cobrança na fila. Conclua ou cancele no aparelho."),
+    "cannot_cancel": gettext_lazy("A maquininha já processa o pagamento: cancele no aparelho, se for o caso."),
+    "canceled_here": gettext_lazy("Cancelada antes de chegar à maquininha."),
+    "canceled_by_api": gettext_lazy("Cancelada pelo sistema."),
+    "canceled_on_terminal": gettext_lazy("Cancelada na maquininha."),
+    "expired": gettext_lazy("Ninguém pagou em 15 minutos."),
     "charged_back": gettext_lazy("Contestado no cartão do paciente."),
 }
 
@@ -48,20 +56,24 @@ def charge_panel(*, actor: Any, charge_id: UUID, request: Any = None) -> dict[st
     from applications.med_finance.service_api import FinanceService
     from skeleton.service_api import NotFound
 
-    from .models import PaymentLink
+    from .models import PaymentLink, TerminalCharge
     from .service_api import OnlinePaymentsService
 
     service = OnlinePaymentsService()
     try:
         account = service.account(actor=actor)
         links = service.links_for_charge(actor=actor, charge_id=charge_id)
+        on_terminal = service.terminal_charges_for_charge(actor=actor, charge_id=charge_id)
         charge = FinanceService().charge(actor=actor, charge_id=charge_id).charge
     except NotFound:
         return None
+    open_charge = charge.status in ("open", "partially_paid") and bool(charge.balance)
+    terminal_live = next((row for row in on_terminal if row.status in ("pending", "at_terminal", "cancelling")), None)
+    can_send = account.writable and bool(account.terminals) and open_charge and terminal_live is None
     labels = dict(PaymentLink.Methods.choices)
     live = next((link for link in links if link.status in ("pending", "open") and not link.expired), None)
     can_create = account.writable and live is None and charge.status in ("open", "partially_paid") and charge.balance
-    if not links and not can_create:
+    if not links and not can_create and not on_terminal and not can_send:
         return None
     return {
         "rows": [
@@ -76,6 +88,13 @@ def charge_panel(*, actor: Any, charge_id: UUID, request: Any = None) -> dict[st
         "methods": PaymentLink.Methods.choices,
         "status_domain": LINK_STATUS,
         "reasons": REASONS,
+        # The terminal (#115): its charges, and for who writes the account, a new one.
+        "terminal_rows": [(row, REASONS.get(row.reason, "")) for row in on_terminal],
+        "terminal_domain": TERMINAL_STATUS,
+        "terminals": account.terminals,
+        "can_send": bool(can_send),
+        "card_types": TerminalCharge.CardType.choices,
+        "max_installments": range(1, account.max_installments + 1),
     }
 
 
@@ -105,10 +124,12 @@ def contributions() -> tuple[Any, ...]:
 
 
 def register_jobs() -> None:
+    from skeleton.events.registry import register_consumer
     from skeleton.jobs.registry import JobType, register_job_type
     from skeleton.service_api.inbound_webhooks import register_inbound_webhook
 
-    from . import payments
+    from . import dunning, payments, terminals
+    from .backends.asaas import WebhookVerifier as AsaasVerifier
     from .backends.mercadopago import WebhookVerifier
 
     register_job_type(
@@ -132,6 +153,50 @@ def register_jobs() -> None:
         )
     )
     register_inbound_webhook(f"{APP_LABEL}.{payments.WEBHOOK_CODE}", WebhookVerifier(), payments.NOTICE_JOB)
+    register_inbound_webhook(f"{APP_LABEL}.asaas", AsaasVerifier(), payments.NOTICE_JOB)  # #188
+    # The dunning scale (#130): the daily scan runs as who set it; the message goes in the system.
+    register_job_type(
+        JobType(
+            code=dunning.SCAN_JOB,
+            handler=dunning.scan,
+            payload_schema={"generation": "uuid"},
+            run_as="actor",
+            owner_app=APP_LABEL,
+            queue="default",
+        )
+    )
+    register_job_type(
+        JobType(
+            code=dunning.SEND_JOB,
+            handler=dunning.send_job,
+            payload_schema={"notice_id": "uuid"},
+            run_as="system",
+            owner_app=APP_LABEL,
+            queue="default",
+        )
+    )
+    for event, name in (
+        ("med_finance.charge_paid", "dunning_on_paid"),
+        ("med_finance.charge_cancelled", "dunning_on_cancelled"),
+    ):
+        register_consumer(event, f"{APP_LABEL}.{name}", dunning.on_charge_closed, owner_app=APP_LABEL)
+    register_consumer(
+        "med_finance.payment_registered",
+        f"{APP_LABEL}.dunning_on_payment",
+        dunning.on_payment_registered,
+        owner_app=APP_LABEL,
+    )
+    for code, handler in ((terminals.ORDER_JOB, terminals.order_job), (terminals.CANCEL_JOB, terminals.cancel_job)):
+        register_job_type(
+            JobType(
+                code=code,
+                handler=handler,
+                payload_schema={"terminal_charge_id": "uuid"},
+                run_as="system",
+                owner_app=APP_LABEL,
+                queue="default",
+            )
+        )
 
 
 def register_prepayments() -> None:
@@ -203,6 +268,27 @@ def register_all() -> None:
             "cancelled": (gettext_lazy("Cancelado"), "neutral"),
             "failed": (gettext_lazy("Não gerado"), "danger"),
             "returned": (gettext_lazy("Devolvido"), "warning"),
+        },
+    )
+    register_status(
+        TERMINAL_STATUS,
+        {
+            "pending": (gettext_lazy("Enviando"), "brand"),
+            "at_terminal": (gettext_lazy("Na maquininha"), "brand"),
+            "paid": (gettext_lazy("Pago"), "success"),
+            "cancelling": (gettext_lazy("Cancelando"), "warning"),
+            "cancelled": (gettext_lazy("Cancelado"), "neutral"),
+            "failed": (gettext_lazy("Recusado"), "danger"),
+            "expired": (gettext_lazy("Tempo esgotado"), "warning"),
+            "returned": (gettext_lazy("Devolvido"), "warning"),
+        },
+    )
+    register_status(
+        BANK_LINE_STATUS,
+        {
+            "open": (gettext_lazy("A conciliar"), "warning"),
+            "matched": (gettext_lazy("Conciliada"), "success"),
+            "ignored": (gettext_lazy("Sem par no livro"), "neutral"),
         },
     )
     register_setup_step(

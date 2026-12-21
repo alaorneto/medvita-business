@@ -137,7 +137,7 @@ class Ready:
         return response
 
 
-def build(clinic: Any) -> Ready:
+def build(clinic: Any, provider: str = "mercadopago") -> Ready:
     side = clinic.a
     groups = side.groups
     clinic.activate("med_online_payments", clinic.org_a)
@@ -169,7 +169,10 @@ def build(clinic: Any) -> Ready:
         )
     with clinic.as_user(side.admin) as admin:
         OnlinePaymentsService().setup(
-            actor=admin, writer_group_ids=(groups["reception"], groups["finance"]), idempotency_key="account"
+            actor=admin,
+            writer_group_ids=(groups["reception"], groups["finance"]),
+            idempotency_key="account",
+            provider=provider,
         )
     return Ready(clinic, patient, charge)
 

@@ -15,6 +15,12 @@ data never go to a log, an error, an event or a row.
 - **Payment:** ``GET /v1/payments/<id>`` with the clinic's token is the only source of what is
   registered: status, method, amount, the fees the clinic pays (``fee_details`` of the collector),
   installments, authorization code and the approval time.
+- **Terminal (#115):** Point in PDV mode, by the Orders API: ``POST /v1/orders`` (``type: point``)
+  with the terminal charge's ``sysid`` as ``external_reference`` and idempotency key, the amount as
+  a string with two decimals and 15 minutes to pay. The notice of the ``order`` topic is signed like
+  the payments' and only says which order changed; ``GET /v1/orders/<id>`` is what is registered.
+  ``POST /v1/orders/<id>/cancel`` cancels an order still at the terminal (asynchronously when the
+  terminal already shows it). The card's digits in the answer are never read.
 """
 
 from __future__ import annotations
@@ -30,7 +36,20 @@ from typing import Any
 
 from skeleton.service_api import Forbidden, InvalidInput, Unavailable
 
-from .base import PAID, RETURNED, WAITING, LinkRequest, LinkResult, ProviderPayment
+from .base import (
+    CANCELLED,
+    EXPIRED,
+    FAILED,
+    PAID,
+    RETURNED,
+    WAITING,
+    LinkRequest,
+    LinkResult,
+    OrderResult,
+    ProviderOrder,
+    ProviderPayment,
+    TerminalRequest,
+)
 
 HOST = "api.mercadopago.com"
 PAGE_PREFIXES = ("https://www.mercadopago.com.br/", "https://mercadopago.com.br/")
@@ -39,6 +58,16 @@ WEBHOOK_SECRET_NAME = "mercadopago_webhook_secret"  # noqa: S105 - the name of t
 SIGNATURE_HEADER = "x-signature"
 REQUEST_ID_HEADER = "x-request-id"
 _PAYMENT_ID = re.compile(r"^[0-9]{1,20}$")
+_ORDER_ID = re.compile(r"^ORD[0-9A-Z]{10,40}$")
+TERMINAL_ID = re.compile(r"^[A-Z0-9][A-Z0-9_]{1,29}__[A-Za-z0-9]{4,30}$")
+ORDER_EXPIRATION = "PT15M"
+_ORDER_OUTCOMES = {
+    "processed": PAID,
+    "refunded": RETURNED,
+    "failed": FAILED,
+    "canceled": CANCELLED,
+    "expired": EXPIRED,
+}
 _RETURNED = {"refunded": "refunded", "charged_back": "charged_back"}
 # Excluded payment types of Checkout Pro for each choice of the link; boleto and ATM are always out.
 _ALWAYS_OUT = ("ticket", "atm")
@@ -153,6 +182,51 @@ def parse_payment(body: Any) -> ProviderPayment:
     )
 
 
+def order_amount(centavos_value: int) -> str:
+    """The Orders API's amount: a string with two decimals."""
+    whole, cents = divmod(centavos_value, 100)
+    return f"{whole}.{cents:02d}"
+
+
+def parse_order(body: Any) -> ProviderOrder:
+    """Mercado Pago's order of a terminal as the app reads it; anything malformed is ``invalid_answer``."""
+    if not isinstance(body, dict) or not _ORDER_ID.match(str(body.get("id") or "")):
+        return ProviderOrder(error="invalid_answer")
+    payments = (body.get("transactions") or {}).get("payments") if isinstance(body.get("transactions"), dict) else None
+    payment = payments[0] if isinstance(payments, list) and payments and isinstance(payments[0], dict) else {}
+    amount = centavos(payment.get("paid_amount") or payment.get("amount"))
+    if amount is None:
+        return ProviderOrder(error="invalid_answer")
+    status = str(body.get("status") or "")
+    outcome = _ORDER_OUTCOMES.get(status, WAITING)
+    if outcome == PAID and str(payment.get("status") or "processed") != "processed":
+        outcome = WAITING
+    method_info = payment.get("payment_method") if isinstance(payment.get("payment_method"), dict) else {}
+    kind = str(method_info.get("type") or "")
+    method = kind if kind in ("credit_card", "debit_card") else ""
+    installments = method_info.get("installments")
+    paid_at = None
+    if outcome == PAID:
+        try:
+            paid_at = datetime.fromisoformat(str(body.get("last_updated_date") or ""))
+        except ValueError:
+            return ProviderOrder(error="invalid_answer")
+        if paid_at.tzinfo is None:
+            return ProviderOrder(error="invalid_answer")
+    return ProviderOrder(
+        order_id=str(body["id"])[:64],
+        reference=str(body.get("external_reference") or "")[:64],
+        outcome=outcome,
+        detail=str(payment.get("status_detail") or body.get("status_detail") or "")[:40],
+        method=method,
+        amount=amount,
+        installments=installments if type(installments) is int and 1 <= installments <= 12 else 1,
+        payment_id=str(payment.get("id") or "")[:64],
+        nsu=re.sub(r"[^0-9A-Za-z]", "", str(payment.get("reference_id") or ""))[:40],
+        paid_at=paid_at,
+    )
+
+
 def error_code(status: int) -> str:
     if status in (401, 403):
         return "not_connected"
@@ -170,11 +244,13 @@ def _secret(name: str) -> str:
     return secret.reveal() if secret is not None else ""
 
 
-def _call(method: str, path: str, *, token: str, body: Any = None, key: str = "") -> tuple[int, Any]:
+def _call(
+    method: str, path: str, *, token: str, body: Any = None, key: str = "", extra: tuple[tuple[str, str], ...] = ()
+) -> tuple[int, Any]:
     """One call to the API with the clinic's token; ``(0, None)`` for a network failure."""
     from skeleton.service_api.outbound import OutboundService
 
-    headers = [("Authorization", f"Bearer {token}"), ("Accept", "application/json")]
+    headers = [("Authorization", f"Bearer {token}"), ("Accept", "application/json"), *extra]
     if body is not None:
         headers.append(("Content-Type", "application/json"))
     if key:
@@ -293,3 +369,79 @@ class MercadoPagoBackend:
             return ""
         value = notice_data_id({}, payload)
         return value if _PAYMENT_ID.match(value) else ""
+
+    # ---------------------------------------------------------------- terminal (#115)
+
+    def create_order(self, *, request: TerminalRequest) -> OrderResult:
+        token = _secret(TOKEN_SECRET_NAME)
+        if not token:
+            return OrderResult(error="not_connected")
+        payment_method: dict[str, Any] = {}
+        if request.card_type in ("debit_card", "credit_card"):
+            payment_method["default_type"] = request.card_type
+        if request.card_type == "credit_card" and request.installments > 1:
+            payment_method["default_installments"] = request.installments
+            payment_method["installments_cost"] = "seller"
+        config: dict[str, Any] = {"point": {"terminal_id": request.terminal_id, "print_on_terminal": "seller_ticket"}}
+        if payment_method:
+            config["payment_method"] = payment_method
+        payload = {
+            "type": "point",
+            "external_reference": request.reference,
+            "expiration_time": ORDER_EXPIRATION,
+            "description": request.description[:150],
+            "transactions": {"payments": [{"amount": order_amount(request.amount)}]},
+            "config": config,
+        }
+        status, answer = _call("POST", "/v1/orders", token=token, body=payload, key=request.reference)
+        if status == 0:
+            return OrderResult(error="network_error")
+        if status == 409:
+            return OrderResult(error="terminal_busy")
+        if not 200 <= status < 300:
+            return OrderResult(error=error_code(status))
+        if not isinstance(answer, dict) or not _ORDER_ID.match(str(answer.get("id") or "")):
+            return OrderResult(error="invalid_answer")
+        return OrderResult(order_id=str(answer["id"]))
+
+    def cancel_order(self, *, order_id: str, reference: str) -> OrderResult:
+        if not _ORDER_ID.match(order_id or ""):
+            return OrderResult(error="invalid_answer")
+        token = _secret(TOKEN_SECRET_NAME)
+        if not token:
+            return OrderResult(error="not_connected")
+        status, answer = _call(
+            "POST",
+            f"/v1/orders/{order_id}/cancel",
+            token=token,
+            key=f"cancel-{reference}",
+            extra=(("x-allow-cancelable-status", "at_terminal"),),
+        )
+        if status == 0:
+            return OrderResult(order_id=order_id, error="network_error")
+        if status == 409:
+            return OrderResult(order_id=order_id, error="cannot_cancel")
+        if not 200 <= status < 300:
+            return OrderResult(order_id=order_id, error=error_code(status))
+        done = status == 200 and isinstance(answer, dict) and answer.get("status") == "canceled"
+        return OrderResult(order_id=order_id, cancelled=done)
+
+    def fetch_order(self, *, order_id: str) -> ProviderOrder:
+        if not _ORDER_ID.match(order_id or ""):
+            return ProviderOrder(error="invalid_answer")
+        token = _secret(TOKEN_SECRET_NAME)
+        if not token:
+            return ProviderOrder(error="not_connected")
+        status, answer = _call("GET", f"/v1/orders/{order_id}", token=token)
+        if status == 0:
+            return ProviderOrder(error="network_error")
+        if not 200 <= status < 300:
+            return ProviderOrder(error=error_code(status))
+        return parse_order(answer)
+
+    def notice_order_id(self, payload: Any) -> str:
+        """A notice of the "order" topic names the order in ``data.id``; anything else is ignored."""
+        if not isinstance(payload, dict) or payload.get("type") != "order":
+            return ""
+        value = notice_data_id({}, payload)
+        return value if _ORDER_ID.match(value) else ""
