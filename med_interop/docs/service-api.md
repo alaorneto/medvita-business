@@ -19,6 +19,7 @@
 | `record(*, actor, record_id) -> RecordInfo` | Uma dose (vai para a trilha) |
 | `register_dose(*, actor, patient_id, professional_id, vaccine_id, lot, applied_at, dose, route, site, expiry, strategy, group, maternal, leprosy_contact, idempotency_key) -> RecordInfo` | Registra a dose e, completa, enfileira o envio |
 | `send(*, actor, record_id, expected_revision) -> RecordInfo` | Envia de novo uma dose a enviar, recusada ou perdida há um dia |
+| `export_chart(*, actor, chart_id) -> ChartExport` | O prontuário em FHIR R4 (`Bundle` `collection`), para a portabilidade; vai para a trilha (`export`) |
 | `correct(*, actor, record_id, expected_revision, professional_id, vaccine_id, lot, applied_at, dose, route, site, ..., idempotency_key) -> RecordInfo` | Corrige uma dose enviada com um RIA-R que a substitui |
 
 ## DTOs
@@ -27,6 +28,8 @@
 - `SettingsInfo(sysid, cnes, requester_id, environment, uf, certificate_id, complete, revision)`: o A1 só pela referência do cofre.
 - `VaccineInfo(sysid, name, immunobiological_code, manufacturer_code, active, revision)`.
 - `RecordInfo(sysid, patient_id, chart_id, professional_id, vaccine_id, vaccine_name, lot, expiry, dose, route, site, strategy, group, maternal, leprosy_contact, applied_at, status, missing, code, rnds_id, sent_at, environment, attempts, replaces_id, replaced_by_id, revision)`: dado de saúde. `missing` são códigos (`settings`, `certificate`, `patient_document`, `professional_cns`, `vaccine_codes`); `code` é o código da RNDS ou da app. Nunca o CPF ou o CNS.
+
+- `ChartExport(chart_id, filename, content, resource_count)`: o JSON do `Bundle` e o nome do download (o `sysid` do prontuário). Dado de saúde: só para o ator que pediu, nunca guardado nem registrado.
 
 ## Erros
 
@@ -41,4 +44,4 @@
 
 ## Histórico de versões
 
-- 0.4.0: primeira versão (#40), com o envio do RIA-R à RNDS na homologação, a correção (`correct`) e as situações `pending`, `sending`, `sent`, `refused` e `replaced`.
+- 0.4.0: primeira versão (#40), com o envio do RIA-R à RNDS na homologação, a correção (`correct`) e as situações `pending`, `sending`, `sent`, `refused` e `replaced`; a exportação do prontuário em FHIR (`export_chart`, #41).

@@ -45,6 +45,15 @@ O envio à RNDS de cada dose de vacina aplicada na clínica: o RIA-R, um `Bundle
 
 **Correção.** Só de uma dose enviada com o id da RNDS: um registro novo do mesmo paciente e prontuário, com o mesmo `identifier.value` e `relatesTo replaces` para `Composition/<id da RNDS>`. Quando a correção é aceita, a dose corrigida fica "Substituído". Uma correção por vez (restrição do banco).
 
+**Exportação em FHIR (#41, ADR 2).**
+
+- Na aba "Vacinas" do paciente, quem lê o livro e o prontuário exporta cada prontuário que lê (um por arquivo) num `Bundle` FHIR R4 (4.0.1) do tipo `collection`, com recursos base e sem perfil brasileiro.
+- Vão: Patient, Practitioner, Encounter (atendimentos assinados, com as seções como narrativa), Condition (CID-10 das hipóteses diagnósticas), AllergyIntolerance, MedicationStatement, Observation (resultados confirmados, com LOINC quando o marcador tem), DocumentReference (documentos emitidos, com o texto) e Immunization (as doses desta app). Rascunhos nunca vão; o PDF fica fora.
+- Tudo é lido pelos serviços do Medvita Core como o ator: um arquivo que ele não lê não aparece, e quem não lê o prontuário recebe 404, sem linha na trilha.
+- É um POST que gera o arquivo na requisição e o entrega como download (`application/fhir+json`, sem cache); nada é guardado. O nome é `prontuario-fhir-<sysid do prontuário>.json`, sem dado pessoal.
+- A exportação vai para a trilha do prontuário (`export`, `med_interop.fhir_export`).
+- **Pendente:** a validação no validador oficial do HL7 FHIR. Ele pede Java e o download do validador, que não foram autorizados, e nada é enviado a um validador público. Os testes conferem a estrutura base do R4 em `tests/r4.py`: elementos obrigatórios, conjuntos de valores obrigatórios dos elementos codificados usados, as invariantes `ait-1` e `obs-3`, a narrativa XHTML e que toda referência resolve dentro do `Bundle`.
+
 **Situações** (`med_interop.record`): A enviar (atenção), Enviando (em andamento), Enviado (sucesso), Recusado (perigo), Substituído (neutro).
 
 **Cobrança.** A RNDS não cobra pelo envio e o `billing.md` do núcleo não pede medidor: nenhum consumo é medido.
@@ -62,3 +71,6 @@ O envio à RNDS de cada dose de vacina aplicada na clínica: o RIA-R, um `Bundle
 - A organização B e a recepção não veem nem registram doses; a configuração é só da administração.
 - O token nunca aparece numa URL chamada nem num log (`tests/test_rnds.py`).
 - Com o cofre real, o job alcança o A1 da clínica (`tests/integration/test_interop_signature.py`).
+- A exportação FHIR leva os recursos do prontuário, sem rascunhos; toda referência resolve; cada recurso tem os elementos obrigatórios do R4 e os códigos dos conjuntos de valores (`tests/test_fhir_chart.py`, `tests/test_export.py`).
+- A exportação aparece na trilha do prontuário; sem acesso, 404 e nenhuma linha na trilha.
+- Pendente: o `Bundle` no validador oficial do HL7 (sem Java nem download autorizados).

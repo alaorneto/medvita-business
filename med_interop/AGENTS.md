@@ -6,7 +6,9 @@ Regras do repositório: [`../AGENTS.md`](../AGENTS.md), e por ele as do núcleo 
 
 O registro de cada dose de vacina aplicada na clínica e o envio do RIA-R (Registro de Imunobiológico Administrado na Rotina) à RNDS, como pede a Portaria GM/MS 5.663/2024: a configuração do estabelecimento (CNES, identificador do solicitante, ambiente e o A1 do cofre da Assinatura digital), o cadastro de vacinas com os códigos das tabelas da RNDS, a aba "Vacinas" da página do paciente, a situação do envio e a correção (`relatesTo replaces`).
 
-**Não faz:** outros registros da RNDS (REL, RAC, Sumário de Alta), consulta do histórico do cidadão, exportação FHIR do prontuário (issue própria) e a baixa do lote no Estoque (ADR 1).
+Exporta também o prontuário do paciente em FHIR R4 (`Bundle` `collection`, ADR 2), para a portabilidade: só o que o ator lê, sem rascunhos, com a exportação na trilha.
+
+**Não faz:** outros registros da RNDS (REL, RAC, Sumário de Alta), consulta do histórico do cidadão, o PDF na exportação e a baixa do lote no Estoque (ADR 1).
 
 ## Tabelas
 
@@ -21,7 +23,8 @@ O registro de cada dose de vacina aplicada na clínica e o envio do RIA-R (Regis
 3. O A1 só é alcançado pelo sistema, em job desta app (`A1_APPS` da Assinatura digital), por referência. O token da RNDS vive só nas variáveis locais do job: nunca numa linha, log, evento, erro ou URL.
 4. Da RNDS só se guarda o id do documento e o código da recusa (`EHR-ERRxxx`), nunca o texto, que pode ecoar um CPF ou um CNS.
 5. Nenhum CPF, CNS ou dado da dose em evento, log, erro, URL ou nome de arquivo; o que falta para enviar é uma lista de códigos.
-6. O CI nunca chama a RNDS: os testes usam o dublê de `backends.override` e o `outbound_double` do núcleo.
+6. A exportação FHIR só lê pelos serviços do Medvita Core, como o ator, e nunca é guardada: é gerada no POST e entregue; o nome do arquivo é o `sysid` do prontuário.
+7. O CI nunca chama a RNDS: os testes usam o dublê de `backends.override` e o `outbound_double` do núcleo.
 
 ## Testes e especificação
 

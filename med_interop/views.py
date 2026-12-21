@@ -366,6 +366,7 @@ def patient(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> Ht
         archives = records.archives(actor=request.user)
     except (NotFound, Forbidden):
         raise Http404 from None
+    names = {archive.sysid: archive.name for archive in archives}
     # The first dose opens the patient's chart in the archive the person writes.
     writable = book.writable and any(archive.writable for archive in archives)
     if not charts and not writable:
@@ -414,6 +415,8 @@ def patient(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> Ht
             "token": token,
             "status_domain": STATUS_DOMAIN,
             "has_vaccines": bool(form is not None and form.fields["vaccine"].choices),
+            # The FHIR export (#41): one Bundle per chart the person reads, named by its archive.
+            "exports": [{"chart": chart, "archive": names.get(chart.archive_id, "")} for chart in charts],
         },
         status=status,
     )
@@ -514,6 +517,25 @@ def correct(request: HttpRequest, organization_id: UUID, record_id: UUID) -> Htt
         },
         status=status,
     )
+
+
+@require_POST
+@clinic_page()
+def export_chart(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
+    """The chart's FHIR Bundle (button "Exportar o prontuário"), built now for this person and sent as a download.
+
+    A POST, authorized again on every request; nothing is stored and the response is never cached.
+    The file's name is the chart's ``sysid``, never the patient's name.
+    """
+    try:
+        found = _service().export_chart(actor=request.user, chart_id=chart_id)
+    except NotFound:
+        raise Http404 from None
+    response = HttpResponse(found.content, content_type="application/fhir+json; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="{found.filename}"'
+    response["Cache-Control"] = "no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 # ------------------------------------------------------------------------------------ setup

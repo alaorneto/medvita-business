@@ -96,3 +96,25 @@ A RNDS (Rede Nacional de Dados em Saúde) foi criada pela Portaria GM/MS 1.434/2
 - O gestor ainda faz o pedido no portal do DATASUS e envia o certificado. A app só guia: o passo de configuração lista o CNES, o identificador do solicitante, o certificado no cofre e o ambiente.
 - O Medvita Core passa a guardar o CNS do profissional (alaorneto/medvita-core#447).
 - Cada revisão técnica do modelo RIA dá 15 dias de prazo. A versão do perfil usada fica numa constante, e mudá-la é uma issue.
+
+## 2. A exportação do prontuário em FHIR (#41)
+
+## Context
+
+O titular tem direito à portabilidade (LGPD, art. 18, V), e o paciente pede a cópia do prontuário num formato que outro sistema leia. O FHIR R4 é o padrão da RNDS e dos sistemas de saúde. O prontuário é do Medvita Core: a app só o lê pelo `RecordsService`, como o ator.
+
+## Decision
+
+- **Formato:** FHIR R4 (4.0.1), recursos base, sem declarar perfil brasileiro (os perfis da RNDS são para os registros enviados a ela, não para a cópia do prontuário). JSON montado com a biblioteca padrão, por uma função pura (`fhir/chart.py`).
+- **Um `Bundle` por prontuário, do tipo `collection`:** um `document` exige uma `Composition` atestada como um todo, que a clínica assinaria; a exportação é uma cópia do que o prontuário guarda, reunida num momento, e cada atendimento e documento mantém o próprio selo no Prontuário. O `collection` não exige servidor nem `Composition`; as referências são `urn:uuid:<sysid>`, resolvidas dentro do `Bundle`.
+- **Recursos:** Patient; Practitioner (quem assinou, emitiu ou aplicou: nome e conselho); Encounter (os atendimentos assinados, com as seções como narrativa XHTML; o adendo é `partOf` do atendimento que corrige); Condition (cada CID-10 das "Hipóteses diagnósticas", `provisional` e `encounter-diagnosis`); AllergyIntolerance; MedicationStatement; Observation (resultados de exame confirmados, com o LOINC quando o marcador tem um; o conjunto corrigido some e a correção sai `amended`); DocumentReference (documentos emitidos, com o texto em `text/plain`); Immunization (as doses desta app; a substituída por correção fica fora).
+- **Rascunhos nunca vão:** atendimento não assinado, documento não emitido e conjunto de resultados não confirmado.
+- **O PDF fica fora:** os PDFs são gerados sob pedido pelo Prontuário e baixados por URL assinada; incluí-los multiplicaria o tamanho e o tempo da exportação. O texto do documento vai no `DocumentReference`.
+- **Acesso:** só quem lê o livro e o arquivo do prontuário; um arquivo que o ator não lê simplesmente não aparece (`NotFound`). Cada exportação vai para a trilha do prontuário (`record_read(action="export", via="med_interop.fhir_export")`); as leituras que o Prontuário registra por si ficam também.
+- **Entrega:** um POST na aba "Vacinas" do paciente gera o `Bundle` na requisição e o devolve como download (`application/fhir+json`, `Cache-Control: no-store`). Nada é guardado. O nome do arquivo é o `sysid` do prontuário.
+- **Rótulos:** o `service_api` do Medvita Core não expõe os nomes dos tipos de seção e de atendimento; a app repete os do Prontuário e um código desconhecido sai como ele mesmo.
+
+## Consequences
+
+- Um prontuário muito grande (centenas de atendimentos) faz uma requisição longa. Se isso aparecer, a exportação passa a um job do núcleo com o arquivo do `FileService` que expira, por issue própria.
+- A validação no validador oficial do HL7 está pendente: ele pede Java e um download que não foram autorizados. Os testes conferem a estrutura base do R4 (elementos obrigatórios, conjuntos de valores, invariantes usadas e referências).

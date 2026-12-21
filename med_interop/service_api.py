@@ -41,10 +41,13 @@ from .models import InteropBook, RndsSettings, Vaccine, VaccineRecord
 APP_LABEL = "med_interop"
 BOOK_TABLE = "med_interop.interopbook"
 RECORD_TABLE = "med_interop.vaccinerecord"
+# Where the export is recorded in the chart's trail (``record_read(action="export")``).
+EXPORT_VIA = "med_interop.fhir_export"
 LIST_LIMIT = 100
 
 __all__ = [
     "BookInfo",
+    "ChartExport",
     "InteropService",
     "RecordInfo",
     "SettingsInfo",
@@ -122,6 +125,19 @@ class RecordInfo:
     replaces_id: UUID | None
     replaced_by_id: UUID | None
     revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class ChartExport:
+    """The FHIR R4 ``Bundle`` (``collection``) of one chart, as JSON, and the download's name.
+
+    Health data of the patient: hand it only to the actor who asked, never store, log or cache it.
+    """
+
+    chart_id: UUID
+    filename: str
+    content: bytes
+    resource_count: int
 
 
 def _settings_info(row: RndsSettings) -> SettingsInfo:
@@ -923,3 +939,42 @@ class InteropService(ServiceAPI):
             **values,
         )
         return self._queue(actor, row, book, vaccine, professional, new=True)
+
+    # ---------------------------------------------------------------- FHIR export
+
+    @service_method(read_only=True, since="0.4.0")
+    def export_chart(self, *, actor: Any, chart_id: UUID) -> ChartExport:
+        """The chart as a FHIR R4 ``Bundle`` of type ``collection``, for the patient's portability (#41).
+
+        Every resource comes from the services of Medvita Core read as the actor: signed encounters
+        (with the sections as the narrative and the ICD-10 diagnoses as Conditions), allergies,
+        medications, confirmed lab results, issued documents (their text) and this app's doses of the
+        chart. Drafts never go. Nothing is stored: the caller streams the content to the actor.
+        Autorização: leitura do livro e do arquivo do prontuário.
+        Erros: NotFound para livro ou prontuário ilegíveis (inclusive de outra organização).
+        Efeitos: a exportação vai para a trilha do prontuário (``export``); as leituras que o
+        Prontuário registra por si (atendimentos, documentos, resultados) também.
+        """
+        import json
+
+        from . import export
+        from .fhir import chart as fhir
+
+        book = _book(actor)
+        records = _records()
+        chart = records.chart(actor=actor, chart_id=as_uuid(chart_id, field="chart_id"))
+        # The app's own rows: the export carries the RNDS codes the DTO leaves out.
+        doses = tuple(_visible(actor, book).filter(chart_id=chart.sysid).order_by("applied_at", "sysid"))
+        record = export.gather(actor, chart, doses)
+        bundle = fhir.bundle(record)
+        records.record_read(
+            actor=actor,
+            chart_id=chart.sysid,
+            target_app=APP_LABEL,
+            target_table=BOOK_TABLE,
+            target_id=book.pk,
+            action="export",
+            via=EXPORT_VIA,
+        )
+        content = json.dumps(bundle, ensure_ascii=False, separators=(",", ":")).encode()
+        return ChartExport(chart.sysid, export.filename(chart.sysid), content, len(bundle["entry"]))
