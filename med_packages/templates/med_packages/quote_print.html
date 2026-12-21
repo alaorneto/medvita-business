@@ -1,0 +1,6 @@
+{% load i18n med_packages_format %}<!doctype html><html lang="pt-br"><head><meta charset="utf-8"><title>{{ quote.code }}</title>
+<style>body{font-family:system-ui,sans-serif;margin:2rem;color:#111}table{width:100%;border-collapse:collapse}th,td{padding:.4rem;border-bottom:1px solid #ccc;text-align:left}.col-number{text-align:right}.sr-only{position:absolute;left:-9999px}.cell-secondary{display:block;color:#555;font-size:.85em}</style></head>
+<body onload="window.print()"><h1>{% blocktranslate with code=quote.code %}Orçamento {{ code }}{% endblocktranslate %}</h1>
+<p>{{ patient.display_name }} · {% translate "emitido em" %} {{ quote.issued_on|date:"d/m/Y" }} · {% translate "válido até" %} {{ quote.valid_until|date:"d/m/Y" }}</p>
+{% include "med_packages/_quote_lines.html" %}{% if quote.note %}<p>{{ quote.note }}</p>{% endif %}
+<p>{% translate "Os valores valem até a data de validade." %}</p></body></html>

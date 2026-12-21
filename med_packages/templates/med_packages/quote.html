@@ -1,0 +1,10 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_packages_format %}{% block title %}{{ quote.code }} · {% translate "Orçamento" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% blocktranslate with code=quote.code %}Orçamento {{ code }}{% endblocktranslate %}</h1><p class="page-description">{{ patient.display_name }} · {% translate "emitido em" %} {{ quote.issued_on|date:"d/m/Y" }} · {% translate "válido até" %} {{ quote.valid_until|date:"d/m/Y" }} · {{ quote.state|status_badge:quote_domain }}</p></div>
+<div class="flex gap-2"><a class="btn btn-secondary" href="?print=1" target="_blank" rel="noopener">{% translate "Imprimir" %}</a><a class="btn btn-ghost" href="{% url 'med_packages:patient' organization_id quote.patient_id %}">{% translate "Voltar" %}</a></div></div>
+{% include "med_packages/_quote_lines.html" %}
+{% if quote.note %}<p class="mb-4">{{ quote.note }}</p>{% endif %}
+{% if quote.state == "approved" %}<section class="card max-w-3xl mb-6"><p>{% blocktranslate with via=quote.approval_via %}Aprovado pelo paciente ({{ via }}) em{% endblocktranslate %} {{ quote.approved_at|moment }}. {% translate "A conta está no caixa." %}</p></section>
+{% elif writable and quote.state == "open" %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ quote.revision }}">{% include "med_packages/_form_grid.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Registrar a aprovação e gerar a conta" %}</button></div></form>{% endif %}
+{% if writable and quote.state == "open" or writable and quote.state == "expired" %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="cancel"><input type="hidden" name="expected_revision" value="{{ quote.revision }}"><button type="submit" class="btn btn-ghost">{% translate "Cancelar o orçamento" %}</button></form>{% endif %}
+{% endblock %}
