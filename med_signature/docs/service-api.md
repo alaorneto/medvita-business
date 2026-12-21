@@ -18,7 +18,8 @@
 | `authorization(*, actor, authorization_id) -> AuthorizationInfo` | Uma autorização do titular, com `authorize_url` enquanto ela está `pending` |
 | `complete_authorization(*, actor, state, code, error) -> AuthorizationInfo` | A volta do PSC: grava o código e põe a troca na fila, ou encerra com `denied` |
 | `end_authorization(*, actor, authorization_id) -> AuthorizationInfo` | Encerra a sessão antes da hora e apaga o token |
-| `sign_digests(*, actor, certificate_id, digests, purpose, idempotency_key) -> tuple[SignedDigest, ...]` | Assina de 1 a 50 resumos SHA-256 em `RAW`. Pelo certificado em nuvem, só o titular com sessão viva; pelo A1, só o sistema, numa app de `A1_APPS`. Chame de um job |
+| `sign_digests(*, actor, certificate_id, digests, purpose, idempotency_key, algorithm) -> tuple[SignedDigest, ...]` | Assina de 1 a 50 resumos em `RAW`, SHA-256 por padrão. Pelo certificado em nuvem, só o titular com sessão viva; pelo A1, só o sistema, numa app de `A1_APPS`. `algorithm="sha1"` (o XMLDSig da NFS-e) só no A1, pelo sistema. Chame de um job |
+| `tls_identity(*, actor, certificate_id) -> TlsIdentity` | A cadeia e a chave do A1 em memória, para o certificado de cliente de uma chamada externa (`OutboundService(client_certificate=...)`). Só o sistema, numa app de `A1_APPS`; nunca gravar nem registrar |
 | `sign_document(*, actor, certificate_id, document_id, idempotency_key) -> DocumentSignatureInfo` | Pede a assinatura PAdES AD-RB de um documento do núcleo que o ator lê, com o certificado dele em nuvem e sessão viva (#96). Volta `pending`; um job, como o ator, assina no PSC e grava o PDF assinado como documento derivado do original, no mesmo registro |
 | `document_signature(*, actor, signature_id) -> DocumentSignatureInfo` | Uma assinatura que o ator pediu, para acompanhar o job |
 | `document_signatures(*, actor, document_id) -> tuple[DocumentSignatureInfo, ...]` | As assinaturas de um documento, original ou assinado, para quem o lê |
@@ -38,6 +39,7 @@ Todos são congelados, com datas em UTC:
 - `AuthorizationInfo`;
 - `SignedDigest`: o resumo e a assinatura em Base64;
 - `CertificateChain`;
+- `TlsIdentity`: a cadeia e a chave em PEM, com um `repr` que esconde a chave;
 - `DocumentSignatureInfo`: o documento original, o certificado, quem pediu, a situação (`pending`, `signed`, `failed`), o motivo em código, o documento assinado (`signed_document_id`, um documento do núcleo) e as datas;
 - `RecordSigning`: o registro (`kind` `report`, `encounter` ou `document`, e `record_id`), a situação para o ator (`signable`, `signing`, `signed`, `no_account`, `certificate_inactive`, `certificate_expired`, `certificate_not_yet_valid`, `authorization_required`, `no_pdf`, `replaced` ou `not_author`), se ele é o autor, o código da retificação ou da substituição, o certificado e a validade dele, o PDF a assinar e as assinaturas.
 
@@ -71,3 +73,4 @@ A app ainda não publica eventos. A página de verificação (#98) chega num pr�
 ## Histórico de versões
 
 - 0.1.0: primeira versão (epic #93).
+- 0.4.0: `sign_digests(algorithm="sha1")` e `tls_identity` para o A1, usados pela NFS-e (epic #9).

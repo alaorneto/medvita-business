@@ -1,0 +1,2 @@
+{% load i18n skeleton_format %}<ul class="plain-list">{% for row in invoices %}<li>{% blocktranslate with day=row.paid_at|date:"d/m/Y" %}Pagamento de {{ day }}{% endblocktranslate %}: {{ row.status|status_badge:status_domain }}{% if row.nfse_number %} · {% blocktranslate with number=row.nfse_number %}NFS-e {{ number }}{% endblocktranslate %}{% endif %}</li>{% endfor %}</ul>
+<p><a class="btn btn-secondary btn-sm" href="{% url 'med_nfse:home' organization_id %}">{% translate "Abrir a NFS-e" %}</a></p>

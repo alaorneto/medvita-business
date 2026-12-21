@@ -5,14 +5,14 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.35.0,<0.36.0"
+    "skeleton": ">=0.36.0,<0.37.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.24.0,<0.25.0",
-    "io.medvita.patients": ">=0.24.0,<0.25.0",
-    "io.medvita.records": ">=0.24.0,<0.25.0",
-    "io.medvita.scheduling": ">=0.24.0,<0.25.0"
+    "io.medvita.finance": ">=0.25.0,<0.26.0",
+    "io.medvita.patients": ">=0.25.0,<0.26.0",
+    "io.medvita.records": ">=0.25.0,<0.26.0",
+    "io.medvita.scheduling": ">=0.25.0,<0.26.0"
   },
   "description": "Portal do paciente: o paciente, ou o representante legal, entra no portal da clínica por convite ao e-mail do cadastro e vê só o que é dele: marca consultas nas agendas publicadas, responde as pré-consultas pendentes e tira a segunda via dos recibos.",
   "files": [],

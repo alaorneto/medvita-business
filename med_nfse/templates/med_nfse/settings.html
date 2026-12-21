@@ -1,0 +1,6 @@
+{% extends "med_patients/settings_base.html" %}{% load i18n %}{% block title %}{% translate "NFS-e" %} · {% translate "Configuração" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Configuração" %} · {% translate "NFS-e" %}</p><h1>{% translate "Emitente da NFS-e" %}</h1><p class="page-description">{% translate "O consultório como emitente no emissor nacional: só pagamentos de caixas que emitem pelo consultório (CNPJ) geram nota. O município precisa usar o emissor nacional, e o certificado A1 vem do cofre da Assinatura digital." %}</p></div></div>
+<form method="post" class="card max-w-3xl">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar" %}</button></div></form>
+{% if emitter %}<p class="text-muted mt-4">{% blocktranslate with series=emitter.series number=emitter.next_number %}Próxima DPS: série {{ series }}, número {{ number }}.{% endblocktranslate %}</p>{% endif %}
+{% endblock %}

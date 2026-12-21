@@ -1,0 +1,105 @@
+"""The NFS-e pages: the list and its actions, the DANFSe, the month's file, the emitter's settings and the setup."""
+
+from __future__ import annotations
+
+import io
+import zipfile
+
+from django.test import Client
+from django.urls import reverse
+
+from skeleton.testing.jobs import run_pending_jobs
+
+from . import scenario as setup
+from .scenario import CNPJ, SP
+
+scenario = setup.scenario
+
+
+def page(scenario, user=None) -> Client:
+    client = Client()
+    client.force_login(user or scenario.side.finance)
+    return client
+
+
+def url(scenario, name: str, *args) -> str:
+    return reverse(f"med_nfse:{name}", args=(scenario.clinic.org_a.pk, *args))
+
+
+def test_the_list_sends_the_invoice_and_prints_the_danfse(scenario):
+    scenario.configure()
+    scenario.pay(scenario.patient())
+    client = page(scenario)
+    text = client.get(url(scenario, "home")).content.decode()
+    assert "Conferir 1 pagamento" in text and "produção restrita" in text
+    response = client.post(url(scenario, "review"), follow=True)
+    text = response.content.decode()
+    assert "1 nota(s) criada(s)" in text and "Maria Paciente" in text and "Em revisão" in text
+    invoice = scenario.only()
+    response = client.post(
+        url(scenario, "invoice_action", invoice.sysid, "emit"), {"expected_revision": invoice.revision}, follow=True
+    )
+    assert "Nota enviada para o emissor nacional." in response.content.decode()
+    run_pending_jobs()
+    invoice = scenario.only()
+    text = client.get(url(scenario, "home") + "?tab=issued").content.decode()
+    assert "Emitida" in text and "NFS-e 1" in text
+    text = client.get(url(scenario, "danfse", invoice.sysid)).content.decode()
+    assert invoice.access_key in text and "sem valor fiscal" in text
+    month = invoice.issued_at.astimezone(SP).strftime("%Y-%m")
+    response = client.get(url(scenario, "report") + f"?month={month}&download=zip")
+    assert response["Content-Type"] == "application/zip"
+    assert response["Content-Disposition"] == f'attachment; filename="nfse-{CNPJ}-{month}.zip"'
+    assert "Maria" not in response["Content-Disposition"]
+    names = zipfile.ZipFile(io.BytesIO(response.content)).namelist()
+    assert f"notas/{invoice.access_key}.xml" in names
+
+
+def test_a_stale_action_is_refused_with_a_message(scenario):
+    scenario.configure()
+    scenario.pay(scenario.patient())
+    scenario.review()
+    invoice = scenario.only()
+    response = page(scenario).post(
+        url(scenario, "invoice_action", invoice.sysid, "discard"),
+        {"expected_revision": invoice.revision + 1},
+        follow=True,
+    )
+    assert "A nota mudou desde que a página abriu." in response.content.decode()
+    assert scenario.only().status == "in_review"
+    assert page(scenario).post(url(scenario, "invoice_action", invoice.sysid, "unknown")).status_code == 404
+
+
+def test_the_settings_page_saves_the_emitter(scenario):
+    client = page(scenario, scenario.side.admin)
+    assert client.get(url(scenario, "settings")).status_code == 200
+    values = {
+        "enabled": "on",
+        "mode": "review",
+        "environment": "restricted",
+        "cnpj": "11.222.333/0001-81",
+        "municipality": "3550308",
+        "simples": "1",
+        "special_regime": "0",
+        "service_code": "040101",
+        "nbs": "123012200",
+        "ibs_cst": "200",
+        "ibs_class": "200029",
+        "operation_code": "030101",
+        "series": "1",
+        "starts_on": "2025-01-01",
+    }
+    response = client.post(url(scenario, "settings"), values, follow=True)
+    assert "Cadastro do emitente salvo." in response.content.decode()
+    response = client.post(url(scenario, "settings"), {**values, "cnpj": "11222333000180"})
+    assert response.status_code == 400 and "dígitos verificadores" in response.content.decode()
+
+
+def test_who_does_not_read_the_book_sees_the_empty_page(scenario):
+    response = page(scenario, scenario.side.reception).get(url(scenario, "home"))
+    assert response.status_code == 200 and "ainda não foi configurada" in response.content.decode()
+
+
+def test_the_setup_step_says_it_is_done(scenario):
+    response = page(scenario, scenario.side.admin).get(url(scenario, "setup"))
+    assert response.status_code == 200 and "A NFS-e está configurada." in response.content.decode()
