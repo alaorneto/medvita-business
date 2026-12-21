@@ -47,7 +47,7 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
 | `med_payout` | `io.medvita.payout` | Repasse e rateio | Financeiro, Agenda médica, Equipamentos (opcional) |
 | `med_insurance` | `io.medvita.insurance` | Convênios | Pacientes, Financeiro, Agenda médica |
 | `med_packages` | `io.medvita.packages` | Pacotes | Financeiro, Agenda médica, Pacientes |
-| `med_telehealth` | `io.medvita.telehealth` | Telemedicina | Agenda médica, Prontuário, Prescrição, Portal do paciente (opcional) |
+| `med_telehealth` | `io.medvita.telehealth` | Telemedicina | Pacientes, Agenda médica, Prontuário; Prescrição pelo registro de serviços e Portal do paciente pelo encaixe da página inicial, quando ativos |
 | `med_reception` | `io.medvita.reception` | Recepção | Pacientes, Agenda médica, Mensagens (opcional) |
 | `med_insights` | `io.medvita.insights` | Indicadores | Pacientes, Agenda médica, Financeiro; Convênios quando existir (#28) |
 | `med_inventory` | `io.medvita.inventory` | Estoque | Prontuário, Financeiro, Pacientes |

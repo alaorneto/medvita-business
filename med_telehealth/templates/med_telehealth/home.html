@@ -1,0 +1,14 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Teleconsultas" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Teleconsultas" %}</h1><p class="page-description">{% blocktranslate with day=day|date:"d/m/Y" %}As salas de vídeo das teleconsultas de {{ day }}.{% endblocktranslate %}</p></div>
+<div class="flex flex-wrap gap-2"><a class="btn btn-secondary" href="?dia={{ previous }}">{% translate "Dia anterior" %}</a><a class="btn btn-secondary" href="?dia={{ following }}">{% translate "Dia seguinte" %}</a>{% if telehealth.writable %}<a class="btn btn-secondary" href="{% url 'med_telehealth:settings' organization_id %}">{% translate "Configuração" %}</a>{% endif %}</div></div>
+<div class="table-scroll table-stack"><table><caption class="sr-only">{% translate "Teleconsultas do dia" %}</caption>
+<thead><tr><th scope="col">{% translate "Horário" %}</th><th scope="col">{% translate "Paciente" %}</th><th scope="col">{% translate "Sala" %}</th><th scope="col">{% translate "Termo" %}</th><th scope="col">{% translate "Link" %}</th></tr></thead>
+<tbody>{% for room, patient in rooms %}<tr>
+<td data-label="{% translate "Horário" %}"><a class="cell-primary" href="{% url 'med_telehealth:room' organization_id room.appointment_id %}">{{ room.starts_at|time:"H:i" }}–{{ room.ends_at|time:"H:i" }}</a></td>
+<td data-label="{% translate "Paciente" %}">{{ patient }}</td>
+<td data-label="{% translate "Sala" %}">{{ room.status|status_badge:domain }}{% if room.closed_reason == "cancelled" %}<span class="cell-secondary">{% translate "Consulta cancelada" %}</span>{% elif room.closed_reason == "in_person" %}<span class="cell-secondary">{% translate "Consulta passou a presencial" %}</span>{% endif %}</td>
+<td data-label="{% translate "Termo" %}">{% if room.consented_at %}{% blocktranslate with hour=room.consented_at|time:"H:i" %}Aceito às {{ hour }}{% endblocktranslate %}{% else %}<span class="text-body-subtle">{% translate "Ainda não" %}</span>{% endif %}</td>
+<td data-label="{% translate "Link" %}">{% if room.link_sent_at %}{% blocktranslate with hour=room.link_sent_at|time:"H:i" %}Enviado às {{ hour }}{% endblocktranslate %}{% else %}<span class="text-body-subtle">{% translate "Não enviado" %}</span>{% endif %}</td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma teleconsulta neste dia.") icon="calendar"|concept_icon %}{% endfor %}</tbody></table></div>
+{% endblock %}

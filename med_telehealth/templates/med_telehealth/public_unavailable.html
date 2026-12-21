@@ -1,0 +1,4 @@
+{% extends "account/base_entrance.html" %}{% load i18n %}{% block head_title %}{% translate "Teleconsulta" %}{% endblock %}
+{% block content %}<h1>{% if reason == "document" %}{% translate "Documento indisponível" %}{% else %}{% translate "Teleconsulta indisponível" %}{% endif %}</h1>
+<p class="mt-4 text-body" role="status">{% if reason == "provider" %}{% translate "A sala de vídeo está fora do ar no momento. Fale com a clínica." %}{% elif reason == "document" %}{% translate "Este link não entrega mais o documento. Peça à clínica um novo envio." %}{% else %}{% translate "Esta teleconsulta não está mais disponível. Fale com a clínica." %}{% endif %}</p>
+{% endblock %}
