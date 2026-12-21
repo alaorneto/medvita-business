@@ -1,6 +1,7 @@
 {% load i18n %}<nav class="link-tabs" aria-label="{% translate "Convênios" %}">
 <a href="{% url 'med_insurance:home' organization_id %}"{% if section == "guides" %} aria-current="page"{% endif %}>{% translate "Guias" %}</a>
 <a href="{% url 'med_insurance:batches' organization_id %}"{% if section == "batches" %} aria-current="page"{% endif %}>{% translate "Lotes" %}</a>
+<a href="{% url 'med_insurance:statements' organization_id %}"{% if section == "statements" %} aria-current="page"{% endif %}>{% translate "Demonstrativos" %}</a>
 <a href="{% url 'med_insurance:operators' organization_id %}"{% if section == "operators" %} aria-current="page"{% endif %}>{% translate "Operadoras e tabelas" %}</a>
 <a href="{% url 'med_insurance:billing' organization_id %}"{% if section == "billing" %} aria-current="page"{% endif %}>{% translate "Dados do faturamento" %}</a>
 </nav>

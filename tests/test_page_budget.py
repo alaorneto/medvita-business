@@ -58,6 +58,7 @@ from applications.med_equipment.tests import scenario as equipment
 from applications.med_health_receipt.tests import scenario as health_receipt
 from applications.med_insights.tests import scenario as insights
 from applications.med_insurance.tests import scenario as insurance
+from applications.med_insurance.tests.statement_xml import Line, statement
 from applications.med_intake.tests import scenario as intake
 from applications.med_interop.tests import labs as interop_labs
 from applications.med_interop.tests import scenario as interop
@@ -111,7 +112,7 @@ MIN_ROUTES = {
     "med_equipment": 6,
     "med_health_receipt": 5,
     "med_insights": 3,
-    "med_insurance": 8,
+    "med_insurance": 10,
     "med_intake": 11,
     "med_interop": 10,
     "med_inventory": 7,
@@ -297,10 +298,13 @@ def _insurance(clinic, request) -> Prepared:
     ready.issue()
     ready.visit("odd")
     made = ready.batch(operator)
+    lines = [Line("00000001"), Line("00000002", informed=2_500, released=0, glosses=[(1, 2_500, "1001")])]
+    imported = ready.import_statement(operator, statement(lines)).statements[0]
     return Prepared(
         (
             url(clinic, "med_patients:detail", ready.patient.sysid),
             url(clinic, "med_insurance:batch", made.sysid),
+            url(clinic, "med_insurance:statement", imported.sysid),
         )
     )
 

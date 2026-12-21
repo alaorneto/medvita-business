@@ -218,3 +218,23 @@ def assemble(
         procedure_term=found.term,
         amount=amount,
     )
+
+
+# ``dm_statusProtocolo`` situations of a guide the operator has not finished with (#109).
+IN_ANALYSIS = frozenset({"1", "2", "5", "8"})
+
+
+def analysis(situation: str, amount: int, released: int, glossed: int) -> str:
+    """What a statement says of a guide of ``amount`` centavos: paid, glossed in part, glossed or in analysis.
+
+    Paid: the operator released the whole amount with no glosa. In analysis: nothing released nor
+    glossed yet and the situation is one of ``IN_ANALYSIS`` (received, in analysis, analysed and
+    awaiting release, awaiting information). Glossed: nothing released. Glossed in part: the rest.
+    """
+    if released >= amount and glossed == 0:
+        return "paid"
+    if released == 0 and glossed == 0 and situation in IN_ANALYSIS:
+        return "analysis"
+    if released == 0:
+        return "glossed"
+    return "partial"

@@ -68,7 +68,7 @@ def test_an_invalid_message_names_the_line_and_the_element_never_the_value():
         validation.validate(message(ans="98765X"))
     (issue,) = error.value.issues
     assert (issue.line, issue.element) == (11, "registroANS")
-    assert "98765X" not in str(error.value) and "pattern" in issue.rule
+    assert "98765X" not in str(error.value) and issue.rule == "o valor não segue a regra pattern do esquema"
 
 
 def test_a_missing_element_says_which():
@@ -76,6 +76,7 @@ def test_a_missing_element_says_which():
     with pytest.raises(TissXmlError) as error:
         validation.validate(content)
     assert "numeroProtocolo" in str(error.value) and error.value.issues[0].element == "solicitacaoStatusProtocolo"
+    assert str(error.value.issues[0]).startswith("Linha ") and "falta o elemento numeroProtocolo" in str(error.value)
 
 
 @pytest.mark.parametrize(
@@ -89,7 +90,7 @@ def test_a_missing_element_says_which():
     ids=["internal-entity", "external-dtd", "external-entity", "entity-expansion"],
 )
 def test_a_doctype_or_an_entity_is_refused(content):
-    with pytest.raises(TissXmlError, match="DOCTYPE"):
+    with pytest.raises(TissXmlError, match="DOCTYPE e entidades não são aceitos"):
         validation.validate(content)
 
 
@@ -102,19 +103,19 @@ def test_a_doctype_hidden_from_the_byte_scan_is_refused_by_the_parser(monkeypatc
         def __contains__(self, item):  # the byte scan misses it: the parser's check stays
             return False if item in (b"<!DOCTYPE", b"<!ENTITY") else real(self, item)
 
-    with pytest.raises(TissXmlError, match="DOCTYPE"):
+    with pytest.raises(TissXmlError, match="DOCTYPE e entidades não são aceitos"):
         validation.parse(Blind(content))
 
 
 def test_a_message_above_the_limit_or_malformed_is_refused(monkeypatch):
     monkeypatch.setattr(validation, "MAX_BYTES", 100)
-    with pytest.raises(TissXmlError, match="limit"):
+    with pytest.raises(TissXmlError, match="passa do limite de"):
         validation.validate(message())
     monkeypatch.undo()
-    with pytest.raises(TissXmlError, match="malformed") as error:
+    with pytest.raises(TissXmlError, match="o XML está malformado") as error:
         validation.validate(b"<ans:mensagemTISS><ans:cabecalho></ans:mensagemTISS>")
     assert error.value.issues[0].line == 1
-    with pytest.raises(TissXmlError, match="UTF-8"):
+    with pytest.raises(TissXmlError, match="ISO-8859-1 ou UTF-8"):
         validation.validate(message().decode("iso-8859-1").encode("utf-16"))
 
 

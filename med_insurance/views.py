@@ -17,7 +17,7 @@ from applications.med_patients.service_api import PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 
 from . import forms
-from .integration import GUIDE_DOMAIN, OPERATOR_DOMAIN
+from .integration import ANALYSIS_DOMAIN, GUIDE_DOMAIN, OPERATOR_DOMAIN
 from .service_api import InsuranceService, OperatorInput
 
 # Why a guide waits, as the person who bills reads it.
@@ -54,6 +54,10 @@ def conflict_text(error: Conflict) -> str:
         "not_pending": gettext("A guia não está mais a conferir."),
         "not_closed": gettext("O lote não está fechado."),
         "already_set": gettext("O profissional já tem CBO-S. Atualize a página e tente de novo."),
+        "statement_changed": gettext(
+            "Já há um demonstrativo com este número desta operadora, com outro conteúdo. Confira com a operadora."
+        ),
+        "already_appealed": gettext("A glosa já tem recurso registrado."),
     }
     return texts.get(error.code) or str(error.detail)
 
@@ -123,6 +127,7 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "tabs": STATUS_TABS,
             "pending": service.pending_count(actor=request.user),
             "guide_domain": GUIDE_DOMAIN,
+            "analysis_domain": ANALYSIS_DOMAIN,
             "tuss_size": service.tuss_size(actor=request.user),
         },
     )
@@ -711,3 +716,130 @@ def batch_file(request: HttpRequest, organization_id: UUID, batch_id: UUID) -> H
     response["Cache-Control"] = "no-store"
     response["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+# ------------------------------------------------------------------------------------ statements (#109)
+
+
+@clinic_page()
+def statements(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The operators' statements of account analysis, and the form that imports one."""
+    from .tiss.validation import MAX_BYTES
+
+    service = _service()
+    try:
+        book = service.book(actor=request.user)
+    except NotFound:
+        return _empty(request, organization_id)
+    operators = service.operators(actor=request.user, active_only=True)
+    form = forms.StatementForm(request.POST or None, request.FILES or None, operators=operators)
+    problems: list[str] = []
+    status = 200
+    if request.method == "POST":
+        if not book.writable:
+            raise Http404
+        status = 400
+        if form.is_valid():
+            upload = form.cleaned_data["file"]
+            content = upload.read(MAX_BYTES + 1)
+            try:
+                with transaction.atomic():
+                    result = service.import_statement(
+                        actor=request.user, operator_id=UUID(form.cleaned_data["operator"]), content=content
+                    )
+            except InvalidInput as error:
+                problems = [str(text) for texts in error.errors.values() for text in texts]
+            except Conflict as error:
+                problems = [conflict_text(error)]
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            else:
+                messages.success(
+                    request,
+                    gettext(
+                        "Demonstrativo importado: %(created)s novo(s), %(repeated)s já importado(s), "
+                        "%(matched)s guia(s) conferida(s), %(unmatched)s não encontrada(s)."
+                    )
+                    % {
+                        "created": result.created,
+                        "repeated": result.repeated,
+                        "matched": result.matched,
+                        "unmatched": result.unmatched,
+                    },
+                )
+                return redirect("med_insurance:statement", organization_id, result.statements[0].sysid)
+    return render(
+        request,
+        "med_insurance/statements.html",
+        {
+            "organization_id": organization_id,
+            "section": "statements",
+            "book": book,
+            "statements": service.statements(actor=request.user),
+            "form": form,
+            "problems": problems,
+        },
+        status=status,
+    )
+
+
+@clinic_page()
+def statement(request: HttpRequest, organization_id: UUID, statement_id: UUID) -> HttpResponse:
+    """A statement: its guides, the operator's situation and values, and the glosas with their appeal."""
+    from .integration import ANALYSIS_DOMAIN
+
+    service = _service()
+    try:
+        book = service.book(actor=request.user)
+        detail = service.statement(actor=request.user, statement_id=statement_id)
+    except NotFound:
+        raise Http404 from None
+    patients = {
+        item.sysid: item
+        for item in PatientService().summaries(
+            actor=request.user, patient_ids=tuple(dict.fromkeys(row.guide.patient_id for row in detail.guides))
+        )
+    }
+    return render(
+        request,
+        "med_insurance/statement.html",
+        {
+            "organization_id": organization_id,
+            "section": "statements",
+            "book": book,
+            "detail": detail,
+            "rows": [(row, patients.get(row.guide.patient_id)) for row in detail.guides],
+            "analysis_domain": ANALYSIS_DOMAIN,
+            "appeal_form": forms.AppealForm(),
+        },
+    )
+
+
+@require_POST
+@clinic_page()
+def appeal(request: HttpRequest, organization_id: UUID, gloss_id: UUID) -> HttpResponse:
+    """Record the appeal of a glosa."""
+    back = request.POST.get("statement_id", "")
+    try:
+        target = redirect("med_insurance:statement", organization_id, UUID(back))
+    except ValueError:
+        target = redirect("med_insurance:statements", organization_id)
+    form = forms.AppealForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, gettext("Escreva a justificativa do recurso, com até 500 caracteres."))
+        return target
+    try:
+        with transaction.atomic():
+            _service().appeal_gloss(
+                actor=request.user,
+                gloss_id=gloss_id,
+                text=form.cleaned_data["text"],
+                expected_revision=_revision(request),
+            )
+    except NotFound:
+        raise Http404 from None
+    except (InvalidInput, Conflict, Forbidden) as error:
+        _fail(request, error)
+    else:
+        messages.success(request, gettext("Recurso registrado. Envie-o pelo portal da operadora."))
+    return target

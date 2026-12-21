@@ -45,6 +45,11 @@ A autorização de cada método está na docstring dele e no resumo de [spec.md]
 | `batch(*, actor, batch_id) -> BatchDetail` | Um lote e as guias dele |
 | `cancel_batch(*, actor, batch_id, expected_revision) -> BatchInfo` | Cancela o lote e libera as guias |
 | `batch_file(*, actor, batch_id) -> BatchFile` | O XML do lote, refeito e conferido pelo SHA-256 |
+| `import_statement(*, actor, operator_id, content) -> StatementImport` | Importa o demonstrativo de análise de conta (uma vez por número) |
+| `statements(*, actor, limit) -> tuple[StatementInfo, ...]` | Os demonstrativos importados |
+| `statement(*, actor, statement_id) -> StatementDetail` | Um demonstrativo, as guias e as glosas |
+| `guide_glosses(*, actor, guide_id) -> tuple[GlossInfo, ...]` | As glosas de uma guia em todos os demonstrativos |
+| `appeal_gloss(*, actor, gloss_id, text, expected_revision) -> GlossInfo` | Registra o recurso de uma glosa |
 
 ## DTOs
 
@@ -54,7 +59,8 @@ Os DTOs são congelados, e as datas e horas estão em UTC:
 - `PriceTableInfo`, `PriceItemInfo` e `PriceTableDetail`;
 - `ProcedureInfo` e `CardInfo`;
 - `GuideInfo` e `IssueResult`;
-- `ProviderInput`, `ProfessionalCodeInfo`, `BatchInfo`, `BatchDetail` e `BatchFile`.
+- `ProviderInput`, `ProfessionalCodeInfo`, `BatchInfo`, `BatchDetail` e `BatchFile`;
+- `StatementInfo`, `StatementGuideInfo`, `StatementDetail`, `StatementImport` e `GlossInfo`. `GuideInfo` ganha `analysis`, `released_amount`, `glossed_amount` e `analysed_on`.
 
 ## Eventos
 

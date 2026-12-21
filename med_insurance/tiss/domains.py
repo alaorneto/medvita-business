@@ -68,3 +68,19 @@ def service_types() -> tuple[tuple[str, str], ...]:
     text = _comments("dm_tipoAtendimento").split("*", 1)[0]  # the inactivated ones come after
     labels = dict(re.findall(r"^(\d{2})\s+(.+?)\s*$", text, re.MULTILINE))
     return tuple((code, labels[code]) for code in values if code in labels)
+
+
+@cache
+def gloss_reasons() -> dict[str, str]:
+    """``dm_tipoGlosa``: the TISS reason of a glosa (TUSS table 38), with the label of the schema's comment."""
+    values = _enumerated("dm_tipoGlosa")
+    labels = dict(re.findall(r"^(\d{4})\s+(.+?)\s*$", _comments("dm_tipoGlosa"), re.MULTILINE))
+    return {code: labels.get(code, code) for code in values if code}
+
+
+@cache
+def protocol_situations() -> dict[str, str]:
+    """``dm_statusProtocolo``: the situation of a protocol or a guide in the operator's statement."""
+    values = _enumerated("dm_statusProtocolo")
+    labels = dict(re.findall(r"^\s*(\d{1,2})\s*-\s*(.+?)\s*$", _comments("dm_statusProtocolo"), re.MULTILINE))
+    return {code: labels.get(code, code) for code in values}

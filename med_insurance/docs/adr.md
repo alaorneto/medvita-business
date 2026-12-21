@@ -230,3 +230,51 @@ A operadora recebe as guias em lote XML na versão vigente do TISS, a 04.03.00, 
 
 - Se cada operadora aceita o CNES `9999999` de quem não tem estabelecimento cadastrado. A app pede o CNES de 7 dígitos e não o inventa.
 - O nome do arquivo que cada portal espera: o padrão não fixa um.
+
+## 8. O demonstrativo de análise de conta e as glosas (#109)
+
+## Context
+
+Depois do lote, a operadora devolve o demonstrativo de análise de conta (`demonstrativoAnaliseConta` do TISS 04.03.00): por protocolo, cada guia com a situação, o valor informado, o processado e o liberado, e as glosas com o motivo da tabela TUSS 38 (`dm_tipoGlosa`). O faturista precisa ver o que foi pago e glosado e recorrer da glosa.
+
+## Decision
+
+- **Importado pelo arquivo:**
+  - A pessoa envia o XML que baixou do portal da operadora e escolhe a operadora. O webservice fica para #111.
+  - O arquivo passa pelo mesmo leitor do ADR 5 (sem DOCTYPE, entidade ou rede, até 5 MB) e pelo XSD. O erro diz a linha e o elemento, nunca o valor.
+  - Só o demonstrativo de análise de conta é aceito. O de pagamento (`demonstrativoPagamento`) entra com a conciliação (#110), se for preciso.
+- **De quem é:**
+  - O registro ANS do demonstrativo tem de ser o da operadora escolhida.
+  - O destino tem de ser a clínica: o CNPJ do livro ou o código da clínica na operadora.
+  - Uma guia do arquivo só é ligada se for emitida, desta operadora, com o mesmo número (`numeroGuiaPrestador`) e a mesma carteirinha. As demais só são contadas.
+- **Uma vez por número:**
+  - O demonstrativo é guardado uma vez por operadora e `numeroDemonstrativo`, com o SHA-256 do seu XML canônico (C14N).
+  - Importar de novo o mesmo não muda nada. O mesmo número com outro conteúdo é recusado (`statement_changed`): a operadora que refaz a análise manda outro demonstrativo.
+  - O arquivo não é guardado, só o que a app usa: os totais, as guias e as glosas.
+- **A análise da guia:**
+  - Paga: liberado todo, sem glosa.
+  - Glosada em parte: algo liberado e algo glosado.
+  - Glosada: nada liberado.
+  - Em análise: nada liberado nem glosado, com a situação 1, 2, 5 ou 8 (recebido, em análise, aguardando liberação, aguardando informação).
+  - Vale o demonstrativo de emissão mais recente. Um mais antigo, importado depois, fica no histórico, mas não muda a guia.
+  - "Paga" é o que a operadora liberou no demonstrativo. A baixa da conta no Financeiro é o recebimento (#110).
+- **Glosa por item:** cada `relacaoGlosa` do item vira uma glosa com o valor e o motivo. Cada `motivoGlosaGuia` vira uma glosa da guia inteira, sem valor. O nome do motivo vem do comentário do próprio XSD (769 códigos).
+- **Recurso:**
+  - A pessoa registra a justificativa de cada glosa (até 500 caracteres, o `st_texto500` do TISS), uma vez, com quem e quando.
+  - O recurso vai à operadora pelo portal dela. A resposta chega num demonstrativo novo da guia, que muda a análise.
+
+### Consequences
+
+- O faturista vê, por guia, o que entrou e o que foi glosado, sem reconciliar planilhas.
+- A conta da guia no Financeiro continua com o valor cheio. Abater a parte glosada é da conciliação (#110).
+
+### Fora do escopo
+
+- O XML do recurso de glosa (`recursoGlosa`) e o envio por webservice (#111).
+- O demonstrativo de pagamento e o odontológico.
+- A conferência do hash do epílogo do demonstrativo: o arquivo vem do portal da operadora, e o XSD já o valida.
+
+### Perguntas abertas
+
+- Se as operadoras mandam um demonstrativo novo, com outro número, quando refazem a análise depois do recurso (o que esta decisão supõe), ou se reenviam o mesmo número.
+

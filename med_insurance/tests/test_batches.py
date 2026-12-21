@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import xml.etree.ElementTree as ElementTree
+from unittest import mock
 
 import pytest
 from django.core.exceptions import ValidationError
@@ -275,3 +276,18 @@ def test_the_billing_page_keeps_the_clinic_and_the_cbos(scenario):
         assert InsuranceService().book(actor=actor).cnes == "1234567"
     assert code.cbos == "225125"
     assert _client(scenario.side.reception).post(target, {"action": "cbos"}).status_code == 404
+
+
+def test_a_batch_the_schema_refuses_says_why_in_portuguese_without_the_value(scenario):
+    from ..tiss import domains
+
+    operator = scenario.priced()
+    scenario.visit("cons")
+    accepted = {**domains.cbos(), "999990": "Fora do esquema"}
+    with mock.patch.object(domains, "cbos", return_value=accepted):
+        scenario.billing(cbos="999990")
+        with pytest.raises(InvalidInput) as error:
+            scenario.batch(operator)
+    (text,) = error.value.errors["xml"]
+    assert text == "Linha 2: CBOS: o valor não segue a regra enumeration do esquema"  # line 1: the declaration
+    assert "999990" not in text

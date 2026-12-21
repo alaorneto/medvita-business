@@ -149,6 +149,15 @@ class Guide(OrganizationRecord):
         ISSUED = "issued", gettext_lazy("Emitida")
         DISCARDED = "discarded", gettext_lazy("Descartada")
 
+    class Analysis(models.TextChoices):
+        """What the operator's latest statement said of an issued guide (#109); empty: no statement yet."""
+
+        NONE = "", gettext_lazy("Sem demonstrativo")
+        ANALYSIS = "analysis", gettext_lazy("Em análise")
+        PAID = "paid", gettext_lazy("Paga")
+        PARTIAL = "partial", gettext_lazy("Glosada em parte")
+        GLOSSED = "glossed", gettext_lazy("Glosada")
+
     book = models.ForeignKey(InsuranceBook, on_delete=models.PROTECT, related_name="+")
     appointment = models.ForeignKey("med_scheduling.Appointment", on_delete=models.PROTECT, related_name="+")
     patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
@@ -183,6 +192,11 @@ class Guide(OrganizationRecord):
     charge = models.ForeignKey("med_finance.Charge", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
     issued_at = models.DateTimeField(null=True, blank=True)
     issued_by = models.UUIDField(null=True, blank=True)
+    # The operator's latest statement of the guide (#109): released and glossed values, in centavos.
+    analysis = models.CharField(max_length=8, choices=Analysis.choices, blank=True)
+    released_amount = models.PositiveIntegerField(default=0)
+    glossed_amount = models.PositiveIntegerField(default=0)
+    analysed_on = models.DateField(null=True, blank=True)
     immutable_fields = ("book_id", "appointment_id", "patient_id", "performed_on")
 
     class Meta(OrganizationRecord.Meta):
@@ -336,3 +350,107 @@ class BatchGuide(OrganizationRecord):
             ),
         ]
         ordering = ("position", "sysid")
+
+
+class Statement(OrganizationRecord):
+    """An operator's statement of account analysis (``demonstrativoAnaliseConta``), imported (#109).
+
+    One per operator and number: importing the same statement again finds it (same digest, the
+    SHA-256 of its canonical XML) and changes nothing; the same number with other content is refused.
+    It keeps the totals the operator wrote and how many of its guides matched this app's guides; the
+    file itself is not kept.
+    """
+
+    book = models.ForeignKey(InsuranceBook, on_delete=models.PROTECT, related_name="+")
+    operator = models.ForeignKey(Operator, on_delete=models.PROTECT, related_name="+")
+    number = models.CharField(max_length=20)
+    issued_on = models.DateField()
+    informed = models.PositiveBigIntegerField()
+    processed = models.PositiveBigIntegerField()
+    released = models.PositiveBigIntegerField()
+    glossed = models.PositiveBigIntegerField()
+    guide_count = models.PositiveIntegerField()
+    unmatched_count = models.PositiveIntegerField()
+    digest = models.CharField(max_length=64)
+    imported_by = models.UUIDField(null=True, blank=True)
+    immutable_fields = (
+        "book_id",
+        "operator_id",
+        "number",
+        "issued_on",
+        "informed",
+        "processed",
+        "released",
+        "glossed",
+        "guide_count",
+        "unmatched_count",
+        "digest",
+    )
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "operator", "number"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_insurance_one_statement_per_number",
+            ),
+        ]
+        ordering = ("-issued_on", "-created_at", "sysid")
+
+
+class StatementGuide(OrganizationRecord):
+    """A guide of this app in a statement: the operator's situation (``dm_statusProtocolo``) and values."""
+
+    statement = models.ForeignKey(Statement, on_delete=models.PROTECT, related_name="+")
+    guide = models.ForeignKey(Guide, on_delete=models.PROTECT, related_name="+")
+    protocol = models.CharField(max_length=12, blank=True)
+    operator_number = models.CharField(max_length=20, blank=True)
+    situation = models.CharField(max_length=2)
+    informed = models.PositiveIntegerField()
+    processed = models.PositiveIntegerField()
+    released = models.PositiveIntegerField()
+    glossed = models.PositiveIntegerField()
+    immutable_fields = (
+        "statement_id",
+        "guide_id",
+        "protocol",
+        "operator_number",
+        "situation",
+        "informed",
+        "processed",
+        "released",
+        "glossed",
+    )
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "statement", "guide"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_insurance_statement_guide_once",
+            ),
+        ]
+        ordering = ("guide__number", "sysid")
+
+
+class Gloss(OrganizationRecord):
+    """A glosa of a guide in a statement, with its TISS reason (``dm_tipoGlosa``), and its appeal (#109).
+
+    ``item`` is the ``sequencialItem`` of the procedure (0: a reason for the whole guide, with no
+    value). The appeal is the person's justification (``st_texto500``), who wrote it and when; it is
+    sent to the operator by its portal, and the answer comes in a later statement of the guide.
+    """
+
+    statement = models.ForeignKey(Statement, on_delete=models.PROTECT, related_name="+")
+    statement_guide = models.ForeignKey(StatementGuide, on_delete=models.PROTECT, related_name="+")
+    item = models.PositiveSmallIntegerField()
+    procedure_code = models.CharField(max_length=10, blank=True)
+    code = models.CharField(max_length=4)
+    amount = models.PositiveIntegerField()
+    appeal_text = models.CharField(max_length=500, blank=True)
+    appealed_at = models.DateTimeField(null=True, blank=True)
+    appealed_by = models.UUIDField(null=True, blank=True)
+    immutable_fields = ("statement_id", "statement_guide_id", "item", "procedure_code", "code", "amount")
+
+    class Meta(OrganizationRecord.Meta):
+        ordering = ("statement_guide", "item", "sysid")

@@ -9,7 +9,9 @@ A app fatura as consultas pagas por convênio no padrão TISS da ANS. Nesta etap
 
 - **Lote XML (#108):** o faturista monta o lote TISS 04.03.00 por operadora, tipo de guia e período, validado pelo XSD oficial (#224), e baixa o XML.
 
-O demonstrativo e as glosas (#109), a conciliação (#110) e o webservice das operadoras (#111, decidido no ADR 6) vêm depois.
+- **Demonstrativo e glosas (#109):** o faturista importa o demonstrativo de análise de conta que a operadora devolve, vê o que cada guia teve liberado e glosado, com o motivo TISS por item, e registra o recurso de cada glosa.
+
+A conciliação (#110) e o webservice das operadoras (#111, decidido no ADR 6) vêm depois.
 
 ## Contract
 
@@ -54,6 +56,15 @@ O demonstrativo e as glosas (#109), a conciliação (#110) e o webservice das op
   - A mesma chave do mesmo ator devolve o lote já fechado.
 - **Arquivo (`batch_file`):** ISO-8859-1, sem recuo, com texto ASCII e o hash MD5 das folhas (Componente Organizacional, item 148). É refeito dos dados congelados a cada download e conferido pelo SHA-256 gravado; não há cópia guardada. Só quem altera o livro o baixa, autorizado em cada pedido; o nome é `tiss-lote-<número>-ans-<registro>.xml`, sem dado pessoal, e a resposta vai com `Cache-Control: no-store`.
 - **Situações do lote:** fechado (`success`) e cancelado (`neutral`), por `register_status`.
+- **Demonstrativo (`import_statement`, ADR 8):**
+  - Quem altera o livro envia o XML do demonstrativo de análise de conta (`DEMONSTRATIVO_ANALISE_CONTA`, até 30 demonstrativos por mensagem) e escolhe a operadora.
+  - O arquivo é validado pelo XSD (o erro diz a linha e o elemento, nunca o valor), tem de ser da operadora escolhida (registro ANS) e endereçado à clínica (o CNPJ do livro ou o código da clínica na operadora). O arquivo não é guardado.
+  - Cada demonstrativo é guardado uma vez por operadora e número: importar de novo o mesmo não muda nada; o mesmo número com outro conteúdo (outro SHA-256 do XML canônico) é recusado (`statement_changed`).
+  - Cada guia do demonstrativo é achada pelo número da guia e pela carteirinha entre as guias emitidas da operadora. A de outra operadora, com outra carteirinha ou desconhecida só é contada como não encontrada.
+  - A guia achada recebe a situação da operadora (`dm_statusProtocolo`), os valores informado, liberado e glosado e as glosas, por item (com valor) ou da guia inteira (sem valor), cada uma com o motivo TISS (`dm_tipoGlosa`, com o nome do XSD).
+  - **Análise da guia:** paga (liberado todo, sem glosa), glosada em parte, glosada (nada liberado) ou em análise (nada liberado nem glosado, situação recebido, em análise, aguardando liberação ou aguardando informação). Vale o demonstrativo mais recente (pela data de emissão); um mais antigo importado depois não a muda.
+  - **Situações da análise:** paga (`success`), glosada em parte (`warning`), glosada (`danger`) e em análise (`neutral`), por `register_status`.
+- **Recurso (`appeal_gloss`):** quem altera o livro registra, uma vez, a justificativa do recurso de cada glosa (até 500 caracteres, o `st_texto500` do TISS), com quem e quando. O recurso vai à operadora pelo portal dela; a resposta chega num demonstrativo novo da guia, que atualiza a análise.
 - **Retenção:** a guia emitida nos últimos 5 anos impede anonimizar o paciente (faturamento e demonstrativos, [conformidade](../../docs/compliance.md)).
 - **Dados do titular:** o relatório lista cada guia que quem pede lê, com o dia, o número, a situação e a operadora.
 - **Exclusão:** nada é excluído. A operadora e a tabela saem por `is_active`, o preço por exclusão lógica, a guia pela situação.
@@ -83,3 +94,4 @@ O demonstrativo e as glosas (#109), a conciliação (#110) e o webservice das op
 - A guia que não se completa espera com o motivo e é emitida depois de corrigida a causa; guias presas não travam as mais novas.
 - O evento repetido e a emissão repetida não duplicam a guia nem a conta; a consulta particular não gera nada.
 - O lote gerado passa no XSD, nas guias de consulta e SP/SADT, com o hash MD5 das folhas; a guia já faturada não entra em outro lote; o lote só é baixado por quem altera o livro, na organização dele.
+- Importar o demonstrativo marca as guias pagas e glosadas; importar de novo não duplica; o de outra operadora ou de outro prestador é recusado.

@@ -15,5 +15,8 @@ urlpatterns = [
     path("batches/", views.batches, name="batches"),
     path("batches/<uuid:batch_id>/", views.batch, name="batch"),
     path("batches/<uuid:batch_id>/xml/", views.batch_file, name="batch_file"),
+    path("statements/", views.statements, name="statements"),
+    path("statements/<uuid:statement_id>/", views.statement, name="statement"),
+    path("glosses/<uuid:gloss_id>/appeal/", views.appeal, name="appeal"),
     path("setup/", views.setup, name="setup"),
 ]

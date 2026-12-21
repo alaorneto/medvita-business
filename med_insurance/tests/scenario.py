@@ -215,6 +215,10 @@ class Scenario:
         with self.as_finance() as actor:
             return InsuranceService().build_batch(actor=actor, **data)
 
+    def import_statement(self, operator: Any, content: bytes, user: Any = None) -> Any:
+        with self.clinic.as_user(user or self.side.finance) as actor:
+            return InsuranceService().import_statement(actor=actor, operator_id=operator.sysid, content=content)
+
     def charges(self) -> list[Any]:
         with self.as_finance() as actor:
             rows = FinanceService().charges(actor=actor, page_size=100).items

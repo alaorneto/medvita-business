@@ -43,12 +43,15 @@ from . import services
 from .models import (
     Batch,
     BatchGuide,
+    Gloss,
     Guide,
     InsuranceBook,
     Operator,
     PriceItem,
     PriceTable,
     ProfessionalCode,
+    Statement,
+    StatementGuide,
     TussProcedure,
 )
 
@@ -205,6 +208,10 @@ class GuideInfo:
     revision: int
     card_chosen_by: UUID | None = None
     card_chosen_at: datetime | None = None
+    analysis: str = ""
+    released_amount: int = 0
+    glossed_amount: int = 0
+    analysed_on: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,6 +258,70 @@ class BatchInfo:
 class BatchDetail:
     batch: BatchInfo
     guides: tuple[GuideInfo, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class StatementInfo:
+    """An operator's statement of account analysis, imported (#109); values in centavos."""
+
+    sysid: UUID
+    operator_id: UUID
+    operator_name: str
+    number: str
+    issued_on: date
+    informed: int
+    processed: int
+    released: int
+    glossed: int
+    guide_count: int
+    unmatched_count: int
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class GlossInfo:
+    """A glosa: ``item`` 0 is a reason for the whole guide; ``reason`` the label of ``dm_tipoGlosa``."""
+
+    sysid: UUID
+    guide_id: UUID
+    guide_number: str
+    item: int
+    procedure_code: str
+    code: str
+    reason: str
+    amount: int
+    appeal_text: str
+    appealed_at: datetime | None
+    appealed_by: UUID | None
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class StatementGuideInfo:
+    guide: GuideInfo
+    situation: str
+    situation_label: str
+    informed: int
+    released: int
+    glossed: int
+    glosses: tuple[GlossInfo, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class StatementDetail:
+    statement: StatementInfo
+    guides: tuple[StatementGuideInfo, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class StatementImport:
+    """What an import did: the statements of the file, how many were new, repeated, and the guides."""
+
+    statements: tuple[StatementInfo, ...]
+    created: int
+    repeated: int
+    matched: int
+    unmatched: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,6 +401,8 @@ def _row(actor: Any, model: type, sysid: object, field_name: str, *, write: bool
         rows = rows.select_for_update()
     if model is PriceItem:
         row = rows.filter(pk=as_uuid(sysid, field=field_name), table__book=book).first()
+    elif model is Gloss:
+        row = rows.filter(pk=as_uuid(sysid, field=field_name), statement__book=book).first()
     else:
         row = rows.filter(pk=as_uuid(sysid, field=field_name), book=book).first()
     if row is None:
@@ -405,6 +478,10 @@ def guide_info(row: Guide, operators: dict[UUID, str] | None = None) -> GuideInf
         row.revision,
         row.card_chosen_by,
         as_utc(row.card_chosen_at) if row.card_chosen_at else None,
+        row.analysis,
+        row.released_amount,
+        row.glossed_amount,
+        row.analysed_on,
     )
 
 
@@ -655,6 +732,40 @@ def _batch_info(row: Batch, operator_name: str | None = None) -> BatchInfo:
         row.total,
         row.tiss_hash,
         as_utc(row.created_at),
+        row.revision,
+    )
+
+
+def _statement_info(row: Statement, operator_name: str | None = None) -> StatementInfo:
+    return StatementInfo(
+        row.pk,
+        row.operator_id,
+        operator_name if operator_name is not None else row.operator.name,
+        row.number,
+        row.issued_on,
+        row.informed,
+        row.processed,
+        row.released,
+        row.glossed,
+        row.guide_count,
+        row.unmatched_count,
+        as_utc(row.created_at),
+    )
+
+
+def _gloss_info(row: Gloss, guide: Guide, reasons: dict[str, str]) -> GlossInfo:
+    return GlossInfo(
+        row.pk,
+        guide.pk,
+        guide.number,
+        row.item,
+        row.procedure_code,
+        row.code,
+        reasons.get(row.code, row.code),
+        row.amount,
+        row.appeal_text,
+        as_utc(row.appealed_at) if row.appealed_at else None,
+        row.appealed_by,
         row.revision,
     )
 
@@ -1542,3 +1653,207 @@ class InsuranceService(ServiceAPI):
         if digest != row.xml_sha256:
             raise Conflict("batch_changed")
         return BatchFile(f"tiss-lote-{row.number}-ans-{row.operator_ans}.xml", content, digest)
+
+    # ---------------------------------------------------------------- statements and glosas (#109)
+
+    @service_method(read_only=False, since="0.4.0")
+    def import_statement(self, *, actor: Any, operator_id: UUID, content: bytes) -> StatementImport:
+        """Import an operator's statement of account analysis (TISS ``demonstrativoAnaliseConta``).
+
+        The file is validated by the XSD (``tiss/statement.py``; errors give line and element, never
+        the value), must be of the operator chosen (its ANS registration) and addressed to this
+        clinic (the CNPJ of the book or the clinic's code at the operator). Each statement of the file
+        is kept once per operator and number: the same statement again changes nothing, the same
+        number with other content is refused. Each of its guides is matched by the guide's number
+        and card among the operator's issued guides; the guide gets the situation, the released and
+        glossed values and the glosas, by item, with their TISS reason, and is marked paid, glossed
+        in part, glossed or in analysis by the latest statement (``services.analysis``). A guide of
+        the file that is not of this operator is counted as unmatched and left alone. The file is not
+        kept.
+        Autorização: alteração no livro.
+        Erros: NotFound; Forbidden; InvalidInput (``file``: não é um demonstrativo, de outra
+        operadora ou de outro prestador); Conflict("statement_changed").
+        Efeitos: grava os demonstrativos, as guias de cada um e as glosas; atualiza a análise das guias.
+        """
+        from .tiss import statement as tiss_statement
+        from .tiss.validation import TissXmlError
+
+        book = _book(actor, write=True)
+        operator = _row(actor, Operator, operator_id, "operator_id")
+        if not isinstance(content, bytes):
+            raise InvalidInput({"file": [gettext("Envie o arquivo XML do demonstrativo.")]})
+        try:
+            found = tiss_statement.parse(content)
+        except TissXmlError as error:
+            raise InvalidInput({"file": [str(issue) for issue in error.issues]}) from None
+        ours = {value for value in (book.provider_cnpj, operator.provider_code) if value}
+        if not ours:
+            raise InvalidInput({"file": [gettext("Informe o CNPJ da clínica nos dados do faturamento.")]})
+        for item in found:
+            if item.operator_ans != operator.ans_code:
+                raise InvalidInput({"file": [gettext("O demonstrativo é de outra operadora (registro ANS).")]})
+            if item.provider not in ours:
+                raise InvalidInput({"file": [gettext("O demonstrativo é de outro prestador.")]})
+        statements: list[Statement] = []
+        created = repeated = matched = unmatched = 0
+        for item in found:
+            existing = Statement.objects.filter(book=book, operator=operator, number=item.number[:20]).first()
+            if existing is not None:
+                if existing.digest != item.digest:
+                    raise Conflict("statement_changed")
+                statements.append(existing)
+                repeated += 1
+                continue
+            numbers = {guide.number for guide in item.guides}
+            guides = {
+                row.number: row
+                for row in Guide.objects.select_for_update().filter(
+                    book=book, operator=operator, status=Guide.Status.ISSUED, number__in=numbers
+                )
+            }
+            pairs = [
+                (result, guides[result.number])
+                for result in item.guides
+                if result.number in guides and guides[result.number].card_number == result.card_number
+            ]
+            row = Statement(
+                organization_id=book.organization_id,
+                book=book,
+                operator=operator,
+                number=item.number[:20],
+                issued_on=item.issued_on,
+                informed=item.informed,
+                processed=item.processed,
+                released=item.released,
+                glossed=item.glossed,
+                guide_count=len(pairs),
+                unmatched_count=len(item.guides) - len(pairs),
+                digest=item.digest,
+                imported_by=actor.pk,
+            )
+            row.save()
+            for result, guide in pairs:
+                link = StatementGuide(
+                    organization_id=book.organization_id,
+                    statement=row,
+                    guide=guide,
+                    protocol=result.protocol[:12],
+                    operator_number=result.operator_number[:20],
+                    situation=result.situation[:2],
+                    informed=result.informed,
+                    processed=result.processed,
+                    released=result.released,
+                    glossed=result.glossed,
+                )
+                link.save()
+                for gloss in result.glosses:
+                    Gloss(
+                        organization_id=book.organization_id,
+                        statement=row,
+                        statement_guide=link,
+                        item=gloss.item,
+                        procedure_code=gloss.procedure_code[:10],
+                        code=gloss.code,
+                        amount=gloss.amount,
+                    ).save()
+                if guide.analysed_on is None or guide.analysed_on <= item.issued_on:
+                    guide.analysis = services.analysis(result.situation, guide.amount, result.released, result.glossed)
+                    guide.released_amount = result.released
+                    guide.glossed_amount = result.glossed
+                    guide.analysed_on = item.issued_on
+                    guide.save(update_fields={"analysis", "released_amount", "glossed_amount", "analysed_on"})
+            statements.append(row)
+            created += 1
+            matched += len(pairs)
+            unmatched += row.unmatched_count
+        return StatementImport(
+            tuple(_statement_info(row, operator.name) for row in statements), created, repeated, matched, unmatched
+        )
+
+    @service_method(read_only=True, since="0.4.0")
+    def statements(self, *, actor: Any, limit: int = 50) -> tuple[StatementInfo, ...]:
+        """The imported statements, the most recent first.
+
+        Autorização: leitura do livro.
+        Erros: NotFound sem livro legível.
+        Efeitos: nenhum.
+        """
+        book = _book(actor)
+        rows = _queryset(Statement, actor).filter(book=book).select_related("operator")
+        return tuple(_statement_info(row) for row in rows[: max(1, min(int(limit), 200))])
+
+    @service_method(read_only=True, since="0.4.0")
+    def statement(self, *, actor: Any, statement_id: UUID) -> StatementDetail:
+        """A statement, its guides with the operator's situation and values, and their glosas.
+
+        Autorização: leitura do livro.
+        Erros: NotFound.
+        Efeitos: nenhum.
+        """
+        from .tiss import domains
+
+        row = _row(actor, Statement, statement_id, "statement_id")
+        links = list(
+            StatementGuide.objects.filter(organization_id=row.organization_id, statement=row).select_related(
+                "guide", "guide__operator"
+            )
+        )
+        glosses: dict[UUID, list[Gloss]] = {}
+        for gloss in Gloss.objects.filter(organization_id=row.organization_id, statement=row):
+            glosses.setdefault(gloss.statement_guide_id, []).append(gloss)
+        reasons, situations = domains.gloss_reasons(), domains.protocol_situations()
+        guides = tuple(
+            StatementGuideInfo(
+                guide_info(link.guide),
+                link.situation,
+                situations.get(link.situation, link.situation),
+                link.informed,
+                link.released,
+                link.glossed,
+                tuple(_gloss_info(gloss, link.guide, reasons) for gloss in glosses.get(link.pk, ())),
+            )
+            for link in links
+        )
+        return StatementDetail(_statement_info(row), guides)
+
+    @service_method(read_only=True, since="0.4.0")
+    def guide_glosses(self, *, actor: Any, guide_id: UUID) -> tuple[GlossInfo, ...]:
+        """The glosas of a guide in every statement, the most recent statement first.
+
+        Autorização: leitura do livro.
+        Erros: NotFound.
+        Efeitos: nenhum.
+        """
+        from .tiss import domains
+
+        guide = _row(actor, Guide, guide_id, "guide_id")
+        rows = Gloss.objects.filter(organization_id=guide.organization_id, statement_guide__guide=guide).order_by(
+            "-statement__issued_on", "item", "sysid"
+        )
+        reasons = domains.gloss_reasons()
+        return tuple(_gloss_info(row, guide, reasons) for row in rows)
+
+    @service_method(read_only=False, since="0.4.0")
+    def appeal_gloss(self, *, actor: Any, gloss_id: UUID, text: str, expected_revision: int) -> GlossInfo:
+        """Record the appeal of a glosa (``recursoGlosa``): the justification, who wrote it and when.
+
+        The appeal goes to the operator by its portal; its answer comes in a later statement of the
+        guide, which updates the guide's analysis. An appeal is written once.
+        Autorização: alteração no livro.
+        Erros: NotFound; Forbidden; InvalidInput (texto vazio ou acima de 500 caracteres);
+        Conflict("stale_revision"), Conflict("already_appealed").
+        Efeitos: grava o recurso na glosa.
+        """
+        from .tiss import domains
+
+        row = _row(actor, Gloss, gloss_id, "gloss_id", write=True, lock=True)
+        _check_revision(row, expected_revision)
+        if row.appealed_at is not None:
+            raise Conflict("already_appealed")
+        value = _text(text, "text", 500)
+        row.appeal_text = value
+        row.appealed_at = timezone.now()
+        row.appealed_by = actor.pk
+        row.save(update_fields={"appeal_text", "appealed_at", "appealed_by"})
+        guide = Guide.objects.get(organization_id=row.organization_id, pk=row.statement_guide.guide_id)
+        return _gloss_info(row, guide, domains.gloss_reasons())

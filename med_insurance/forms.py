@@ -183,3 +183,27 @@ class BatchForm(forms.Form):
         self.fields["operator"].choices = [(str(item.sysid), item.name) for item in operators]
         self.fields["consultation_type"].choices = [("", "—"), *domains.CONSULTATION_TYPES]
         self.fields["service_type"].choices = [("", "—"), *domains.service_types()]
+
+
+class StatementForm(forms.Form):
+    """The operator's statement of account analysis, as the XML file it sent (#109)."""
+
+    operator = forms.ChoiceField(label=gettext_lazy("Operadora"))
+    file = forms.FileField(
+        label=gettext_lazy("Arquivo do demonstrativo (XML)"),
+        help_text=gettext_lazy("O demonstrativo de análise de conta do padrão TISS 04.03.00, até 5 MB."),
+        widget=forms.ClearableFileInput(attrs={"accept": ".xml,application/xml,text/xml"}),
+    )
+
+    def __init__(self, *args: Any, operators: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["operator"].choices = [(str(item.sysid), item.name) for item in operators]
+
+
+class AppealForm(forms.Form):
+    text = forms.CharField(
+        label=gettext_lazy("Justificativa do recurso"),
+        max_length=500,
+        widget=forms.Textarea(attrs={"rows": 3}),
+        help_text=gettext_lazy("Até 500 caracteres; envie o recurso pelo portal da operadora."),
+    )

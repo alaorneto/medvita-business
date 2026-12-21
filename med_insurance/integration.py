@@ -20,6 +20,7 @@ APP_LABEL = "med_insurance"
 GUIDE_DOMAIN = "med_insurance.guide"
 OPERATOR_DOMAIN = "med_insurance.operator"
 BATCH_DOMAIN = "med_insurance.batch"
+ANALYSIS_DOMAIN = "med_insurance.analysis"
 PANEL_CODE = "med_insurance.cards"
 # The years an issued guide keeps the patient from being anonymized: the billing to the operator
 # and its statements (docs/compliance.md).
@@ -213,6 +214,16 @@ def register_all() -> None:
     register_status(
         BATCH_DOMAIN,
         {"closed": (gettext_lazy("Fechado"), "success"), "cancelled": (gettext_lazy("Cancelado"), "neutral")},
+    )
+    # What the operator's statement said of an issued guide (#109); "in analysis" is not the brand's tone.
+    register_status(
+        ANALYSIS_DOMAIN,
+        {
+            "analysis": (gettext_lazy("Em análise"), "neutral"),
+            "paid": (gettext_lazy("Paga"), "success"),
+            "partial": (gettext_lazy("Glosada em parte"), "warning"),
+            "glossed": (gettext_lazy("Glosada"), "danger"),
+        },
     )
     register_status(
         OPERATOR_DOMAIN,

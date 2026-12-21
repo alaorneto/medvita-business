@@ -6,7 +6,8 @@ subset, so the schema loader accepts a DOCTYPE but never the network, an externa
 outside ``schemas/``. A message to validate is untrusted (the batch we wrote, a statement an
 operator sent): it is refused with any DOCTYPE, entity or processing of an external resource, and
 above ``MAX_BYTES``. An error says the line, the element and the rule broken, never the value:
-the value can be the patient's.
+the value can be the patient's. The rule is written in Portuguese (``gettext``): the person who
+bills reads it on the page.
 
 ``lxml`` comes with the core (``django-skeleton``), as in the Assinatura digital: the app does not
 bundle it (``tests/test_dependencies.py``).
@@ -19,6 +20,7 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
+from django.utils.translation import gettext
 from lxml import etree
 
 VERSION = "4.03.00"
@@ -50,7 +52,7 @@ class Issue:
     rule: str
 
     def __str__(self) -> str:
-        where = f"Line {self.line}" if self.line else "The message"
+        where = gettext("Linha %(line)s") % {"line": self.line} if self.line else gettext("A mensagem")
         return f"{where}: {self.element}: {self.rule}" if self.element else f"{where}: {self.rule}"
 
 
@@ -98,21 +100,21 @@ def _issue(entry: etree._LogEntry) -> Issue:
     if "This element is not expected" in message:
         expected = _EXPECTED.search(message)
         names = ", ".join(_NAME.findall(expected.group(1))) if expected else ""
-        rule = f"not expected here (expected: {names})" if names else "not expected here"
+        rule = gettext("fora do lugar (esperado: %(names)s)") % {"names": names} if names else gettext("fora do lugar")
     elif "Missing child element" in message:
         expected = _EXPECTED.search(message)
         names = ", ".join(_NAME.findall(expected.group(1))) if expected else ""
-        rule = f"missing child element ({names})" if names else "missing child element"
+        rule = gettext("falta o elemento %(names)s") % {"names": names} if names else gettext("falta um elemento")
     elif facet := _FACET.search(message):
-        rule = f"the value breaks the rule {facet.group(1)}"
+        rule = gettext("o valor não segue a regra %(facet)s do esquema") % {"facet": facet.group(1)}
     elif "is not a valid value" in message:
-        rule = "the value is not of the element's type"
+        rule = gettext("o valor não é do tipo do elemento")
     elif "No matching global declaration" in message:
-        rule = "not an element of the TISS schema"
+        rule = gettext("não é um elemento do esquema TISS")
     elif "attribute" in message.lower():
-        rule = "attribute not allowed"
+        rule = gettext("atributo não permitido")
     else:
-        rule = "does not follow the TISS schema"
+        rule = gettext("não segue o esquema TISS")
     return Issue(entry.line or 0, element, rule)
 
 
@@ -120,21 +122,22 @@ def parse(content: bytes) -> etree._ElementTree:
     """Parse an untrusted message: ``TissXmlError`` for a DOCTYPE, an entity, a size above ``MAX_BYTES``
     or a malformed document."""
     if not isinstance(content, bytes):
-        raise TissXmlError((Issue(0, "", "the message must be bytes"),))
+        raise TissXmlError((Issue(0, "", gettext("envie o arquivo XML")),))
     if len(content) > MAX_BYTES:
-        raise TissXmlError((Issue(0, "", f"the message passes the limit of {MAX_BYTES} bytes"),))
+        limit = MAX_BYTES // (1024 * 1024)
+        raise TissXmlError((Issue(0, "", gettext("passa do limite de %(n)s MB") % {"n": limit}),))
     head = content[:4096].lstrip(b"\xef\xbb\xbf")
     if head.startswith((b"\xfe\xff", b"\xff\xfe")) or b"\x00" in head:
-        raise TissXmlError((Issue(0, "", "use ISO-8859-1 or UTF-8"),))
+        raise TissXmlError((Issue(0, "", gettext("use a codificação ISO-8859-1 ou UTF-8")),))
     if b"<!DOCTYPE" in content or b"<!ENTITY" in content:
-        raise TissXmlError((Issue(0, "", "a DOCTYPE or an entity is not accepted"),))
+        raise TissXmlError((Issue(0, "", gettext("DOCTYPE e entidades não são aceitos")),))
     try:
         tree = etree.fromstring(content, _untrusted_parser()).getroottree()
     except etree.XMLSyntaxError as error:
         line = error.lineno if isinstance(error.lineno, int) else 0
-        raise TissXmlError((Issue(line, "", "malformed XML"),)) from None
+        raise TissXmlError((Issue(line, "", gettext("o XML está malformado")),)) from None
     if tree.docinfo.doctype or tree.docinfo.internalDTD is not None:
-        raise TissXmlError((Issue(0, "", "a DOCTYPE or an entity is not accepted"),))
+        raise TissXmlError((Issue(0, "", gettext("DOCTYPE e entidades não são aceitos")),))
     return tree
 
 
@@ -148,4 +151,4 @@ def validate(content: bytes) -> etree._ElementTree:
     if checker.validate(tree):
         return tree
     issues = tuple(_issue(entry) for entry in list(checker.error_log)[:MAX_ERRORS])
-    raise TissXmlError(issues or (Issue(0, "", "does not follow the TISS schema"),))
+    raise TissXmlError(issues or (Issue(0, "", gettext("não segue o esquema TISS")),))
