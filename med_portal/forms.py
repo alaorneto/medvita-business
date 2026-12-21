@@ -49,3 +49,13 @@ class TermForm(forms.Form):
             del self.fields["purpose"]
         else:
             self.fields["purpose"].choices = [("", "—")] + [(item.code, item.label) for item in purposes]
+
+
+class SignupForm(forms.Form):
+    """The self signup to the portal (#192): what only the patient knows, besides the verified email."""
+
+    birth_date = forms.DateField(
+        label=gettext_lazy("Data de nascimento"),
+        widget=forms.DateInput(attrs={"type": "date"}),
+        help_text=gettext_lazy("A mesma do seu cadastro na clínica."),
+    )

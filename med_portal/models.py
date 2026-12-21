@@ -51,9 +51,10 @@ class PortalLink(OrganizationRecord):
     # "patient" or the guardian's sysid: one live link per patient and recipient.
     recipient_key = models.CharField(max_length=40)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.INVITED)
-    invitation_id = models.UUIDField()
+    # Empty for a link of a self signup (#192), which has no invitation.
+    invitation_id = models.UUIDField(null=True, blank=True)
     invitation_revision = models.PositiveIntegerField(default=1)
-    invited_until = models.DateTimeField()
+    invited_until = models.DateTimeField(null=True, blank=True)
     access_id = models.UUIDField(null=True, blank=True)
     accepted_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
@@ -62,8 +63,11 @@ class PortalLink(OrganizationRecord):
     # Medvita Core's ``PORTAL_SCOPES``, never ``act``); ``authorized_by`` is the member who recorded
     # the patient's authorization, at ``authorized_at``. Empty for the patient and the legal representative.
     scopes = models.JSONField(default=list, blank=True)
-    # How the invitation went (#191): the registry's email or, by the Mensagens app, its phone. Never the address.
-    channel = models.CharField(max_length=8, choices=(("email", "email"), ("phone", "phone")), default="email")
+    # How the link came (#191, #192): an invitation to the registry's email or, by the Mensagens app, its
+    # phone; or the patient's self signup, whose core subject is the patient. Never the address.
+    channel = models.CharField(
+        max_length=8, choices=(("email", "email"), ("phone", "phone"), ("signup", "signup")), default="email"
+    )
     authorized_by = models.UUIDField(null=True, blank=True)
     authorized_at = models.DateTimeField(null=True, blank=True)
     # Who revoked: a member (``revoked_by``), or the patient in the portal (``revoked_in_portal``).

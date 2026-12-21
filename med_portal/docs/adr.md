@@ -89,3 +89,24 @@ O ADR 1 convidava só pelo e-mail, porque o aceite do núcleo só conferia e-mai
 - Um paciente sem e-mail entra no portal pelo WhatsApp e confirma que o número é dele.
 - Cada convite e cada código custam uma mensagem de utilidade do WhatsApp da clínica.
 - Fica fora: SMS (nenhum provedor declarado) e o convite por um número fora do cadastro.
+
+## 3. A inscrição do paciente já cadastrado (#192)
+
+Situação: **aceita** em 21/12/2026.
+
+### Context
+
+O ADR 1 só admitia por convite. O Skeleton v0.35.0 abre a inscrição de uma app (alaorneto/skeleton#1423): a pessoa prova o e-mail, informa o que a app pede, e o reconhecedor da app diz qual registro ela é.
+
+### Decision
+
+- A clínica liga a inscrição em **Pessoas externas**; desligada por padrão.
+- O reconhecimento pede duas coisas: o e-mail verificado da conta, igual ao do cadastro, e a data de nascimento. O Medvita Core compara (`recognize_portal_patient`), porque a app não lê o cadastro.
+- Só um paciente vivo, ativo e maior de idade, sem acesso ativo, é reconhecido. O menor entra pelo convite do representante legal; dois pacientes com o mesmo e-mail e a mesma data não são reconhecidos.
+- Toda recusa é a resposta neutra do núcleo, que não diz se o paciente existe; os limites de tentativa são os do núcleo.
+
+### Consequences
+
+- O paciente com e-mail no cadastro entra sem pedir convite.
+- Quem conhece o e-mail e a data de nascimento de alguém não entra sem a caixa de e-mail dessa pessoa.
+- Fica fora: cadastrar paciente novo pela inscrição e a inscrição do responsável.

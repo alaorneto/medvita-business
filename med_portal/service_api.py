@@ -67,7 +67,7 @@ class LinkInfo:
     guardian_id: UUID | None
     recipient_name: str
     status: str
-    invited_until: datetime
+    invited_until: datetime | None
     accepted_at: datetime | None
     revoked_at: datetime | None
     created_at: datetime
@@ -148,12 +148,14 @@ def link_info(row: PortalLink, recipient_name: str = "") -> LinkInfo:
         row.guardian_id,
         recipient_name,
         row.status,
-        as_utc(row.invited_until),
+        as_utc(row.invited_until) if row.invited_until else None,
         as_utc(row.accepted_at) if row.accepted_at else None,
         as_utc(row.revoked_at) if row.revoked_at else None,
         as_utc(row.created_at),
         row.revision,
-        row.status == PortalLink.Status.INVITED and row.invited_until <= timezone.now(),
+        row.status == PortalLink.Status.INVITED
+        and row.invited_until is not None
+        and row.invited_until <= timezone.now(),
         tuple(row.scopes or ()),
         as_utc(row.authorized_at) if row.authorized_at else None,
         row.revoked_in_portal,
@@ -379,10 +381,71 @@ def admit(access_id: UUID, user_id: UUID, subject_ref: UUID) -> None:
     undoes it. A link revoked (or already used) refuses the acceptance.
     """
     row = PortalLink.objects.select_for_update().filter(pk=subject_ref).first()
-    if row is None or row.status != PortalLink.Status.INVITED:
+    if row is None:
+        _admit_signup(access_id, subject_ref)
+        return
+    if row.status != PortalLink.Status.INVITED:
         raise LookupError("The invitation's link is not open.")
     row.status, row.access_id, row.accepted_at = PortalLink.Status.ACTIVE, access_id, timezone.now()
     row.save(update_fields={"status", "access_id", "accepted_at"})
+
+
+def _admit_signup(access_id: UUID, patient_id: UUID) -> None:
+    """A self signup (#192): the core's subject is the patient ``recognize_signup`` found.
+
+    An invitation still open to the patient becomes this access; otherwise a new active link of the
+    patient. The core's subject of the link is then the patient (``channel="signup"``).
+    """
+    portal = Portal.objects.first()
+    if portal is None:
+        raise LookupError("The portal is not set up.")
+    live = (
+        PortalLink.objects.select_for_update()
+        .filter(patient_id=patient_id, recipient_key="patient", status__in=LIVE)
+        .first()
+    )
+    if live is not None and live.status == PortalLink.Status.ACTIVE:
+        raise LookupError("The patient already has an access.")
+    now = timezone.now()
+    if live is not None:
+        live.status, live.access_id, live.accepted_at, live.channel = PortalLink.Status.ACTIVE, access_id, now, "signup"
+        live.save(update_fields={"status", "access_id", "accepted_at", "channel"})
+        return
+    PortalLink(
+        sysid=uuid.uuid5(uuid.NAMESPACE_URL, f"med-portal:signup:{portal.organization_id}:{patient_id}:{access_id}"),
+        organization_id=portal.organization_id,
+        portal=portal,
+        patient_id=patient_id,
+        recipient=PortalLink.Recipient.PATIENT,
+        recipient_key="patient",
+        status=PortalLink.Status.ACTIVE,
+        access_id=access_id,
+        accepted_at=now,
+        channel="signup",
+    ).save()
+
+
+def recognize_signup(*, user_id: UUID, email: str, data: dict[str, Any]) -> UUID | None:
+    """The recognizer of the core's self signup (#192): the adult patient of the verified email and birth date.
+
+    Runs in the system context of the organization, in the admission's transaction. ``None`` for
+    anything else (a minor, who enters through the legal representative's invitation, included),
+    so the person sees the core's neutral answer whatever the reason; the patient who already has
+    an access is not recognized again.
+    """
+    from applications.med_patients.service_api import PatientService
+
+    if Portal.objects.first() is None:
+        return None
+    patients = PatientService()
+    patient_id = patients.recognize_portal_patient(actor=None, email=email, birth_date=data.get("birth_date"))
+    if patient_id is None or not _adult(patients.summary(actor=None, patient_id=patient_id)):
+        return None
+    if PortalLink.objects.filter(
+        patient_id=patient_id, recipient_key="patient", status=PortalLink.Status.ACTIVE
+    ).exists():
+        return None
+    return patient_id
 
 
 def portal_patient_ids(*, actor: Any, access_id: UUID) -> tuple[Any, ...]:
@@ -660,7 +723,9 @@ class PortalService(ServiceAPI):
             .exclude(pk=row.pk)
             .exists()
         ):
-            access = external.access_for(actor=actor, app_label=APP_LABEL, subject_ref=row.pk)
+            # The core's subject of a self signup's link is the patient (#192); of an invitation's, the link.
+            subject = row.patient_id if row.channel == "signup" else row.pk
+            access = external.access_for(actor=actor, app_label=APP_LABEL, subject_ref=subject)
             if access is not None and access.is_active:
                 external.revoke(actor=actor, access_id=access.sysid, expected_revision=access.revision)
         row.status, row.revoked_at, row.revoked_by = PortalLink.Status.REVOKED, timezone.now(), actor.pk

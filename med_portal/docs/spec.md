@@ -46,6 +46,13 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
    - sem outra ligação ativa, o acesso do núcleo é revogado;
    - nada é apagado.
 
+**Inscrição pelo portal (#192).** O paciente já cadastrado pode entrar sem convite quando a clínica abre a inscrição do Portal do paciente em **Pessoas externas** (desligada por padrão):
+
+- a página é a do núcleo (`/portal/signup/<org>/med_portal/`): a pessoa entra ou cria a conta, confirma o e-mail e informa a data de nascimento;
+- o reconhecedor da app pede ao Medvita Core o paciente do e-mail verificado e da data (`PatientService.recognize_portal_patient`, em `system_context`): só um paciente vivo, ativo, maior de idade e sem acesso ativo é reconhecido; nenhum, dois (gêmeos com o mesmo e-mail), menor de idade ou já com acesso dão a mesma resposta neutra do núcleo;
+- o reconhecido ganha a ligação ativa do paciente (ou o convite aberto dele vira esse acesso), com o canal `signup`; o responsável segue por convite;
+- a data informada vai só para o reconhecedor: nunca para o banco, o log ou a URL; a revogação pela clínica fecha também o acesso do núcleo.
+
 **Acompanhante (#193).**
 
 1. O paciente maior de idade (pela data de nascimento do cadastro) pode autorizar, na clínica, um responsável que não é o representante legal a acompanhá-lo no portal: o cônjuge, um filho, um cuidador.
@@ -101,6 +108,7 @@ O Receita Saúde não tem PDF aqui: o recibo é emitido e guardado no sistema da
 - A pessoa vê e abre só os recibos dos pacientes ligados; o recibo de outro paciente e o membro da clínica recebem 404.
 - Os documentos emitidos dos pacientes da pessoa (com o escopo `documentos`) são listados e baixados pelo download do portal do núcleo; o de outro paciente, o rascunho e o substituído respondem 404, e cada download fica na trilha do prontuário.
 - O recibo ou o documento novo do paciente com acesso vira um aviso no canal preferido, só com o endereço do portal; sem acesso ou com o acesso revogado, nada vai.
+- Com a inscrição aberta, só o paciente adulto do e-mail verificado e da data de nascimento do cadastro entra sozinho; qualquer outro vê a resposta neutra.
 - O acompanhante é convidado só com escopos e para paciente maior de idade; vê só o que foi escolhido, não marca nem aceita termo, e o paciente o retira no portal.
 - A página inicial mostra os painéis das apps ativas, e a pré-consulta pendente do paciente ligado aparece nela.
 - O aceite de um termo grava a versão, a hora, o acesso e o resumo do texto, e cria o consentimento no cadastro; termo alterado pede novo aceite, e o aceite de uma página antiga é recusado.

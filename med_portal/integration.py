@@ -164,18 +164,20 @@ HOME_SLOT = Slot(
 def register_all() -> None:
     """Called in ``ready()``: the admission, the resolver, the notices, the states, the setup step and the panels."""
     from applications.med_patients.service_api import SetupStep, register_portal_patients, register_setup_step
-    from skeleton.service_api.external import register_external_admission
+    from skeleton.service_api.external import register_external_admission, register_external_signup
     from skeleton.system.slots import contribute, declare_slot
     from skeleton.web.vocabulary import register_status
 
+    from .forms import SignupForm
     from .notices import register_notices
     from .phone import register_phone_channel
-    from .service_api import admit, portal_patient_ids
+    from .service_api import admit, portal_patient_ids, recognize_signup
 
     register_external_admission(APP_LABEL, admit)
     register_portal_patients("med_portal.links", portal_patient_ids)
     register_notices()
     register_phone_channel()
+    register_external_signup(APP_LABEL, form=SignupForm, recognizer=recognize_signup)
     register_status(
         LINK_STATUS,
         {
