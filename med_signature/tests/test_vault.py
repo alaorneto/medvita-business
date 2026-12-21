@@ -446,3 +446,20 @@ def test_the_settings_page_takes_the_a1_file(keyed):
     wrong = SimpleUploadedFile("a1.pfx", pki.pfx(*pki.company()), content_type="application/x-pkcs12")
     refused = admin.post(reverse("med_signature:settings", args=(org,)), {"pfx": wrong, "password": "errada"})
     assert refused.status_code == 400 and "A senha não abre" in refused.content.decode()
+
+
+def test_the_expiry_notice_reaches_the_inbox_of_who_reads_the_vault(vault):
+    """The core's fan-out runs in system context: the re-check still finds who reads the vault (#199)."""
+    from skeleton.service_api.notifications import NotificationService
+    from skeleton.testing.jobs import run_pending_jobs
+
+    from ..jobs import sweep_job
+
+    vault.psc.holder = pki.issue(common="ANA MEDICA:12345678909", cpf=pki.CPF, days=20)
+    linked = vault.link()
+    vault.authorize(linked.sysid)
+    with vault.clinic.as_system():
+        sweep_job()
+    run_pending_jobs()
+    with vault.clinic.as_user(vault.side.doctor) as doctor:
+        assert NotificationService().unread_count(actor=doctor) >= 1
