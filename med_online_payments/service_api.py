@@ -31,14 +31,14 @@ from skeleton.service_api import (
     service_method,
 )
 
-from .models import PaymentAccount, PaymentLink
+from .models import PaymentAccount, PaymentLink, Prepayment
 
 APP_LABEL = "med_online_payments"
 ACCOUNT_TABLE = "med_online_payments.paymentaccount"
 LINK_JOB = "med_online_payments.create_link"
 LIVE = (PaymentLink.Status.PENDING, PaymentLink.Status.OPEN)
 
-__all__ = ["AccountInfo", "LinkInfo", "OnlinePaymentsService"]
+__all__ = ["AccountInfo", "LinkInfo", "OnlinePaymentsService", "PortalPrepayment"]
 
 
 # --------------------------------------------------------------------------------------- DTOs
@@ -53,6 +53,9 @@ class AccountInfo:
     max_installments: int
     writable: bool
     revision: int
+    # The prepayment of the online booking (#49): the schedules that ask it and the hours to pay.
+    prepaid_schedules: tuple[UUID, ...] = ()
+    prepay_hours: int = 24
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,8 +78,31 @@ class LinkInfo:
     expired: bool
 
 
+@dataclass(frozen=True, slots=True)
+class PortalPrepayment:
+    """What the portal shows of a prepayment (#49): the time, the amount, the deadline and the provider's page."""
+
+    sysid: UUID
+    patient_id: UUID
+    patient_name: str
+    starts_at: datetime
+    amount: int
+    deadline: datetime
+    url: str
+
+
 def account_info(row: PaymentAccount, *, writable: bool) -> AccountInfo:
-    return AccountInfo(row.pk, row.name, row.provider, row.link_hours, row.max_installments, writable, row.revision)
+    return AccountInfo(
+        row.pk,
+        row.name,
+        row.provider,
+        row.link_hours,
+        row.max_installments,
+        writable,
+        row.revision,
+        tuple(UUID(value) for value in row.prepaid_schedules),
+        row.prepay_hours,
+    )
 
 
 def link_info(row: PaymentLink) -> LinkInfo:
@@ -264,6 +290,72 @@ class OnlinePaymentsService(ServiceAPI):
         row.link_hours, row.max_installments = hours, installments
         row.save(update_fields={"link_hours", "max_installments"})
         return account_info(row, writable=True)
+
+    @service_method(read_only=False, since="0.4.0")
+    def configure_prepayment(
+        self, *, actor: Any, schedule_ids: tuple[UUID, ...], prepay_hours: int, expected_revision: int
+    ) -> AccountInfo:
+        """The schedules whose online bookings are paid before they are confirmed, and the hours to pay (#49).
+
+        A schedule the actor does not read is refused, so nobody turns on a prepayment of a schedule
+        they do not see. The bookings already made are kept as they are.
+        Autorização: alteração da conta e leitura de cada agenda.
+        Erros: NotFound; Forbidden se só lê; InvalidInput para mais de 50 agendas, agenda ilegível ou
+        horas fora de 1 a 168; Conflict("stale_revision").
+        Efeitos: grava a conta.
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+
+        row = _account(actor, write=True)
+        hours = _int(prepay_hours, "prepay_hours", 1, 168)
+        if not isinstance(schedule_ids, tuple) or len(schedule_ids) > 50:
+            raise InvalidInput({"schedule_ids": [gettext("Escolha até 50 agendas.")]})
+        chosen = {as_uuid(value, field="schedule_ids") for value in schedule_ids}
+        readable = {item.sysid for item in SchedulingService().schedules(actor=actor, active_only=False)}
+        if chosen - readable:
+            raise InvalidInput({"schedule_ids": [gettext("Agenda desconhecida.")]})
+        _check_revision(row, expected_revision)
+        row.prepaid_schedules = sorted(str(value) for value in chosen)
+        row.prepay_hours = hours
+        row.save(update_fields={"prepaid_schedules", "prepay_hours"})
+        return account_info(row, writable=True)
+
+    @service_method(read_only=True, since="0.4.0", allow_external=True)
+    def portal_prepayments(self, *, actor: Any) -> tuple[PortalPrepayment, ...]:
+        """In the portal (#49): the appointments of the person's patients waiting for the prepayment, with the page.
+
+        Only the ones whose link is open before the deadline; the soonest deadline first.
+        Autorização: só no portal, pelo vínculo do paciente com o escopo ``act`` (agir por ele).
+        Erros: Forbidden fora do portal; NotFound sem acesso externo ativo.
+        Efeitos: nenhum.
+        """
+        from applications.med_patients.service_api import PatientService
+
+        patients = {item.sysid: item for item in PatientService().portal_patients(actor=actor, scope="act")}
+        if not patients:
+            return ()
+        rows = (
+            Prepayment.objects.select_related("link")
+            .filter(
+                patient_id__in=patients,
+                status=Prepayment.Status.WAITING,
+                deadline__gt=timezone.now(),
+                link__status=PaymentLink.Status.OPEN,
+            )
+            .order_by("deadline", "sysid")[:20]
+        )
+        return tuple(
+            PortalPrepayment(
+                row.pk,
+                row.patient_id,
+                patients[row.patient_id].display_name,
+                as_utc(row.starts_at),
+                row.link.amount,
+                as_utc(row.deadline),
+                row.link.url,
+            )
+            for row in rows
+        )
 
     # ---------------------------------------------------------------- links
 

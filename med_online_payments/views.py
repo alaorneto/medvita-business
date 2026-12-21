@@ -120,17 +120,49 @@ def setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 @clinic_page()
 def settings(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """Configurações › Pagamento online: validity and installments, and how to connect Mercado Pago."""
+    from applications.med_scheduling.service_api import SchedulingService
+
     service = _service()
     try:
         account = service.account(actor=request.user)
     except NotFound:
         raise Http404 from None
+    prepaying = request.method == "POST" and request.POST.get("form") == "prepayment"
+    schedules = SchedulingService().schedules(actor=request.user)
+    prepayment = forms.PrepaymentForm(
+        request.POST if prepaying else None,
+        schedules=schedules,
+        initial={
+            "schedules": [str(value) for value in account.prepaid_schedules],
+            "prepay_hours": account.prepay_hours,
+        },
+    )
     form = forms.AccountForm(
-        request.POST or None,
+        None if prepaying else request.POST or None,
         initial={"link_hours": account.link_hours, "max_installments": account.max_installments},
     )
     status = 200
-    if request.method == "POST":
+    if prepaying:
+        status = 400
+        if prepayment.is_valid():
+            try:
+                with transaction.atomic():
+                    service.configure_prepayment(
+                        actor=request.user,
+                        schedule_ids=tuple(UUID(value) for value in prepayment.cleaned_data["schedules"]),
+                        prepay_hours=prepayment.cleaned_data["prepay_hours"],
+                        expected_revision=_revision(request),
+                    )
+            except Forbidden:
+                raise Http404 from None
+            except InvalidInput as error:
+                prepayment.add_error(None, _errors(error))
+            except Conflict as error:
+                prepayment.add_error(None, conflict_text(error))
+            else:
+                messages.success(request, gettext("Pagamento antecipado atualizado."))
+                return redirect("med_online_payments:settings", organization_id)
+    elif request.method == "POST":
         status = 400
         if form.is_valid():
             try:
@@ -157,6 +189,8 @@ def settings(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "organization_id": organization_id,
             "account": account,
             "form": form,
+            "prepayment": prepayment,
+            "schedule_names": {item.sysid: item.name for item in schedules},
             "webhook_url": webhook_url(request, organization_id),
         },
         status=status,

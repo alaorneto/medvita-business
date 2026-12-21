@@ -51,6 +51,8 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
 
 **Painéis da página inicial (#47).** Depois dos pacientes, a página desenha o encaixe `med_portal.home_panels` (contrato em [service-api.md](service-api.md#encaixe-oferecido)). Cada app mostra ali o que a pessoa tem a fazer, sem dependência entre as apps. A Pré-consulta lista os formulários pendentes, e a resposta é na página dela (`/portal/<organização>/apps/med_intake/<pedido>/`).
 
+**Pagamento antecipado (#49).** É do Pagamento online: numa agenda que o pede, a consulta marcada aqui só é confirmada depois do pagamento pelo link, que o painel "Pagamento antecipado" da página inicial mostra (`med_online_payments/docs/spec.md`). O Portal não sabe de pagamento.
+
 **Recibos (#48).** "Recibos" (`recibos/`) lista os recibos dos pacientes da pessoa, do mais recente ao mais antigo, até 50, por `FinanceService.portal_receipts`. Cada um abre a segunda via (`recibos/<recibo>/`), relida a cada pedido por `portal_receipt`, para imprimir ou salvar em PDF pelo navegador; o anulado vem marcado. Recibo de outro paciente responde como inexistente.
 
 **Termos e consentimentos (#132).**

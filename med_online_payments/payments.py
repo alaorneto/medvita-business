@@ -143,6 +143,10 @@ def _register(row: PaymentLink, found: ProviderPayment) -> str:
         else:
             row.payment_id, row.reason = payment.sysid, ""
     row.save(update_fields={"provider_payment_id", "paid_at", "status", "reason", "payment"})
+    if row.payment_id:
+        from .prepayments import on_link_paid
+
+        on_link_paid(row)  # The prepayment of an online booking (#49) confirms the appointment.
     return "registered" if row.payment_id else row.reason
 
 
