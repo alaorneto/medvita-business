@@ -123,6 +123,11 @@ jobs:
           python tools/test_shard.py --check 3
           mapfile -t files < <(python tools/test_shard.py "${{ matrix.shard }}" 3)
           python -m pytest -q -n "${WORKERS}" --dist loadfile --durations=10 "${files[@]}"
+      - name: Orçamento de 300 ms das telas
+        # O tempo só se mede com a máquina livre (#142): o arquivo fica fora das partes e roda sozinho,
+        # sem -n, depois da suíte da parte mais curta (a 2), no banco base já provisionado.
+        if: matrix.shard == 2 && matrix.python == '3.14'
+        run: python -m pytest tests/test_page_budget.py -q -s
 
   packages:
     runs-on: ubuntu-latest

@@ -24,6 +24,7 @@ Em divergência, vale o do núcleo; depois, o do Medvita Core. Este arquivo guar
 - Uma app só importa de outra o `service_api` dela. O sentido contrário é feito por eventos de domínio do núcleo e pelos registries exportados no `service_api`.
 - Quando uma app precisa de um ponto de extensão que o Medvita Core não tem, a mudança é uma issue no Medvita Core; nunca se contorna lendo modelo de outra app.
 - `tests/` da raiz guarda os cenários que cruzam apps; `tools/` guarda scripts de desenvolvimento, que nunca entram num pacote.
+- Toda tela das apps daqui responde no orçamento de 300 ms do núcleo (`SKELETON_REQUEST_BUDGET_MS`): `tests/test_page_budget.py` percorre as telas de cada app, pelo cenário dela, e reprova a que passa. Uma app nova entra nele (`PREPARE` e `MIN_ROUTES`) na issue que a cria; uma tela acima do orçamento só passa em `KNOWN_OVER`, com a issue que a corrige, e essa lista só diminui (`docs/development.md`).
 
 ## Interface (v6)
 
