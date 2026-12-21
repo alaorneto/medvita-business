@@ -86,14 +86,17 @@ As fontes foram lidas em 21/12/2026.
   - **Texto:** Claude no Amazon Bedrock pelo perfil global, com o modo de retenção `none`. O modelo é um dos que admitem retenção zero (Sonnet 5.5 hoje). O texto pode ser processado fora do Brasil: é transferência internacional coberta pelas cláusulas-padrão, declarada à clínica e ao paciente.
   - Trocar de provedor ou de modelo é uma issue que revisa este ADR.
 - **Credencial:**
-  - É da plataforma, não da clínica: um papel IAM do ambiente, fora do banco. Nunca vai para log, evento, erro ou URL.
+  - É da plataforma, não da clínica: um segredo da instância (`secret_fields`, como o da Telemedicina), cifrado e lido só pelo job de sistema (`AppSecretService`). Nunca vai para log, evento, erro, URL ou nome de arquivo.
   - As chamadas rodam em job do núcleo, com idempotência pelo `sysid` do pedido e nova tentativa.
   - O uso é medido para a cobrança, conforme o `docs/billing.md` do núcleo.
 - **Retenção:**
   - **Áudio:** fica como anexo do pedido só até a transcrição. Depois é retirado e expurgado no prazo dos anexos excluídos, e nunca é guardado no prontuário.
   - **Transcrição e rascunho:** ficam só na app, até o médico aceitar ou descartar, ou por 7 dias. Depois o texto é apagado (`redacted_at`) e o pedido guarda só a situação.
   - **Rascunho aceito:** entra no atendimento pelo `RecordsService` do médico, como texto que ele revisa e salva.
-  - **Resumo (#53):** não é guardado. É gerado sob demanda, mostrado e esquecido.
+  - **Resumo (#53):** não entra no prontuário.
+    - Ele é gerado sob demanda por um job, porque o núcleo não chama serviço externo durante uma requisição e só o job de sistema lê a credencial.
+    - Por isso, o trecho do histórico lido pelo médico e o resumo ficam no pedido da app só até o resumo ser mostrado uma vez, ou no máximo 15 minutos. Depois são apagados (`redacted_at`).
+    - Esta é a revisão da decisão inicial, que era nunca guardar. Ela foi forçada pelas regras do núcleo na implementação.
 - **Médico e prontuário (Resolução CFM 2.454):**
   - O rascunho nunca é assinado nem finalizado pela app: só o médico salva, edita e assina.
   - O atendimento que recebeu um rascunho registra "Rascunho elaborado com apoio de inteligência artificial e revisado pelo médico."
