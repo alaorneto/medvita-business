@@ -11,7 +11,8 @@
   "dependencies": {
     "io.medvita.finance": ">=0.24.0,<0.25.0",
     "io.medvita.patients": ">=0.24.0,<0.25.0",
-    "io.medvita.scheduling": ">=0.24.0,<0.25.0"
+    "io.medvita.scheduling": ">=0.24.0,<0.25.0",
+    "org.skeleton.ledger": ">=0.35.0,<0.36.0"
   },
   "description": "Link de pagamento da conta por Pix ou cartão na conta da própria clínica no Mercado Pago, registrado no caixa quando o provedor confirma.",
   "files": [],
@@ -28,7 +29,7 @@
       "med_online_payments"
     ],
     "leaves": [
-      "0004_record_infrastructure"
+      "0006_record_infrastructure"
     ]
   },
   "name": "Pagamento online",
@@ -91,11 +92,24 @@
       {
         "code": "mercadopago",
         "label": "Pagamentos do Mercado Pago"
+      },
+      {
+        "code": "asaas",
+        "label": "Pagamentos do Asaas"
       }
     ],
     "model_ui": [],
-    "navigation": [],
+    "navigation": [
+      {
+        "action": "update",
+        "label": "Conciliação bancária",
+        "subject": "Gestão",
+        "table_key": "med_online_payments.paymentaccount",
+        "url_name": "med_online_payments:reconciliation"
+      }
+    ],
     "outbound_hosts": [
+      "api.asaas.com",
       "api.mercadopago.com"
     ],
     "secret_fields": [
@@ -108,6 +122,16 @@
         "name": "mercadopago_webhook_secret",
         "label": "Assinatura secreta do webhook do Mercado Pago",
         "help_text": "A assinatura secreta que o Mercado Pago mostra ao salvar o webhook da aplicação da clínica. Fica cifrada e nunca aparece de novo."
+      },
+      {
+        "name": "asaas_api_key",
+        "label": "Chave de API do Asaas",
+        "help_text": "A chave de API de produção da conta da clínica no Asaas (Integrações › Chaves de API). Fica cifrada e nunca aparece de novo."
+      },
+      {
+        "name": "asaas_webhook_token",
+        "label": "Token do webhook do Asaas",
+        "help_text": "O token de autenticação que a clínica escolheu ao salvar o webhook no Asaas (32 a 255 caracteres, sem espaços, diferente da chave de API). Fica cifrado e nunca aparece de novo."
       }
     ],
     "service_api": {

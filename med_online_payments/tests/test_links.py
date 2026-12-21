@@ -14,6 +14,7 @@ import json
 import pytest
 from django.test import Client
 from django.urls import reverse
+from django.utils import timezone
 
 from applications.med_finance.service_api import FinanceService
 from skeleton.service_api import Conflict, Forbidden, NotFound
@@ -115,6 +116,16 @@ def test_a_paid_link_registers_the_payment_once_and_a_refund_reverses_it(ready, 
     assert (charge.status, charge.balance) == ("paid", 0)
     assert (payment.origin, payment.method, payment.amount, payment.fee) == ("med_online_payments", "pix", 25000, 248)
     assert payment.session_id is None
+    with ready.clinic.as_user(ready.side.admin) as admin:  # #117: the ledger shows the provider's fee
+        from skeleton.contrib.ledger.service_api import LedgerService
+
+        ledger = LedgerService()
+        fees = next(
+            item.account_id for item in ledger.account_keys(actor=admin) if item.code == "med_finance.payment_fees"
+        )
+        day = payment.received_at.astimezone(timezone.get_current_timezone()).date()
+        lines = ledger.account_statement(actor=admin, account_id=fees, start=day, end=day).page.items
+        assert [(line.debit, line.credit) for line in lines] == [(248, 0)]
     with ready.clinic.as_user(ready.side.reception) as actor:  # the desk's session was never opened
         assert FinanceService().current_session(actor=actor) is None
     again = ready.notify("1234567890", answers=((200, mp_payment(link)),))

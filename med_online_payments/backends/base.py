@@ -49,6 +49,9 @@ class ProviderPayment:
 
     provider_payment_id: str = ""
     reference: str = ""
+    # The provider's id of the link the payment came from, when the payment does not carry the
+    # reference itself (Asaas, #188).
+    link_ref: str = ""
     outcome: str = WAITING
     returned_reason: str = ""  # "refunded" or "charged_back" when RETURNED.
     method: str = ""
@@ -56,6 +59,53 @@ class ProviderPayment:
     fee: int = 0
     installments: int = 1
     authorization_code: str = ""
+    paid_at: datetime | None = None
+    error: str = ""
+
+
+# What the app does with a terminal's order (#115), besides PAID, RETURNED and WAITING.
+FAILED, CANCELLED, EXPIRED = "failed", "cancelled", "expired"
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalRequest:
+    """A charge on a terminal: ``reference`` is the terminal charge's ``sysid`` (external reference and key)."""
+
+    reference: str
+    terminal_id: str
+    amount: int  # Centavos.
+    card_type: str  # "any", "debit_card" or "credit_card" (TerminalCharge.CardType).
+    installments: int
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class OrderResult:
+    order_id: str = ""
+    error: str = ""
+    # Cancelling: True when the provider cancelled at once; False when the terminal still has to confirm.
+    cancelled: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderOrder:
+    """A terminal's order as the provider confirms it when asked.
+
+    ``outcome`` is ``PAID``, ``RETURNED``, ``FAILED``, ``CANCELLED``, ``EXPIRED`` or ``WAITING`` (created,
+    at the terminal, waiting for an action). ``method`` is empty for a method the cash desk does not
+    register here (QR, voucher). ``nsu`` is the acquirer's reference the provider gives, kept as the
+    payment's authorization code. ``detail`` is the provider's status code, for the reason.
+    """
+
+    order_id: str = ""
+    reference: str = ""
+    outcome: str = WAITING
+    detail: str = ""
+    method: str = ""
+    amount: int = 0
+    installments: int = 1
+    payment_id: str = ""
+    nsu: str = ""
     paid_at: datetime | None = None
     error: str = ""
 
@@ -74,3 +124,15 @@ class PaymentBackend(Protocol):
 
     def notice_payment_id(self, payload: Any) -> str:
         """The provider's payment id a verified notice is about, or "" for a notice of anything else."""
+
+    def create_order(self, *, request: TerminalRequest) -> OrderResult:
+        """Send a charge to the terminal (#115); idempotent by ``request.reference``."""
+
+    def cancel_order(self, *, order_id: str, reference: str) -> OrderResult:
+        """Ask the provider to cancel an order still at the terminal."""
+
+    def fetch_order(self, *, order_id: str) -> ProviderOrder:
+        """Ask the provider for one order of the clinic's account: the only source of what is registered."""
+
+    def notice_order_id(self, payload: Any) -> str:
+        """The provider's order id a verified notice is about, or "" for a notice of anything else."""

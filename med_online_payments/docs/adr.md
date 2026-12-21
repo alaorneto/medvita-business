@@ -155,7 +155,7 @@ São issues no Medvita Core, antes de #114 e #117:
 
 - **A clínica que quer o link** abre ou usa a conta dela no Mercado Pago e a liga pela tela da app. A tarifa e o prazo de recebimento são os da conta dela, e a app mostra a taxa de cada pagamento.
 - **O desenvolvimento** cria uma aplicação Katuá no Mercado Pago (OAuth e webhook). O `client_secret` fica como segredo da instância.
-- **A maquininha** é só a Point do Mercado Pago. Quem tem maquininha de outra marca segue digitando o pagamento no caixa.
+- **A maquininha** (#115, 21/12/2026) usa a Orders API: a order guarda a cobrança como referência, o aviso do tópico `order` chega pelo mesmo webhook, assinado como o dos pagamentos, e a order é pedida ao Mercado Pago antes de registrar. A order não traz o código de autorização com esse nome nem a tarifa: a referência do pagamento (`reference_id`) entra como código de autorização e a tarifa fica para a conciliação. É só a Point do Mercado Pago. Quem tem maquininha de outra marca segue digitando o pagamento no caixa.
 - **O registro** sempre passa por consulta ao provedor. Um provedor fora do ar atrasa o registro, mas não o perde: o job tenta de novo.
 - **Novas tarefas (#114 a #117):**
   - #114: o link e o recebimento.
@@ -163,6 +163,7 @@ São issues no Medvita Core, antes de #114 e #117:
   - #116: o OFX.
   - #117: a taxa, que depende do Medvita Core.
   - O Asaas fica numa issue nova.
+  - Feito em #188 (21/12/2026): link de pagamento à vista, aviso pelo token estático tratado como gatilho, pagamento consultado antes de registrar; o parcelamento fica fora, porque o Asaas faz de cada parcela uma cobrança.
 - **A rever** quando houver preço oficial do Mercado Pago lido na página, quando o Pix Automático entrar (#60) e se o Open Finance ficar viável.
 
 ## 2. Credenciais da própria aplicação da clínica, sem OAuth (#114)

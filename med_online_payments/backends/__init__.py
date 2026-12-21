@@ -11,7 +11,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from .base import (
+    CANCELLED,
     ERRORS,
+    EXPIRED,
+    FAILED,
     METHODS,
     PAID,
     RETURNED,
@@ -19,12 +22,18 @@ from .base import (
     WAITING,
     LinkRequest,
     LinkResult,
+    OrderResult,
     PaymentBackend,
+    ProviderOrder,
     ProviderPayment,
+    TerminalRequest,
 )
 
 __all__ = [
+    "CANCELLED",
     "ERRORS",
+    "EXPIRED",
+    "FAILED",
     "METHODS",
     "PAID",
     "RETURNED",
@@ -32,8 +41,11 @@ __all__ = [
     "WAITING",
     "LinkRequest",
     "LinkResult",
+    "OrderResult",
     "PaymentBackend",
+    "ProviderOrder",
     "ProviderPayment",
+    "TerminalRequest",
     "backend_for",
     "override",
 ]
@@ -48,6 +60,10 @@ def backend_for(provider: str) -> PaymentBackend:
         from .mercadopago import MercadoPagoBackend
 
         return MercadoPagoBackend()
+    if provider == "asaas":
+        from .asaas import AsaasBackend
+
+        return AsaasBackend()
     raise LookupError(provider)
 
 

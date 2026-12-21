@@ -61,6 +61,9 @@ def create_link_job(*, link_id: Any) -> None:
         else:
             row.status, row.provider_ref, row.url = PaymentLink.Status.OPEN, result.provider_ref, result.url
         row.save(update_fields={"status", "reason", "provider_ref", "url"})
+        from . import dunning
+
+        dunning.on_link_ready(row)  # The dunning steps waiting for the link (#130).
 
 
 def notice_job(*, delivery_id: Any) -> None:
@@ -72,9 +75,19 @@ def notice_job(*, delivery_id: Any) -> None:
     if delivery.body_purged or account is None:
         return
     backend = backend_for(account.provider)
-    payment_id = backend.notice_payment_id(delivery.json())
+    payload = delivery.json()
+    payment_id = backend.notice_payment_id(payload)
     if payment_id:
         handle_payment(account, payment_id)
+        return
+    order_id = backend.notice_order_id(payload)  # A terminal's order (#115).
+    if order_id:
+        from . import terminals
+
+        try:
+            terminals.handle_order(account, order_id)
+        except terminals.ProviderUnavailable as error:
+            raise ProviderUnavailable(str(error)) from None
 
 
 def handle_payment(account: PaymentAccount, payment_id: str) -> str:
@@ -92,11 +105,13 @@ def apply(found: ProviderPayment) -> str:
     import uuid
 
     try:
-        reference = uuid.UUID(found.reference)
+        rows = PaymentLink.objects.filter(pk=uuid.UUID(found.reference))
     except ValueError:
-        return "unknown_reference"
+        if not found.link_ref:
+            return "unknown_reference"
+        rows = PaymentLink.objects.filter(provider_ref=found.link_ref)  # Asaas: the payment names its link.
     with transaction.atomic():
-        row = PaymentLink.objects.select_for_update().filter(pk=reference).first()
+        row = rows.select_for_update().first()
         if row is None:
             return "unknown_reference"
         if row.provider_payment_id and row.provider_payment_id != found.provider_payment_id:

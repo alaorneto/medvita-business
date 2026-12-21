@@ -6,7 +6,7 @@
 
 | Método | Para quê |
 |---|---|
-| `setup(*, actor, writer_group_ids, reader_group_ids, idempotency_key) -> AccountInfo` | Cria a conta, a compartilha e habilita os caixas; a mesma chave devolve a mesma |
+| `setup(*, actor, writer_group_ids, reader_group_ids, idempotency_key, provider="mercadopago") -> AccountInfo` | Cria a conta no provedor (`mercadopago` ou `asaas`, #188), a compartilha e habilita os caixas; a mesma chave devolve a mesma |
 | `account(*, actor) -> AccountInfo` | A conta e se o ator a altera |
 | `is_set_up(*, actor) -> bool` | Se a conta existe (passo do assistente) |
 | `configure(*, actor, link_hours, max_installments, expected_revision) -> AccountInfo` | A validade dos links e as parcelas do cartão |
@@ -15,17 +15,30 @@
 | `cancel_link(*, actor, link_id, expected_revision) -> LinkInfo` | Para de oferecer um link vivo |
 | `configure_prepayment(*, actor, schedule_ids, prepay_hours, expected_revision) -> AccountInfo` | As agendas com pagamento antecipado do agendamento online e o prazo para pagar (#49) |
 | `portal_prepayments(*, actor) -> tuple[PortalPrepayment, ...]` | No portal (`allow_external`, escopo `act`): as consultas aguardando o pagamento antecipado, com a página do Mercado Pago |
+| `configure_dunning(*, actor, days, expected_revision) -> AccountInfo` | A régua de cobrança: até três passos, em dias depois do vencimento; vazio desliga (#130) |
+| `configure_terminals(*, actor, terminals, expected_revision) -> AccountInfo` | As maquininhas Point da clínica, no modo PDV (#115) |
+| `charge_on_terminal(*, actor, charge_id, terminal_id, card_type, installments, idempotency_key) -> TerminalChargeInfo` | Envia o saldo da conta a receber à maquininha; um job cria a order |
+| `terminal_charges_for_charge(*, actor, charge_id) -> tuple[TerminalChargeInfo, ...]` | As cobranças na maquininha de uma conta a receber (painel) |
+| `cancel_terminal_charge(*, actor, terminal_charge_id, expected_revision) -> TerminalChargeInfo` | Cancela a cobrança antes de a maquininha recebê-la, ou pede o cancelamento ao Mercado Pago |
+| `reconciliation_accounts(*, actor) -> tuple[LedgerAccountChoice, ...]` | As contas de ativo do livro que o ator lê, o banco do caixa primeiro (#116) |
+| `import_statement(*, actor, ledger_account_id, data) -> StatementInfo` | Importa o extrato OFX de uma conta do livro, só os lançamentos novos (#116) |
+| `open_bank_lines(*, actor, ledger_account_id) -> tuple[BankLineInfo, ...]` | Os lançamentos a conciliar, com os pares sugeridos no livro |
+| `decided_bank_lines(*, actor, ledger_account_id) -> tuple[BankLineInfo, ...]` | Os últimos lançamentos conciliados ou sem par |
+| `confirm_bank_pair(*, actor, line_id, ledger_line_id, expected_revision) -> BankLineInfo` | Confirma um dos pares sugeridos |
+| `set_bank_line_aside(*, actor, line_id, expected_revision) -> BankLineInfo` | Marca o lançamento sem par no livro |
+| `reopen_bank_line(*, actor, line_id, expected_revision) -> BankLineInfo` | Desfaz o par ou a marcação |
 
 ## DTOs
 
-`AccountInfo`, `LinkInfo` e `PortalPrepayment`, congelados, com datas em UTC. `AccountInfo.prepaid_schedules` e `prepay_hours` são do pagamento antecipado; `PortalPrepayment` traz o nome de exibição do paciente, o horário, o valor, o prazo e a página. `LinkInfo.expired` diz se um link aberto passou da validade; `url` é a página do Mercado Pago. Nenhum traz credencial ou dado do pagador.
+`AccountInfo`, `LinkInfo` e `PortalPrepayment`, congelados, com datas em UTC. `AccountInfo.prepaid_schedules` e `prepay_hours` são do pagamento antecipado; `PortalPrepayment` traz o nome de exibição do paciente, o horário, o valor, o prazo e a página. `LinkInfo.expired` diz se um link aberto passou da validade; `url` é a página do Mercado Pago. `TerminalInfo` e `TerminalChargeInfo` são da maquininha (#115), sem dado do cartão. `StatementInfo`, `BankLineInfo`, `Suggestion` e `LedgerAccountChoice` são da conciliação (#116); `StatementInfo.again` diz que o arquivo já tinha sido importado. Nenhum traz credencial; o texto do banco de `BankLineInfo.description` pode nomear o pagador.
 
 ## Pontos de extensão usados
 
 - **Financeiro (Medvita Core 0.22):** `FinanceService.register_online_payment` e `reverse_online_payment`, nos jobs, com `origin="med_online_payments"`; `enable_online_payments` no `setup`; `charge` e `desks` nas páginas.
-- **Núcleo:** `register_inbound_webhook("med_online_payments.mercadopago")`, os jobs `med_online_payments.create_link` e `med_online_payments.mercadopago_notice`, `OutboundService` (só `api.mercadopago.com`) e `AppSecretService`.
+- **Núcleo:** `register_inbound_webhook("med_online_payments.mercadopago")`, os jobs `med_online_payments.create_link`, `med_online_payments.mercadopago_notice`, `med_online_payments.terminal_order`, `med_online_payments.terminal_cancel`, `med_online_payments.dunning_scan` (como quem salvou a régua) e `med_online_payments.dunning_send`, os consumidores de `med_finance.charge_paid`, `charge_cancelled` e `payment_registered`, os tipos de mensagem com link `med_online_payments.dunning_1` a `_3` (`link_messages`), `OutboundService` (só `api.mercadopago.com`) e `AppSecretService`.
 - **Registries de `med_patients`:** `register_setup_step("med_online_payments.account", order 47)`.
 - **Pagamento antecipado (#49, Medvita Core 0.24):** `register_charge_origin("med_online_payments")`, `create_charge_by_origin` e `cancel_charge_by_origin`; `SchedulingService.appointment_notice`, `confirm_by_patient` e `cancel_by_patient` nos consumidores de `med_scheduling.appointment_booked` e `appointment_cancelled` e no job `med_online_payments.prepayment_deadline`; `PatientService.portal_patients(scope="act")`.
+- **Livro (núcleo 0.35, `org.skeleton.ledger`):** `LedgerService.account_keys`, `accounts` e `account_statement`, com o ator, na conciliação (#116).
 - **Encaixes:** `med_finance.charge_panels` (`med_online_payments.link`) e `med_portal.home_panels` (`med_online_payments.prepayments`), por nome.
 
 A app ainda não publica eventos nem oferece registries.
