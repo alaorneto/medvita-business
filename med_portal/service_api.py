@@ -77,6 +77,8 @@ class LinkInfo:
     scopes: tuple[str, ...] = ()
     authorized_at: datetime | None = None
     revoked_in_portal: bool = False
+    # #191: "email" or "phone" (WhatsApp, by the Mensagens app).
+    channel: str = "email"
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +157,7 @@ def link_info(row: PortalLink, recipient_name: str = "") -> LinkInfo:
         tuple(row.scopes or ()),
         as_utc(row.authorized_at) if row.authorized_at else None,
         row.revoked_in_portal,
+        row.channel,
     )
 
 
@@ -233,10 +236,47 @@ def _adult(patient: Any) -> bool:
     return (today.year - born.year - ((today.month, today.day) < (born.month, born.day))) >= ADULT_AGE
 
 
+def e164(phone: str) -> str:
+    """A number of the registry in E.164 (#191): Brazilian numbers without the country code get +55."""
+    digits = "".join(character for character in str(phone or "") if character.isdigit())
+    if len(digits) in (10, 11) and not str(phone).strip().startswith("+"):
+        digits = "55" + digits
+    return f"+{digits}" if 8 <= len(digits) <= 15 and digits[0] != "0" else ""
+
+
+def phone_ready() -> bool:
+    """Whether a phone invitation can go (#191): the Mensagens app active, which delivers by WhatsApp."""
+    from skeleton.service_api.registry import service_registry
+    from skeleton.system.applications import application_state
+
+    try:
+        if not application_state("med_messages")["effective"]:
+            return False
+    except KeyError:
+        return False
+    return any(hasattr(cls, "send_access") for cls in service_registry().get("io.medvita.messages", ()))
+
+
+def _address(email: str, phone: str, channel: str, who: str) -> str:
+    """The registry's email or phone (E.164) of the recipient, by the channel chosen."""
+    if channel == "phone":
+        number = e164(phone)
+        if not number:
+            raise InvalidInput(
+                {"recipient": [gettext("%(who)s não tem telefone no cadastro. Complete-o antes.") % {"who": who}]}
+            )
+        return number
+    if not email:
+        raise InvalidInput(
+            {"recipient": [gettext("%(who)s não tem e-mail no cadastro. Complete-o antes.") % {"who": who}]}
+        )
+    return email
+
+
 def _invitation_email(
-    actor: Any, patient: Any, recipient: str, scopes: tuple[str, ...]
+    actor: Any, patient: Any, recipient: str, scopes: tuple[str, ...], channel: str = "email"
 ) -> tuple[str, UUID | None, str]:
-    """The registry's email of the recipient, the guardian and the kind of link.
+    """The registry's email (or phone, #191) of the recipient, the guardian and the kind of link.
 
     The patient and a legal representative see everything; a guardian who is not the legal
     representative is a companion (#193), only of an adult patient and only with ``scopes``.
@@ -246,9 +286,11 @@ def _invitation_email(
     if recipient == "patient":
         if scopes:
             raise InvalidInput({"scopes": [gettext("O paciente vê tudo no portal.")]})
-        if not patient.email:
-            raise InvalidInput({"recipient": [gettext("O cadastro do paciente não tem e-mail. Complete-o antes.")]})
-        return patient.email, None, PortalLink.Recipient.PATIENT
+        return (
+            _address(patient.email, patient.phone, channel, gettext("O cadastro do paciente")),
+            None,
+            (PortalLink.Recipient.PATIENT),
+        )
     guardian_id = as_uuid(recipient, field="recipient")
     for guardian in PatientService().guardians(actor=actor, patient_id=patient.sysid):
         if guardian.sysid != guardian_id:
@@ -267,9 +309,7 @@ def _invitation_email(
                     {"recipient": [gettext("Só o paciente maior de idade autoriza um acompanhante no portal.")]}
                 )
             kind = PortalLink.Recipient.COMPANION
-        if not guardian.email:
-            raise InvalidInput({"recipient": [gettext("O responsável não tem e-mail no cadastro. Complete-o antes.")]})
-        return guardian.email, guardian_id, kind
+        return _address(guardian.email, guardian.phone, channel, gettext("O responsável")), guardian_id, kind
     raise InvalidInput({"recipient": [gettext("Responsável desconhecido.")]})
 
 
@@ -372,6 +412,22 @@ class PortalService(ServiceAPI):
     """The patient portal: who is invited for which patient, and what the person sees inside the portal."""
 
     app_label = APP_LABEL
+    # #191: the messages of a phone invitation, found by the Mensagens app in the service registry.
+    link_messages = (
+        (
+            "med_portal.phone_invitation",
+            "Convite para o portal do paciente",
+            "A clínica convidou você para o portal do paciente. Para entrar, acesse: {link}",
+            "med_patients.contact",
+        ),
+        (
+            "med_portal.phone_code",
+            "Código de acesso ao portal do paciente",
+            "Seu código de acesso ao portal do paciente é {codigo}. Não o informe a ninguém.",
+            "med_patients.contact",
+            "codigo",
+        ),
+    )
 
     # ---------------------------------------------------------------- portal
 
@@ -475,9 +531,20 @@ class PortalService(ServiceAPI):
 
     @service_method(read_only=False, since="0.4.0")
     def invite(
-        self, *, actor: Any, patient_id: UUID, recipient: str, idempotency_key: str, scopes: tuple[str, ...] = ()
+        self,
+        *,
+        actor: Any,
+        patient_id: UUID,
+        recipient: str,
+        idempotency_key: str,
+        scopes: tuple[str, ...] = (),
+        channel: str = "email",
     ) -> LinkInfo:
         """Invite the patient, a legal representative or a companion to the portal by the email of the registry.
+
+        With ``channel="phone"`` (#191, desde 0.4.0), by the registry's phone instead: the core sends
+        the link and, on the invitation page, a one-time code, delivered by WhatsApp through the
+        Mensagens app; only who confirms the number is admitted. Never a number typed here.
 
         ``recipient`` is ``"patient"`` or the ``sysid`` of a guardian. A guardian marked as legal
         representative sees everything; any other guardian is a companion (#193): the adult patient
@@ -485,7 +552,8 @@ class PortalService(ServiceAPI):
         An invitation still open for the same recipient is sent again (the core revokes the old one).
         Autorização: alteração do portal e do cadastro do paciente.
         Erros: NotFound para portal ou paciente ilegível; Forbidden se só lê o portal ou o cadastro;
-        InvalidInput sem e-mail no cadastro, para acompanhante sem escopos ou de paciente menor,
+        InvalidInput sem e-mail (ou telefone) no cadastro, canal desconhecido, telefone sem o app
+        Mensagens ativo, para acompanhante sem escopos ou de paciente menor,
         escopo desconhecido ou paciente que não está ativo; Conflict("already_active") se o destinatário já tem acesso;
         Conflict("external_disabled") com o portal do núcleo desligado.
         Efeitos: grava a ligação (convidado) e o convite do núcleo, que manda o e-mail com o link. A
@@ -504,7 +572,11 @@ class PortalService(ServiceAPI):
         if patient.status != "active" or patient.anonymized_at or patient.processing_restricted:
             raise InvalidInput({"patient_id": [gettext("Só paciente ativo recebe convite para o portal.")]})
         chosen = _scopes(scopes)
-        email, guardian_id, kind = _invitation_email(actor, patient, recipient, chosen)
+        if channel not in ("email", "phone"):
+            raise InvalidInput({"channel": [gettext("Escolha e-mail ou WhatsApp.")]})
+        if channel == "phone" and not phone_ready():
+            raise InvalidInput({"channel": [gettext("O convite pelo WhatsApp pede o aplicativo Mensagens ativo.")]})
+        address, guardian_id, kind = _invitation_email(actor, patient, recipient, chosen, channel)
         recipient_key = "patient" if guardian_id is None else str(guardian_id)
         names = _names(actor, patient)
         live = (
@@ -528,20 +600,22 @@ class PortalService(ServiceAPI):
             scopes=list(chosen),
             authorized_by=actor.pk if chosen else None,
             authorized_at=timezone.now() if chosen else None,
+            channel=channel,
         )
         if live is not None and live.recipient != kind:
             raise Conflict("recipient_changed", gettext("O convite aberto é de outro tipo. Cancele-o antes."))
         if live is not None and tuple(live.scopes or ()) != chosen:
             raise Conflict("scopes_changed", gettext("O convite aberto tem outros escopos. Cancele-o antes."))
+        contact = {"phone": address} if channel == "phone" else {"email": address}
         invitation = ExternalAccessService().invite(
-            actor=actor, email=email, app_label=APP_LABEL, subject_ref=row.pk, idempotency_key=f"{row.pk}:{key}"
+            actor=actor, app_label=APP_LABEL, subject_ref=row.pk, idempotency_key=f"{row.pk}:{key}", **contact
         )
         row.invitation_id, row.invitation_revision = invitation.sysid, invitation.revision
-        row.invited_until = invitation.expires_at
+        row.invited_until, row.channel = invitation.expires_at, channel
         if live is None:
             row.save()
         else:
-            row.save(update_fields={"invitation_id", "invitation_revision", "invited_until"})
+            row.save(update_fields={"invitation_id", "invitation_revision", "invited_until", "channel"})
         return link_info(row, names.get(recipient_key, ""))
 
     @service_method(read_only=False, since="0.4.0")

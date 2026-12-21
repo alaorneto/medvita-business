@@ -32,7 +32,7 @@ def patient_panel(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[
     from applications.med_patients.service_api import PatientService
     from skeleton.service_api import NotFound
 
-    from .service_api import COMPANION_SCOPES, PortalService, _adult
+    from .service_api import COMPANION_SCOPES, PortalService, _adult, e164, phone_ready
 
     service = PortalService()
     try:
@@ -45,7 +45,17 @@ def patient_panel(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[
     active = {_key(link) for link in links if link.status == "active"}
     invited = {_key(link) for link in links if link.status == "invited"}
     writable = portal.writable and patient.writable and patient.status == "active"
-    recipients: list[tuple[Any, ...]] = [("patient", patient.display_name, gettext("Paciente"), bool(patient.email))]
+    by_phone = phone_ready()
+    recipients: list[tuple[Any, ...]] = [
+        (
+            "patient",
+            patient.display_name,
+            gettext("Paciente"),
+            bool(patient.email),
+            by_phone and bool(e164(patient.phone)),
+            False,
+        )
+    ]
     adult = _adult(patient)
     recipients += [
         (
@@ -53,6 +63,7 @@ def patient_panel(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[
             guardian.name,
             gettext("Representante legal") if guardian.is_legal_representative else gettext("Acompanhante"),
             bool(guardian.email),
+            by_phone and bool(e164(guardian.phone)),
             not guardian.is_legal_representative,
         )
         for guardian in guardians
@@ -64,11 +75,11 @@ def patient_panel(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[
             "name": name,
             "role": role,
             "has_email": has_email,
+            "has_phone": has_phone,
             "again": value in invited,
             "companion": companion,
         }
-        for value, name, role, has_email, *rest in recipients
-        for companion in (bool(rest and rest[0]),)
+        for value, name, role, has_email, has_phone, companion in recipients
         if value not in active
     ]
     roles = {
@@ -85,6 +96,7 @@ def patient_panel(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[
         "patient_id": patient_id,
         "status_domain": LINK_STATUS,
         "companion_scopes": [(scope, SCOPE_LABELS[scope]) for scope in COMPANION_SCOPES],
+        "by_phone": by_phone,
     }
 
 
@@ -157,11 +169,13 @@ def register_all() -> None:
     from skeleton.web.vocabulary import register_status
 
     from .notices import register_notices
+    from .phone import register_phone_channel
     from .service_api import admit, portal_patient_ids
 
     register_external_admission(APP_LABEL, admit)
     register_portal_patients("med_portal.links", portal_patient_ids)
     register_notices()
+    register_phone_channel()
     register_status(
         LINK_STATUS,
         {

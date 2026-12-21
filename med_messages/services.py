@@ -56,6 +56,7 @@ REASONS = {
     "survey_off": gettext_lazy("Pesquisa desligada"),
     "campaign_cancelled": gettext_lazy("Campanha cancelada"),
     "notice_gone": gettext_lazy("Aviso sem texto"),
+    "access_expired": gettext_lazy("Convite ou código vencido antes do envio"),
     # The errors of a send that made it fail for good (``backends.ERRORS``).
     "rate_limited": gettext_lazy("Limite de envio do provedor"),
     "invalid_recipient": gettext_lazy("Número ou e-mail recusado pelo provedor"),
@@ -126,6 +127,8 @@ PLACEHOLDERS = {
     "telefone": gettext_lazy("telefone da clínica"),
     "descadastro": gettext_lazy("link para não receber mais campanhas"),
     "aviso": gettext_lazy("texto do aviso que outro aplicativo pede"),
+    # #191: the one-time code of a phone invitation to the portal, only in its own kind of message.
+    "codigo": gettext_lazy("código de acesso ao portal"),
 }
 _FIELD = re.compile(r"\{([^{}]*)\}")
 
@@ -144,6 +147,8 @@ def kind_error(kind: str, fields: tuple[str, ...]) -> str:
     """
     if kind == NOTICE_KIND:
         return "" if set(fields) == {"aviso"} else "notice_fields"
+    if "codigo" in fields and APPOINTMENT_FIELDS.intersection(fields):
+        return "code_fields"
     if "aviso" in fields:
         return "notice_outside"
     if kind == CAMPAIGN_KIND:

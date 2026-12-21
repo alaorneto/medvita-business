@@ -62,6 +62,8 @@ class PortalLink(OrganizationRecord):
     # Medvita Core's ``PORTAL_SCOPES``, never ``act``); ``authorized_by`` is the member who recorded
     # the patient's authorization, at ``authorized_at``. Empty for the patient and the legal representative.
     scopes = models.JSONField(default=list, blank=True)
+    # How the invitation went (#191): the registry's email or, by the Mensagens app, its phone. Never the address.
+    channel = models.CharField(max_length=8, choices=(("email", "email"), ("phone", "phone")), default="email")
     authorized_by = models.UUIDField(null=True, blank=True)
     authorized_at = models.DateTimeField(null=True, blank=True)
     # Who revoked: a member (``revoked_by``), or the patient in the portal (``revoked_in_portal``).

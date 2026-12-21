@@ -112,6 +112,7 @@ def invite(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> Htt
                 recipient=request.POST.get("recipient", "")[:40],
                 idempotency_key=f"page-invite-{request.POST.get('nonce', '')[:40]}",
                 scopes=tuple(request.POST.getlist("scopes")[:3]),
+                channel=request.POST.get("channel", "email")[:8],
             )
     except (NotFound, Forbidden):
         raise Http404 from None
@@ -120,7 +121,10 @@ def invite(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> Htt
     except Conflict as error:
         messages.error(request, conflict_text(error))
     else:
-        messages.success(request, gettext("Convite enviado ao e-mail do cadastro."))
+        if request.POST.get("channel") == "phone":
+            messages.success(request, gettext("Convite enviado pelo WhatsApp ao telefone do cadastro."))
+        else:
+            messages.success(request, gettext("Convite enviado ao e-mail do cadastro."))
     return redirect("med_patients:detail", organization_id, patient_id)
 
 

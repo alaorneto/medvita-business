@@ -190,7 +190,7 @@ def test_the_portal_method_keeps_the_core_contract(ready, clinic):
     from contextlib import contextmanager
 
     kit = external_scenario("med-portal")
-    for label in ("med_patients", "med_scheduling", "med_finance", "med_portal"):
+    for label in ("med_patients", "med_scheduling", "med_finance", "med_records", "med_portal"):
         clinic.activate(label, kit.a, kit.b)
 
     @contextmanager

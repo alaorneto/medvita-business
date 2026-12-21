@@ -23,7 +23,7 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
 
 **Convite (#45).**
 
-1. No painel "Portal do paciente" da página do paciente, quem altera convida o paciente ou um responsável marcado como **representante legal**, sempre para o e-mail do cadastro.
+1. No painel "Portal do paciente" da página do paciente, quem altera convida o paciente ou um responsável marcado como **representante legal**, sempre para o e-mail (ou, pelo WhatsApp, o telefone) do cadastro.
    - Sem e-mail, o painel mostra o motivo e não convida.
    - O paciente precisa estar ativo, sem anonimização nem restrição de tratamento.
 2. A ligação nasce "convidado", e o núcleo manda o e-mail com o link de uso único, válido pelo prazo da política de pessoas externas.
@@ -33,8 +33,14 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
    - o núcleo confere o e-mail verificado da conta;
    - o manipulador de admissão da app torna a ligação "com acesso", com o `access_id`;
    - uma ligação revogada, ou já usada, desfaz o aceite.
-4. **Uma pessoa, vários pacientes:** o mesmo e-mail convidado por pacientes diferentes cai no mesmo acesso, com uma ligação por paciente.
-5. **Revogar:**
+4. **Pelo telefone (#191).** Com o app Mensagens ativo, o painel oferece "E-mail" ou "WhatsApp" para quem tem o contato no cadastro:
+   - o número é sempre o do cadastro (do paciente ou do responsável), em E.164, nunca um digitado; sem telefone ou sem o Mensagens ativo, o convite pelo WhatsApp é recusado;
+   - o núcleo manda o link e, na página do convite, o código de 6 dígitos pelo canal da app (`register_external_phone_channel`), que roda depois do commit no contexto de sistema da clínica e entrega por `MessagesService.send_access` com os modelos `med_portal.phone_invitation` e `med_portal.phone_code`;
+   - só entra quem confirma o número com o código, na conta que o pediu; o número, o link e o código não ficam em lugar nenhum daqui (a mensagem do Mensagens guarda só o tipo, o canal e a situação);
+   - a ligação guarda só o canal (`email` ou `phone`), e o painel mostra "por WhatsApp";
+   - o envio segue o consentimento de contato do paciente (`med_patients.contact`) e conta no medidor do WhatsApp; uma falha do provedor não é tentada de novo: a pessoa pede outro código.
+5. **Uma pessoa, vários pacientes:** o mesmo e-mail convidado por pacientes diferentes cai no mesmo acesso, com uma ligação por paciente.
+6. **Revogar:**
    - o convite aberto é revogado no núcleo;
    - com acesso, o paciente sai do portal da pessoa na requisição seguinte;
    - sem outra ligação ativa, o acesso do núcleo é revogado;
