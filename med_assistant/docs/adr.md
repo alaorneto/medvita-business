@@ -58,8 +58,8 @@ As fontes foram lidas em 21/12/2026.
   - não treina com o conteúdo do cliente ([termos comerciais](https://www.anthropic.com/legal/commercial-terms));
   - a [residência de dados](https://platform.claude.com/docs/en/manage-claude/data-residency) é só `us` ou `global`, sem Brasil.
 - **Claude no Amazon Bedrock:**
-  - em `sa-east-1` só pelo perfil global entre regiões, que [processa em qualquer região comercial](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html);
-  - o modo de [retenção](https://docs.aws.amazon.com/bedrock/latest/userguide/data-retention.html) `none` é ZDR para os modelos anteriores ao Fable 5;
+  - em `sa-east-1` só pelo perfil global entre regiões, que [processa em qualquer região comercial](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-6.html);
+  - o modo de [retenção](https://docs.aws.amazon.com/bedrock/latest/userguide/data-retention.html) `none` é ZDR. Os modelos que [exigem guardar o conteúdo por até 30 dias](https://docs.aws.amazon.com/bedrock/latest/userguide/abuse-detection.html) (família Fable 5 e Opus 5.6, em 2026-12-21) não rodam nele sem aprovação da AWS, e o Sonnet 5.6 não está entre eles;
   - o Bedrock [não compartilha](https://docs.aws.amazon.com/bedrock/latest/userguide/data-protection.html) o conteúdo com o provedor do modelo.
 - **Transcrição:**
   - **Amazon Transcribe:** tem pt-BR em lote e em streaming, com [endpoint em `sa-east-1`](https://docs.aws.amazon.com/general/latest/gr/transcribe.html). O Transcribe Medical é só inglês. Por padrão, o Transcribe guarda e usa o áudio para melhorar o serviço, o que exige a [política de opt-out](https://docs.aws.amazon.com/transcribe/latest/dg/opt-out.html) da AWS Organizations.
@@ -83,7 +83,7 @@ As fontes foram lidas em 21/12/2026.
     - Isso atende o art. 11, I, o art. 73 do CEM (o consentimento fica registrado) e o art. 5º, § 3º, da Resolução CFM 2.454 (recusa informada).
 - **Provedor:** um só, a AWS, atrás de interfaces de backend da app (`TranscriptionBackend` e `LanguageBackend`). Os testes usam dublês, e o CI nunca chama a AWS.
   - **Transcrição:** Amazon Transcribe em `sa-east-1`, pt-BR, com a política de opt-out ativa na conta. O áudio não sai do Brasil.
-  - **Texto:** Claude no Amazon Bedrock pelo perfil global, com o modo de retenção `none`. O modelo é um dos que admitem retenção zero (Sonnet 5.5 hoje). O texto pode ser processado fora do Brasil: é transferência internacional coberta pelas cláusulas-padrão, declarada à clínica e ao paciente.
+  - **Texto:** Claude no Amazon Bedrock pelo perfil global, com o modo de retenção `none`. O modelo é um dos que admitem retenção zero (Sonnet 5.6 hoje). O texto pode ser processado fora do Brasil: é transferência internacional coberta pelas cláusulas-padrão, declarada à clínica e ao paciente.
   - Trocar de provedor ou de modelo é uma issue que revisa este ADR.
 - **Credencial:**
   - É da plataforma, não da clínica: um segredo da instância (`secret_fields`, como o da Telemedicina), cifrado e lido só pelo job de sistema (`AppSecretService`). Nunca vai para log, evento, erro, URL ou nome de arquivo.

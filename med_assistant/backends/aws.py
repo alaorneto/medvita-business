@@ -31,10 +31,15 @@ REGION = "sa-east-1"
 S3_HOST = f"s3.{REGION}.amazonaws.com"
 TRANSCRIBE_HOST = f"transcribe.{REGION}.amazonaws.com"
 BEDROCK_HOST = f"bedrock-runtime.{REGION}.amazonaws.com"
-# The model, in one place (ADR 1): Claude Sonnet 5.5 through the global cross-region inference
-# profile. Check it against the Bedrock model catalog of the platform's account before going live;
-# a new model is a change with its own test.
-MODEL_ID = "global.anthropic.claude-sonnet-5-5"
+# The model, in one place (ADR 1): Claude Sonnet 5.6 through the global cross-region inference
+# profile, which ``sa-east-1`` calls. It runs with the account's data retention mode ``none``; a model
+# that needs 30-day retention (Claude Opus 5.6, the Fable family) does not serve here. A new model is
+# a change with its own test.
+MODEL_ID = "global.anthropic.claude-sonnet-5-6"
+# How long one request may take, in seconds. The model answers only after it wrote everything, and an
+# hour of audio is up to 12 MiB; the other calls keep the core's 20 s.
+MODEL_TIMEOUT = 240
+AUDIO_TIMEOUT = 180
 LANGUAGE_CODE = "pt-BR"
 # A consultation has the physician, the patient and, sometimes, a companion.
 MAX_SPEAKERS = 3
@@ -182,6 +187,7 @@ def call(
     headers: tuple[tuple[str, str], ...] = (),
     body: bytes = b"",
     max_response_bytes: int = 64 * 1024,
+    timeout_seconds: int = 20,
     ok: tuple[int, ...] = (200,),
 ) -> Any:
     """One signed request; the response when its status is in ``ok``, else a ``ProviderError``."""
@@ -216,6 +222,7 @@ def call(
             headers=(*sent, ("Authorization", signed_auth)),
             body=body or None,
             max_response_bytes=max_response_bytes,
+            timeout_seconds=timeout_seconds,
         )
     except Unavailable:
         raise ProviderUnavailable("network_error") from None
@@ -289,6 +296,7 @@ class TranscribeBackend:
             segments=(settings.bucket, *audio_key.split("/")),
             headers=(("content-type", _CONTENT_TYPES[media_format]), ("x-amz-server-side-encryption", "AES256")),
             body=audio,
+            timeout_seconds=AUDIO_TIMEOUT,
         )
         try:
             self._transcribe(
@@ -409,6 +417,7 @@ class BedrockBackend:
             headers=(("content-type", "application/json"), ("accept", "application/json")),
             body=json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(),
             max_response_bytes=ANSWER_MAX_BYTES,
+            timeout_seconds=MODEL_TIMEOUT,
         )
         try:
             data = response.json()

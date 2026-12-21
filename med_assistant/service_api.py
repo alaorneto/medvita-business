@@ -526,6 +526,7 @@ def _excerpt(actor: Any, patient_id: UUID) -> tuple[str, int]:
     allergies: list[str] = []
     medications: list[str] = []
     encounters: list[Any] = []
+    older = False
     try:
         for chart in charts:
             overview = records.chart_summary(actor=actor, chart_id=chart.sysid)
@@ -537,13 +538,17 @@ def _excerpt(actor: Any, patient_id: UUID) -> tuple[str, int]:
                 " ".join(part for part in (row.name, row.dose, row.route, row.frequency) if part)
                 for row in overview.medications
             )
+            # The newest of each chart: the limit is over all of them, after the sort below.
+            found: list[Any] = []
             cursor = None
-            while len(encounters) < SUMMARY_ENCOUNTERS:
+            while len(found) < SUMMARY_ENCOUNTERS:
                 page = records.encounter_timeline(actor=actor, chart_id=chart.sysid, cursor=cursor, page_size=20)
-                encounters.extend(item for item in page.items if item.header.signed)
+                found.extend(item for item in page.items if item.header.signed)
                 cursor = page.next_cursor
                 if not cursor:
                     break
+            older = older or bool(cursor)
+            encounters.extend(found)
     except (NotFound, Forbidden):
         raise Forbidden(gettext("Você não tem acesso ao prontuário deste paciente."), code="no_access") from None
     encounters.sort(key=lambda item: item.header.occurred_at, reverse=True)
@@ -560,9 +565,8 @@ def _excerpt(actor: Any, patient_id: UUID) -> tuple[str, int]:
         lines.append(block)
         size += len(block) + 2
         used += 1
-    left = len(encounters[:SUMMARY_ENCOUNTERS]) - used
-    if left:
-        lines.append(gettext("[%(count)s atendimentos mais antigos não entraram neste trecho.]") % {"count": left})
+    if older or len(encounters) > used:
+        lines.append(gettext("[Há atendimentos mais antigos no prontuário que não entraram neste trecho.]"))
     return "\n\n".join(lines), used
 
 
@@ -963,11 +967,14 @@ class AssistantService(ServiceAPI):
         apaga o resumo; o texto só vai nesta resposta.
         Um pedido já mostrado, expirado ou que falhou volta sem texto.
         """
-        row = _own(Summary, actor).select_for_update().filter(pk=as_uuid(summary_id, field="summary_id")).first()
+        wanted = _own(Summary, actor).filter(pk=as_uuid(summary_id, field="summary_id"))
+        row = wanted.first()
         if row is None:
             raise NotFound()
         if row.status == Summary.Status.QUEUED:
+            # Before the lock: the job holds the row while the model writes, for minutes.
             raise Conflict("not_ready")
+        row = wanted.select_for_update().get()
         if row.status != Summary.Status.READY:
             return summary_info(row)
         text = row.summary

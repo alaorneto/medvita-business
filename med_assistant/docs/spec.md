@@ -42,25 +42,25 @@ O aceite guarda a versão, quem e quando. Em **Configurações › Assistente**,
 **O resumo (#53).**
 
 - "Resumir o histórico" fica na mesma barra e abre a página do pedido.
-- O pedido lê o prontuário como o médico, pelo `RecordsService` (alergias, medicamentos e atendimentos assinados, do mais recente, até 40), e a leitura entra na trilha.
+- O pedido lê o prontuário como o médico, pelo `RecordsService` (alergias, medicamentos e atendimentos assinados, do mais recente, até 40 no total), e a leitura entra na trilha.
 - Paciente com tratamento restrito, ou prontuário que o médico não lê, é recusa.
-- O trecho fica no pedido, que conta um resumo (`med_assistant.summaries`) e enfileira o job `med_assistant.summarize`.
+- Quando há atendimentos mais antigos que não couberam, o trecho diz isso ao modelo. O trecho fica no pedido, que conta um resumo (`med_assistant.summaries`) e enfileira o job `med_assistant.summarize`.
 - A página acompanha o job e, pronto, mostra o resumo uma vez, com o aviso do apoio da IA. A leitura do resumo entra na trilha (`record_read`), e depois o resumo é apagado.
 
 **A retenção.** O job periódico `med_assistant.retention` roda a cada 5 minutos:
 
-- apaga o resumo não mostrado em 15 minutos;
+- apaga o resumo não mostrado em 15 minutos e, se ele nem chegou a ser escrito, devolve a unidade contada;
 - apaga a transcrição e os rascunhos em 7 dias;
 - marca como falha o pedido parado há um dia, sem o áudio.
 
 **O provedor** (ADR 1):
 
 - Amazon Transcribe em lote, pt-BR, em `sa-east-1`, com o bucket de trabalho da plataforma;
-- Claude Sonnet 5.5 no Amazon Bedrock, pela API Converse e pelo perfil global (`MODEL_ID` em `backends/aws.py`, a conferir no catálogo da conta antes de ligar).
+- Claude Sonnet 5.6 no Amazon Bedrock, pela API Converse e pelo perfil global (`MODEL_ID` em `backends/aws.py`). O modelo precisa estar liberado na conta da plataforma, com o modo de retenção `none`.
 
-As chamadas são assinadas com SigV4 pela própria app e saem pelo `OutboundService` do núcleo. A credencial e o bucket são segredos da instância (`secret_fields`).
+O modelo só responde quando termina o texto: a chamada espera até 240 segundos, e o envio do áudio, até 180 (`timeout_seconds` do `OutboundService`, desde o núcleo 0.40.0). As chamadas são assinadas com SigV4 pela própria app e saem pelo `OutboundService` do núcleo. A credencial e o bucket são segredos da instância (`secret_fields`).
 
-**Limite conhecido.** O `OutboundService` do núcleo encerra cada requisição em 20 segundos (10 por leitura). O Bedrock só responde quando o modelo termina, o que passa disso numa consulta longa ou num histórico grande, e o envio de um áudio grande ao S3 pede uma conexão rápida. Antes da primeira clínica em produção, o núcleo precisa de um prazo maior para a requisição de job (issue no Skeleton).
+**Limite conhecido.** A página e o serviço mostram a gravação só ao autor. Enquanto o áudio existe, até a transcrição, a regra de acesso do anexo no núcleo é a do assistente: outro médico da clínica com o endereço do anexo poderia baixá-lo. O endereço não aparece em nenhuma tela, e o administrador não lê o anexo (`admin_reads=False`).
 
 **Registros:**
 

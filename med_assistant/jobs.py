@@ -45,6 +45,8 @@ SECRET_NAMES = ("aws_access_key_id", "aws_secret_access_key", "aws_s3_bucket")
 CHECK_SECONDS = 20
 # A consultation of an hour is transcribed in a few minutes; past this, the request fails.
 MAX_CHECKS = 180
+# One step of the transcription, or the summary: the longest request to the provider (240 s) and the rest.
+JOB_TIMEOUT = 420
 # A request that has not finished in a day failed (the provider was down for longer than the retries).
 STUCK = timedelta(hours=24)
 
@@ -225,6 +227,7 @@ def summarize(*, summary_id: Any) -> None:
     now = timezone.now()
     if row.created_at <= now - timedelta(minutes=SUMMARY_MINUTES):
         redact_summary(row, now, Summary.Status.EXPIRED)
+        _void(SUMMARY_METER, row)
         return
     try:
         answer = backends.language().complete(
@@ -252,19 +255,28 @@ def retention() -> None:
     """The periodic job ``med_assistant.retention`` (ADR 1, "Retenção"), per organization.
 
     The summary is emptied 15 minutes after it was asked; the transcript and the drafts 7 days
-    after the recording; a request that has not finished in a day fails, without its audio.
+    after the recording; a request that has not finished in a day fails, without its audio. A
+    summary that was never written gives its usage back. A row whose job is at the provider now is
+    left for the next run.
     """
     now = timezone.now()
-    for row in Summary.objects.select_for_update().filter(
+    for row in Summary.objects.select_for_update(skip_locked=True).filter(
         redacted_at__isnull=True, created_at__lte=now - timedelta(minutes=SUMMARY_MINUTES)
     )[:500]:
+        never_written = row.status == Summary.Status.QUEUED
         redact_summary(row, now, Summary.Status.EXPIRED if row.status in ("queued", "ready") else row.status)
+        if never_written:
+            _void(SUMMARY_METER, row)
     working = (Recording.Status.QUEUED, Recording.Status.TRANSCRIBING, Recording.Status.DRAFTING)
-    stuck = list(Recording.objects.select_for_update().filter(status__in=working, created_at__lte=now - STUCK)[:100])
+    stuck = list(
+        Recording.objects.select_for_update(skip_locked=True).filter(status__in=working, created_at__lte=now - STUCK)[
+            :100
+        ]
+    )
     settings = provider_settings() if stuck else None
     for row in stuck:
         fail_recording(row, "timeout", settings)
-    for row in Recording.objects.select_for_update().filter(
+    for row in Recording.objects.select_for_update(skip_locked=True).filter(
         redacted_at__isnull=True, created_at__lte=now - timedelta(days=DRAFT_DAYS)
     )[:500]:
         redact_recording(row, now)
@@ -286,6 +298,7 @@ def register() -> None:
             payload_schema={"recording_id": "uuid"},
             run_as="system",
             owner_app=APP_LABEL,
+            timeout_s=JOB_TIMEOUT,
         )
     )
     register_job_type(
@@ -298,6 +311,7 @@ def register() -> None:
             # The summary is worth something only for the next minutes.
             max_attempts=3,
             backoff=15.0,
+            timeout_s=JOB_TIMEOUT,
         )
     )
     register_job_type(JobType(code=RETENTION_JOB, handler=retention, run_as="system", owner_app=APP_LABEL))

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 import pytest
@@ -140,3 +140,58 @@ def test_a_refusal_of_the_model_fails_the_summary(scenario):
     assert (found.status, found.failure) == ("failed", "model_refused")
     with scenario.clinic.as_system():
         assert Summary.objects.get().excerpt == ""
+
+
+def test_a_summary_never_written_expires_and_gives_its_usage_back(scenario):
+    ask(scenario)
+    with scenario.clinic.as_system():
+        with (
+            mock.patch("django.utils.timezone.now", return_value=timezone.now() + timedelta(minutes=16)),
+            mock.patch.object(jobs, "_void") as void,
+        ):
+            jobs.retention()
+        row = Summary.objects.get()
+        assert (row.status, row.excerpt) == ("expired", "")
+    void.assert_called_once_with("med_assistant.summaries", row)
+    assert scenario.language.calls == []
+
+
+def test_each_chart_gives_its_newest_encounters_and_the_excerpt_says_what_was_left_out():
+    """The limit is over all the charts, never spent on the first one (#53)."""
+    from types import SimpleNamespace as Row
+
+    from .. import service_api
+
+    start = datetime(2026, 1, 1, 12, tzinfo=UTC)
+
+    def encounter(chart, day):
+        section = Row(section_type="med_records.free_text", position=0, data_json="", text=f"{chart}-{day}.")
+        header = Row(
+            signed=True, occurred_at=start + timedelta(days=day), author_name="Dra. Ana", author_council="CRM 1"
+        )
+        return Row(header=header, sections=(section,))
+
+    # The second chart has the newest encounter of all.
+    timelines = {"a": [encounter("a", day) for day in range(50, 0, -1)], "b": [encounter("b", 60)]}
+
+    class Records:
+        def charts_for_patient(self, **kwargs):
+            return tuple(Row(sysid=name) for name in timelines)
+
+        def chart_summary(self, **kwargs):
+            return Row(allergies=(), medications=())
+
+        def encounter_timeline(self, *, actor, chart_id, cursor, page_size):
+            first = cursor or 0
+            rows = timelines[chart_id]
+            last = first + page_size
+            return Row(items=rows[first:last], next_cursor=last if last < len(rows) else None)
+
+    with (
+        mock.patch.object(service_api, "_records", return_value=Records()),
+        mock.patch("applications.med_patients.service_api.clinic_timezone", return_value=Row(name="America/Sao_Paulo")),
+    ):
+        text, used = service_api._excerpt(None, None)
+    assert used == 40
+    assert text.index("b-60.") < text.index("a-50.") < text.index("a-12.") and "a-11." not in text
+    assert "atendimentos mais antigos" in text

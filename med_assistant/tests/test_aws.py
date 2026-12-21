@@ -122,6 +122,7 @@ def test_the_transcription_puts_the_audio_starts_reads_and_removes(scenario):
         outbound.assert_all_used()
     assert text == "Falante 1: Bom dia.\nFalante 2: Dor de cabeça. Há três dias."
     put, start = outbound.requests[0], outbound.requests[1]
+    assert (put.timeout_seconds, start.timeout_seconds) == (aws.AUDIO_TIMEOUT, 20)
     assert put.body == setup.WEBM and put.headers["x-amz-server-side-encryption"] == "AES256"
     assert put.headers["x-amz-content-sha256"] != EMPTY and put.headers["Authorization"].startswith(
         "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/"
@@ -190,7 +191,8 @@ def test_bedrock_answers_by_converse_without_sampling_parameters(scenario):
         "inferenceConfig": {"maxTokens": 16000},
     }
     assert "/sa-east-1/bedrock/aws4_request" in request.headers["Authorization"]
-    assert aws.MODEL_ID == "global.anthropic.claude-sonnet-5-5"
+    assert request.timeout_seconds == aws.MODEL_TIMEOUT == 240  # It answers only when the text is done.
+    assert aws.MODEL_ID == "global.anthropic.claude-sonnet-5-6"
 
 
 @pytest.mark.parametrize(("stop", "code"), [("refusal", "model_refused"), ("max_tokens", "answer_too_long")])
