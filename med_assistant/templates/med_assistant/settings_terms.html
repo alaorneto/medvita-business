@@ -1,0 +1,17 @@
+{% extends "med_assistant/settings_page.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Termo de uso" %} · {% translate "Assistente" %} · {{ site_name }}{% endblock %}
+{% block heading %}{% translate "Termo de uso" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "O aceite do termo, em nome da clínica, é a condição para o assistente gravar e resumir." %}</p>{% endblock %}
+{% block body %}{% if assistant %}
+<section class="card max-w-3xl mb-6" aria-labelledby="acceptance-heading"><h2 id="acceptance-heading">{% translate "Aceite" %}</h2>
+<dl class="meta-list">
+<dt>{% translate "Situação" %}</dt><dd>{% if assistant.current %}{% translate "Aceito na versão atual" %}{% else %}{% translate "O termo mudou e precisa ser aceito de novo" %}{% endif %}</dd>
+<dt>{% translate "Aceito por" %}</dt><dd>{{ assistant.accepted_by_name }} · {{ assistant.accepted_at|moment }}</dd>
+<dt>{% translate "Versão" %}</dt><dd>{{ assistant.terms_version }}</dd>
+<dt>{% translate "Diretor técnico" %}</dt><dd>{{ assistant.technical_director_name }} · {{ assistant.technical_director_council }}</dd>
+</dl></section>
+{% include "med_assistant/_terms.html" %}
+{% if assistant.writable and assistant.manages %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}<h2>{% translate "Aceitar de novo" %}</h2><input type="hidden" name="expected_revision" value="{{ assistant.revision }}">{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Aceitar o termo" %}</button></div></form>{% endif %}
+{% else %}
+{% include "med_assistant/_terms.html" %}
+{% url 'med_assistant:setup' organization_id as setup_url %}{% include "skeleton/web/components/empty-state.html" with message=_("O assistente ainda não foi configurado.") hint=_("O termo é aceito no passo do assistente da configuração da clínica.") icon="documents"|concept_icon action_url=setup_url action_label=_("Configurar o assistente") %}
+{% endif %}{% endblock %}

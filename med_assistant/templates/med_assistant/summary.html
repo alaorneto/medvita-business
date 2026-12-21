@@ -1,0 +1,14 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format skeleton_deferred %}{% block title %}{% translate "Resumo do histórico" %} · {{ patient_header.display_name }} · {{ site_name }}{% endblock %}
+{% block content %}
+{% translate "Resumo do histórico" as header_description %}{% include "med_patients/_patient_header.html" with header_description=header_description %}
+<p class="mb-4"><a href="{% url 'med_records:encounter_edit' organization_id encounter_id %}">{% translate "Voltar ao atendimento" %}</a></p>
+<div class="message info mb-6" role="note"><div class="min-w-0">{{ notice }}</div></div>
+<section class="card max-w-3xl mb-6" aria-labelledby="summary-heading"><h2 id="summary-heading" class="flex flex-wrap items-center gap-2"><span>{% translate "Resumo" %}</span>{{ summary.status|status_badge:summary_domain }}</h2>
+<p class="text-body-subtle">{% blocktranslate count count=summary.encounters %}A partir de {{ count }} atendimento assinado.{% plural %}A partir de {{ count }} atendimentos assinados.{% endblocktranslate %}</p>
+{% if summary.status == "queued" %}{% translate "Lendo o histórico e preparando o resumo." as working_message %}{% operation_status "med_assistant:summary_status" organization_id patient_header.sysid chart_id encounter_id summary.sysid message=working_message %}
+{% elif summary.text %}<div class="whitespace-pre-line">{{ summary.text }}</div>
+<p class="text-body-subtle mt-4">{% translate "Este resumo não é guardado: ao sair desta página, ele precisa ser pedido de novo." %}</p>
+{% elif summary.status == "failed" %}<p>{{ failure }}</p>
+{% else %}<p>{% translate "Este resumo já foi mostrado ou expirou, e não é guardado. Peça de novo pelo atendimento." %}</p>{% endif %}
+</section>
+{% endblock %}
