@@ -123,6 +123,15 @@ Nada é apagado fisicamente.
 - `register_setup_step("med_messages.center", ordem 60)` e `register_patient_data_provider("med_messages.messages")`, com a contagem por situação no relatório do titular.
 - Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, os links públicos `med_messages.answer` e `med_messages.offer`, o consumidor `med_messages.offer_on_cancelled`, o job `med_messages.offer_next`, o link `med_messages.survey`, o consumidor `med_messages.survey_on_completed`, o consumidor `med_messages.notice_on_return` (#128), a finalidade de consentimento `med_messages.marketing`, o job `med_messages.campaign_run`, o link `med_messages.unsubscribe` e a entrada "Campanhas" do trilho, em Relacionamento (#129), o webhook `med_messages.whatsapp` e o job `med_messages.whatsapp_status` (#92), as telas "Pesquisa de satisfação" e "Uso das mensagens" e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, os escopos `answer`, `offer` e `survey` e a tela de administração "Mensagens".
 
+**Conversas (#125, #126, #127).** A caixa de conversas do WhatsApp da clínica, no trilho em Relacionamento ("Conversas").
+
+- **Tabelas.** `Inbox`: contêiner, um por organização, criado no assistente de configuração (passo "Conversas", ordem 61) e compartilhado com a recepção e a administração da clínica. `Conversation`: uma por número, com o nome do perfil no WhatsApp, o paciente reconhecido, a situação (aberta ou resolvida), o responsável, a hora da última mensagem do paciente (a janela), as não lidas e o passo do assistente. `ConversationMessage`: cada mensagem, recebida ou enviada, com o tipo (texto, mídia, escolha, modelo ou assistente), o texto, a situação no provedor e quem escreveu. `QuickReply`: respostas prontas com título único.
+- **Recebimento (#125).** O webhook da Meta (`med_messages.whatsapp`, o mesmo das situações) põe cada mensagem na conversa do número, uma vez pelo id do provedor. O paciente é o único cadastro com contato que tem aquele número (`PatientService.recognize_phone`); sem um só, a conversa fica "Número sem cadastro". Mensagem nova reabre a conversa resolvida e soma às não lidas; abrir a conversa zera as não lidas. Imagem, áudio, vídeo, documento e localização ficam registrados só pelo tipo e pela legenda: a caixa não guarda arquivo.
+- **Respostas (#126).** Quem altera a caixa responde com texto livre dentro de 24 horas da última mensagem do paciente; quem responde assume a conversa sem responsável. Fora da janela, só o modelo aprovado de retomada (Configurações da caixa), que conta no medidor `med_messages.whatsapp_utility`. Cada resposta sai pelo job `med_messages.send_conversation`, com idempotência pela chave do formulário, nova tentativa nos erros passageiros e as situações da Meta (enviada, entregue, lida, falhou). Assumir, liberar, resolver e as respostas prontas pedem a revisão atual.
+- **Assistente de marcação (#127).** Ligado nas configurações da caixa, responde quem escreve numa conversa sem responsável com o menu "Marcar consulta", "Remarcar consulta" e "Falar com a recepção". Ele oferece as agendas e os tipos publicados para a marcação online, até 10 horários dos próximos 14 dias, e marca (`book_by_patient`) ou remarca (`reschedule_by_patient`) pelo Medvita Core, com a chave da mensagem que escolheu. Número sem cadastro, horário ocupado entre a oferta e a escolha (oferece de novo), texto que ele não entende ou "Falar com a recepção" passam a conversa à recepção ("Pedido de atendente"), e ele se cala até alguém resolvê-la.
+- **Retenção.** O job diário `med_messages.conversation_retention` apaga o texto das mensagens com mais de dois anos e, da conversa sem mensagem há dois anos, o número, o nome e o paciente. O registro de cada mensagem (direção, tipo, situação e hora) fica, sem exclusão física.
+- **Titular.** O relatório de dados do paciente lista as conversas dele com a clínica e quantas mensagens têm.
+
 ## Acceptance
 
 - A app ativa sobre os pacientes e a agenda, e o assistente de configuração cria a central.
@@ -172,6 +181,14 @@ Nada é apagado fisicamente.
   - O custo estimado conta só as entregues, ao preço da tabela vigente no dia do envio.
   - Chamada do webhook com assinatura inválida, sem assinatura, de outro número ou sem a chave da plataforma é recusada com 401 e não muda nada; a mesma chamada repetida é aplicada uma vez.
   - O `GET` de confirmação só devolve o desafio com o token de verificação da plataforma.
+- **Conversas (#125, #126, #127).**
+  - A mensagem do paciente entra na conversa do número dele, uma vez; um número sem cadastro fica sem paciente.
+  - Só a recepção e a administração leem a caixa; o profissional e outra organização recebem `NotFound`.
+  - A resposta dentro da janela sai pelo WhatsApp e segue as situações da Meta; fora dela é recusada (`outside_window`), e só o modelo de retomada sai.
+  - Resolvida, a conversa volta aberta com a próxima mensagem do paciente.
+  - O assistente marca um horário publicado para o paciente reconhecido; um botão antigo não marca de novo; horário ocupado é oferecido de novo; a remarcação muda a mesma consulta.
+  - Número sem cadastro, dúvida e conversa assumida ficam com a recepção, sem resposta do assistente.
+  - Depois de dois anos, o texto some e a conversa sem número sai da caixa.
 
 ## Links de outras apps (#176)
 

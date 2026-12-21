@@ -66,13 +66,16 @@ def handle_whatsapp(payload: Any, *, phone_number_id: str) -> int:
     """A verified call of Meta's webhook: the statuses of the clinic's own number, applied.
 
     A payload of another number changes nothing (the verifier refuses it first; this is the
-    second guard). The patient's own messages are the message center's (#120).
+    second guard). The patient's own messages go to the inbox (#125), and the statuses of its
+    answers (#126) to them.
     """
-    from .backends.whatsapp import parse_statuses, phone_number_ids
+    from . import inbox
+    from .backends.whatsapp import parse_messages, parse_statuses, phone_number_ids
 
     if not phone_number_id or phone_number_ids(payload) - {phone_number_id}:
         return 0
-    return apply(parse_statuses(payload))
+    statuses = parse_statuses(payload)
+    return apply(statuses) + inbox.apply_statuses(statuses) + inbox.receive(parse_messages(payload))
 
 
 def status_job(*, delivery_id: Any) -> None:

@@ -6,18 +6,22 @@ Regras do repositório: [`../AGENTS.md`](../AGENTS.md), e por ele as do núcleo 
 
 Mensagens aos pacientes sobre o próprio atendimento (lembrete, confirmação, cancelamento, lista de espera, pesquisa e retorno), pelo canal e pelo consentimento de contato do cadastro do Medvita Core; e campanhas a segmentos prontos, pelo consentimento de marketing próprio.
 
-**Não faz:** canal próprio, finalidade de consentimento além da de marketing, cópia de telefone ou e-mail, segmento por dado clínico e leitura das mensagens escritas pelo paciente no WhatsApp (o webhook só aplica as situações; a caixa de entrada é da #125).
+**Não faz:** canal próprio, finalidade de consentimento além da de marketing, cópia de telefone ou e-mail, segmento por dado clínico e anexo de mídia nas conversas (a imagem, o áudio ou o documento que o paciente manda fica registrado só pelo tipo, #125).
+
+A caixa de conversas (#125–#127) recebe o que o paciente escreve no WhatsApp da clínica, deixa a recepção responder dentro da janela de 24 horas da Meta e tem um assistente que marca e remarca pela agenda.
 
 ## Tabelas
 
 - **Contêiner:** `MessageCenter`.
+- **Contêiner da caixa:** `Inbox`, uma por organização, com o assistente e o modelo de retomada.
+- **Derivadas da caixa:** `Conversation`, uma por número, com o telefone e o nome do perfil como campos pessoais; `ConversationMessage`, com o texto como campo pessoal; `QuickReply`, as respostas prontas.
 - **Derivadas:** `Message`, sem contato nem texto; `MessageTemplate`; `ReminderRule` e `SurveyRule`, por agenda; `SurveyResponse`, com o comentário como campo pessoal; `Campaign`, sem a lista de pacientes.
 
 ## Invariantes
 
 1. Toda mensagem é decidida por `PatientService.contact_for` com `med_patients.contact` (na campanha, com `med_messages.marketing`, nunca a de contato); sem `allowed`, ela fica "Não enviada" e nada sai.
 2. O envio chama `recheck` logo antes do provedor: a revogação vale para a fila.
-3. Telefone, e-mail, nome e texto nunca são gravados na app nem vão para evento, log, erro, URL ou nome de arquivo; o motivo é um código.
+3. Telefone, e-mail, nome e texto nunca são gravados na app nem vão para evento, log, erro, URL ou nome de arquivo; o motivo é um código. A única exceção é a caixa de conversas: o número e o nome do perfil de quem escreve e o texto trocado ficam na conversa, como campos pessoais, e o texto é apagado depois de dois anos (`med_messages.conversation_retention`).
 4. `queue` e `recheck` são só do sistema.
 5. Um modelo só tem os marcadores `{data}`, `{hora}`, `{local}`, `{profissional}`, `{telefone}` e `{link}` (o de campanha, só `{descadastro}`); o tipo de atendimento nunca sai numa mensagem.
 6. Na hora do envio, a consulta e o contato são lidos de novo: remarcada, cancelada, regra desligada ou sem consentimento, nada sai.
@@ -28,6 +32,9 @@ Mensagens aos pacientes sobre o próprio atendimento (lembrete, confirmação, c
 11. O aviso de retorno só diz o dia, o profissional, a clínica e o telefone dela, nunca o recado do pedido nem o tipo do retorno, e é lido de novo na hora do envio: retorno marcado não recebe aviso.
 12. A campanha só usa segmento de cadastro e agenda (aniversário, última consulta), lido pelas listas do Medvita Core em `system_context`, nunca prontuário; o modelo só tem `{descadastro}`, sempre, e o descadastro revoga o consentimento de marketing no toque do botão, nunca na abertura do link.
 13. O provedor só é chamado por um backend de `backends/`, num job; os testes usam `backends.override` ou `outbound_double`. O token da Meta é o segredo `whatsapp_token` e nunca é gravado em modelo, log, erro ou mensagem.
+14. Na caixa, só quem altera a caixa (a recepção e a administração da clínica) lê e responde uma conversa; o profissional não a vê. O paciente é reconhecido pelo número só por `PatientService.recognize_phone`, e só quando um único cadastro com contato tem aquele número.
+15. Texto livre só sai dentro da janela de 24 horas da última mensagem do paciente; fora dela, só o modelo aprovado de retomada, que conta no medidor de utilidade.
+16. O assistente só marca e remarca pelo `SchedulingService` (`book_by_patient` e `reschedule_by_patient`), nos horários publicados para a marcação online, e só para o paciente reconhecido; conversa assumida por alguém, ou resposta que ele não entende, vai para a recepção e ele se cala.
 
 ## Testes e especificação
 

@@ -29,17 +29,38 @@
 | `schedule_campaign(*, actor, name, segment, template_id, send_at, idempotency_key, inactive_months) -> CampaignInfo` | Agenda uma campanha a um segmento pronto; só quem altera a central |
 | `cancel_campaign(*, actor, campaign_id, expected_revision) -> CampaignInfo` | Cancela a campanha e o que dela está na fila |
 
+## Conversas (desde 0.4.0)
+
+`applications.med_messages.service_api.InboxService`: a caixa de conversas do WhatsApp (#125–#127). Só quem altera a caixa (a recepção e a administração da clínica) lê e responde; os outros recebem `NotFound`.
+
+| Método | Para quê |
+|---|---|
+| `setup(*, actor, writer_group_ids, idempotency_key) -> InboxInfo` | Cria a caixa e a compartilha com os grupos que respondem; a mesma chave devolve a mesma |
+| `inbox(*, actor) -> InboxInfo` / `is_set_up(*, actor) -> bool` | A caixa, e se ela existe (passo do assistente) |
+| `configure(*, actor, booking_assistant, reopen_template, expected_revision) -> InboxInfo` | Liga o assistente de marcação e nomeia o modelo de retomada; só a administração |
+| `conversations(*, actor, status="open", mine=False) -> tuple[ConversationInfo, ...]` | As conversas abertas ou resolvidas, a mais recente primeiro; `mine` só as do ator |
+| `conversation(*, actor, conversation_id) -> ConversationInfo` / `thread(...) -> tuple[ConversationMessageInfo, ...]` | Uma conversa e as mensagens dela, na ordem em que chegaram |
+| `mark_read(*, actor, conversation_id) -> ConversationInfo` | Zera as não lidas |
+| `patient_conversations(*, actor, patient_id) -> tuple[ConversationInfo, ...]` | As conversas de um paciente |
+| `reply(*, actor, conversation_id, text, idempotency_key) -> ConversationMessageInfo` | Responde com texto livre dentro da janela de 24 horas; fora dela `Conflict("outside_window")`; quem responde assume a conversa sem responsável |
+| `reopen(*, actor, conversation_id, idempotency_key) -> ConversationMessageInfo` | Envia o modelo de retomada fora da janela; `Conflict` `no_template`, `window_open` ou `quota_exceeded` |
+| `take` / `release(*, actor, conversation_id, expected_revision) -> ConversationInfo` | Assume a conversa ou a devolve sem responsável |
+| `set_status(*, actor, conversation_id, status, expected_revision) -> ConversationInfo` | Resolve (sem responsável) ou reabre |
+| `quick_replies(*, actor, active_only=True)`, `add_quick_reply(*, actor, title, text, idempotency_key)`, `set_quick_reply(*, actor, reply_id, is_active, expected_revision)` | As respostas prontas; título repetido é `Conflict("duplicate_title")` |
+
+`InboxInfo`, `ConversationInfo` (com `window_open`, `handed_off` e o paciente reconhecido), `ConversationMessageInfo` (direção, tipo, texto, situação no provedor e autor) e `QuickReplyInfo`, congelados, com datas em UTC.
+
 ## DTOs
 
 `CenterInfo`, `CampaignInfo` (sem paciente: só as mensagens contadas por situação), `MessageInfo`, `TemplateInfo`, `ReminderRuleInfo`, `SurveyRuleInfo`, `SurveyReportRow` (média em `Decimal`, sem o paciente) e `UsageRow` (custo em `Decimal`, `None` fora do WhatsApp), congelados, com datas em UTC. `MessageInfo` traz o tipo, a finalidade, o canal, a situação, o motivo em código e, no lembrete, a hora de saída, a de envio e a resposta do paciente pelo link (`answer`: `confirmed`, `cancelled`, `accepted`, `declined`, `answered` ou `unsubscribed`, e `answered_at`) e o que o provedor disse (`delivered_at`, `read_at`); nunca o contato, o texto nem o token do link. `CenterInfo` traz os identificadores da Meta, nunca o token.
 
 ## Pontos de extensão usados
 
-- **Medvita Core:** `PatientService.contact_for` (finalidades `med_patients.contact` e, nas campanhas, `med_messages.marketing`), `register_consent_purpose`, `birthday_patients` e `revoke_consent_by_patient` (#129), `SchedulingService.inactive_patients` e `practice` (#129), `PatientService.header`, `SchedulingService.appointment_notice`, `schedule`, `confirm_by_patient`, `cancel_by_patient`, `waitlist_offer_candidates`, `book_from_waitlist_by_patient`, `return_notice` (#128) e `appointment` (o painel da consulta); os eventos `med_scheduling.appointment_booked`, `appointment_rescheduled`, `appointment_cancelled`, `appointment_completed` e `return_requested` (#128).
-- **Núcleo:** `PublicLinkService` e `register_public_link` para `med_messages.answer` (#89), `med_messages.offer` (#90), `med_messages.survey` (#91) e `med_messages.unsubscribe` (#129), `JobService` também nos jobs `med_messages.offer_next` e `med_messages.campaign_run`, `JobService` (job `med_messages.send`), `OutboundService` (só `graph.facebook.com`), `AppSecretService` (`whatsapp_token` da organização; `whatsapp_app_secret` e `whatsapp_verify_token` da instância), `register_inbound_webhook` e `InboundWebhookService` (webhook `med_messages.whatsapp` e job `med_messages.whatsapp_status`, #92), `MailService`, `AppSecretField` (o texto do aviso de outra app até o envio, #184) e `BillingService` com os medidores `med_messages.whatsapp_utility`, `med_messages.email` e `med_messages.sms`.
+- **Medvita Core:** `PatientService.contact_for` (finalidades `med_patients.contact` e, nas campanhas, `med_messages.marketing`), `register_consent_purpose`, `birthday_patients` e `revoke_consent_by_patient` (#129), `SchedulingService.inactive_patients` e `practice` (#129), `PatientService.recognize_phone` (#125), `SchedulingService.public_schedules`, `public_slots`, `book_by_patient`, `patient_appointments` e `reschedule_by_patient` (o assistente, #127), `PatientService.header`, `SchedulingService.appointment_notice`, `schedule`, `confirm_by_patient`, `cancel_by_patient`, `waitlist_offer_candidates`, `book_from_waitlist_by_patient`, `return_notice` (#128) e `appointment` (o painel da consulta); os eventos `med_scheduling.appointment_booked`, `appointment_rescheduled`, `appointment_cancelled`, `appointment_completed` e `return_requested` (#128).
+- **Núcleo:** `PublicLinkService` e `register_public_link` para `med_messages.answer` (#89), `med_messages.offer` (#90), `med_messages.survey` (#91) e `med_messages.unsubscribe` (#129), `JobService` também nos jobs `med_messages.offer_next` e `med_messages.campaign_run`, `JobService` (job `med_messages.send`), `OutboundService` (só `graph.facebook.com`; também as mensagens de sessão da caixa, #126), `AppSecretService` (`whatsapp_token` da organização; `whatsapp_app_secret` e `whatsapp_verify_token` da instância), `register_inbound_webhook` e `InboundWebhookService` (webhook `med_messages.whatsapp` e job `med_messages.whatsapp_status`, #92), `MailService`, `AppSecretField` (o texto do aviso de outra app até o envio, #184) e `BillingService` com os medidores `med_messages.whatsapp_utility`, `med_messages.email` e `med_messages.sms`.
 - **Registries de `med_patients`:**
   - `register_notice_sender("whatsapp", notices.queue_notice)` (#184): os avisos que outras apps pedem pelo `PatientService.send_notice`. Devolve `queued` ou `duplicate`; `Conflict("idempotency_mismatch")` para a mesma chave com outro texto; `Unavailable` sem central, sem modelo do tipo `med_messages.notice` ou sem cota; `InvalidInput` para texto vazio ou com mais de 900 caracteres numa linha;
-  - `register_setup_step("med_messages.center", order 60)`;
+  - `register_setup_step("med_messages.center", order 60)` e `register_setup_step("med_messages.inbox", order 61)`;
   - `register_patient_data_provider("med_messages.messages")`.
 - **Encaixe:** `med_patients.tabs` (`med_messages.history_tab`).
 

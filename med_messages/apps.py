@@ -22,9 +22,13 @@ class MedMessagesConfig(AppConfig):
         from .integration import register_all
         from .models import (
             Campaign,
+            Conversation,
+            ConversationMessage,
+            Inbox,
             Message,
             MessageCenter,
             MessageTemplate,
+            QuickReply,
             ReminderRule,
             SurveyResponse,
             SurveyRule,
@@ -116,6 +120,65 @@ class MedMessagesConfig(AppConfig):
                     "status",
                 ),
                 access_parent="center",
+            )
+        )
+        register(
+            TableSpec(
+                model=Inbox,
+                description=gettext_lazy("A caixa das conversas dos pacientes com a clínica pelo WhatsApp."),
+                label=gettext_lazy("Conversas"),
+                read_fields=("name", "owner", "visibility", "booking_assistant", "reopen_template"),
+                write_fields=(),
+                expose_api=True,
+            )
+        )
+        register(
+            TableSpec(
+                model=Conversation,
+                description=gettext_lazy("A conversa de cada número com a clínica, o paciente e quem responde."),
+                read_fields=(
+                    "inbox",
+                    "phone",
+                    "contact_name",
+                    "patient_id",
+                    "status",
+                    "assignee",
+                    "last_inbound_at",
+                    "last_message_at",
+                    "unread",
+                ),
+                personal_fields=("phone", "contact_name"),
+                access_parent="inbox",
+            )
+        )
+        register(
+            TableSpec(
+                model=ConversationMessage,
+                description=gettext_lazy("As mensagens de cada conversa, recebidas e enviadas, com a situação."),
+                read_fields=(
+                    "conversation",
+                    "direction",
+                    "kind",
+                    "text",
+                    "media_type",
+                    "status",
+                    "author",
+                    "at",
+                    "sent_at",
+                    "delivered_at",
+                    "read_at",
+                    "error",
+                ),
+                personal_fields=("text",),
+                access_parent="conversation",
+            )
+        )
+        register(
+            TableSpec(
+                model=QuickReply,
+                description=gettext_lazy("As respostas prontas da caixa de conversas."),
+                read_fields=("inbox", "title", "text", "is_active"),
+                access_parent="inbox",
             )
         )
         register_all()

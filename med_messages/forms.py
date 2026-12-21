@@ -171,3 +171,51 @@ class CampaignForm(forms.Form):
                 values["send_date"], values["send_time"], tzinfo=timezone.get_current_timezone()
             )
         return values
+
+
+class InboxSetupForm(forms.Form):
+    writer_groups = forms.MultipleChoiceField(
+        label=gettext_lazy("Quem atende as conversas dos pacientes"),
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+    )
+
+    def __init__(self, *args: Any, groups: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["writer_groups"].choices = [(str(row.sysid), row.name) for row in groups]
+
+
+class ReplyForm(forms.Form):
+    text = forms.CharField(
+        label=gettext_lazy("Resposta"),
+        max_length=4096,
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+    idempotency_key = forms.CharField(widget=forms.HiddenInput, max_length=200)
+
+
+class QuickReplyForm(forms.Form):
+    title = forms.CharField(label=gettext_lazy("Título"), max_length=60)
+    text = forms.CharField(label=gettext_lazy("Texto"), max_length=1000, widget=forms.Textarea(attrs={"rows": 3}))
+    idempotency_key = forms.CharField(widget=forms.HiddenInput, max_length=200)
+
+
+class InboxSettingsForm(forms.Form):
+    booking_assistant = forms.BooleanField(
+        label=gettext_lazy("Assistente de marcação"),
+        required=False,
+        help_text=gettext_lazy(
+            "Responde a quem escreve com as opções de marcar ou remarcar nos horários publicados para a "
+            "marcação online, até alguém assumir a conversa."
+        ),
+    )
+    reopen_template = forms.CharField(
+        label=gettext_lazy("Modelo para retomar a conversa"),
+        max_length=120,
+        required=False,
+        help_text=gettext_lazy(
+            "Nome de um modelo de utilidade aprovado na Meta, sem variáveis. Passadas 24 horas da última "
+            "mensagem do paciente, só um modelo aprovado pode ser enviado."
+        ),
+    )
+    expected_revision = forms.IntegerField(widget=forms.HiddenInput)

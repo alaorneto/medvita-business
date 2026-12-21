@@ -66,6 +66,9 @@ REASONS = {
     "network_error": gettext_lazy("Falha de rede"),
 }
 
+# The button that opens a list of options in a conversation (#127): at most 20 characters.
+LIST_LABEL = gettext_lazy("Ver opções")
+
 # The patient's answer by the link of the message (#89).
 ANSWERS = {
     "confirmed": gettext_lazy("Confirmou pelo link"),

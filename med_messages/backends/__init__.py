@@ -10,15 +10,26 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from .base import DELIVERY_STATUSES, ERRORS, MessageBackend, OutgoingMessage, ProviderEvent, SendResult
+from .base import (
+    DELIVERY_STATUSES,
+    ERRORS,
+    InboundMessage,
+    MessageBackend,
+    OutgoingMessage,
+    ProviderEvent,
+    SendResult,
+    SessionMessage,
+)
 
 __all__ = [
     "DELIVERY_STATUSES",
     "ERRORS",
+    "InboundMessage",
     "MessageBackend",
     "OutgoingMessage",
     "ProviderEvent",
     "SendResult",
+    "SessionMessage",
     "backend_for",
     "override",
 ]

@@ -27,7 +27,7 @@
       "med_messages"
     ],
     "leaves": [
-      "0007_record_infrastructure"
+      "0009_record_infrastructure"
     ]
   },
   "name": "Mensagens",
@@ -43,6 +43,13 @@
             "table_key": "med_messages.messagecenter",
             "actions": [
               "read"
+            ]
+          },
+          {
+            "table_key": "med_messages.inbox",
+            "actions": [
+              "read",
+              "update"
             ]
           }
         ]
@@ -65,6 +72,18 @@
             "table_key": "med_messages.messagecenter",
             "actions": [
               "read"
+            ]
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.clinic_admin",
+        "table_permissions": [
+          {
+            "table_key": "med_messages.inbox",
+            "actions": [
+              "read",
+              "update"
             ]
           }
         ]
@@ -124,6 +143,13 @@
     ],
     "navigation": [
       {
+        "action": "read",
+        "label": "Conversas",
+        "subject": "Relacionamento",
+        "table_key": "med_messages.inbox",
+        "url_name": "med_messages:inbox"
+      },
+      {
         "action": "update",
         "label": "Campanhas",
         "subject": "Relacionamento",
@@ -173,7 +199,8 @@
     ],
     "service_api": {
       "classes": [
-        "MessagesService"
+        "MessagesService",
+        "InboxService"
       ],
       "module": "applications.med_messages.service_api"
     },

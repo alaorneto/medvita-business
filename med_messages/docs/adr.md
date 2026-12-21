@@ -210,3 +210,27 @@ O custo segue os medidores de uso do núcleo (`docs/billing.md`, "Medidores de u
   - a Meta mudar a tabela de preços ou as categorias;
   - um BSP oferecer preço próximo ao da Meta;
   - a Anatel publicar a regra do código curto.
+
+## 2. A caixa de conversas (#120)
+
+Situação: **aceita** em 21/12/2026, na implementação do epic #120.
+
+### Context
+
+A recepção precisa ler e responder o que o paciente escreve no WhatsApp da clínica (#125, #126), e o paciente quer marcar e remarcar sem esperar ninguém (#127). A Meta só aceita texto livre até 24 horas depois da última mensagem do paciente; fora disso, só modelo aprovado. As mensagens chegam pelo mesmo webhook das situações, decidido na seção 1.
+
+### Decision
+
+- **Contêiner próprio.** A caixa (`Inbox`) é separada da central: quem lê o histórico de envios (a central é compartilhada com os profissionais) não lê as conversas, que só a recepção e a administração veem.
+- **O que fica.** Ao contrário das mensagens da central, a conversa guarda o número, o nome do perfil e o texto, como campos pessoais, porque a recepção precisa deles para responder. O texto é apagado depois de dois anos; o registro de cada mensagem fica.
+- **Reconhecimento.** O paciente é reconhecido pelo número só pelo Medvita Core (`recognize_phone`, alaorneto/medvita-core#439), que devolve um paciente só quando há um único cadastro com contato com aquele número. Na dúvida, a conversa fica sem paciente.
+- **Mídia fora.** Imagem, áudio, vídeo e documento ficam registrados pelo tipo e pela legenda. Guardar o arquivo exigiria baixá-lo da Meta num job de sistema, e o `FileService` do núcleo só anexa arquivo com uma pessoa como autor, e o `OutboundService` limita a resposta a 1 MiB. A recepção vê "o paciente mandou uma imagem" e pede o arquivo por outro canal, até a issue de anexos.
+- **Janela.** O serviço recusa o texto livre fora da janela (`outside_window`); o modelo de retomada, escolhido pela clínica, conta no medidor de utilidade.
+- **Assistente.** Menu de botões e listas da Meta, sem interpretar texto: o que não é escolha vai para a recepção. Ele só usa o `SchedulingService`: os horários publicados para a marcação online, `book_by_patient` e `reschedule_by_patient`, em contexto de sistema, com a chave da mensagem escolhida; nunca lê modelo da agenda.
+- **Atribuição.** Assumir e liberar; transferir para outra pessoa fica fora desta versão.
+
+### Consequences
+
+- A clínica escolhe e aprova na Meta o modelo de retomada; sem ele, a conversa fora da janela só é retomada pelo paciente.
+- O anexo de mídia depende de uma mudança no núcleo ou de uma issue própria.
+- O assistente segue as regras da marcação online da agenda (antecedência, horizonte, tipos publicados); quem não as tem ligadas não oferece horários e passa a conversa à recepção.

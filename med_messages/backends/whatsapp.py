@@ -16,7 +16,7 @@ from typing import Any
 
 from skeleton.service_api import Forbidden, InvalidInput, Unavailable
 
-from .base import OutgoingMessage, ProviderEvent, SendResult
+from .base import InboundMessage, OutgoingMessage, ProviderEvent, SendResult, SessionMessage
 
 HOST = "graph.facebook.com"
 # The Graph API version the app speaks; a new one is a change with its own test.
@@ -131,6 +131,104 @@ def parse_statuses(payload: Any) -> tuple[ProviderEvent, ...]:
     return tuple(events)
 
 
+# What the patient may send, by Meta's ``type``: the media are recorded by their kind only.
+_MEDIA = {"image", "audio", "video", "document", "sticker", "location", "contacts"}
+_CAPTIONED = {"image", "video", "document"}
+
+
+def _sender_names(value: dict[str, Any]) -> dict[str, str]:
+    names = {}
+    for contact in value.get("contacts") or ():
+        if isinstance(contact, dict) and isinstance(contact.get("profile"), dict):
+            names[str(contact.get("wa_id") or "")] = str(contact["profile"].get("name") or "")[:120]
+    return names
+
+
+def parse_messages(payload: Any) -> tuple[InboundMessage, ...]:
+    """The messages the patients sent in a webhook payload (#125), in the order Meta gives them.
+
+    A text, a media (by its kind, with its caption), or a choice of a list or a button the app
+    sent. A reaction, a message without an id, a sender or a valid timestamp is skipped; the
+    text is cut at 4096 characters, the limit of WhatsApp.
+    """
+    found = []
+    for value in _changes(payload):
+        names = _sender_names(value)
+        for item in value.get("messages") or ():
+            if not isinstance(item, dict):
+                continue
+            provider_id = str(item.get("id") or "")[:120]
+            phone = "".join(character for character in str(item.get("from") or "") if character.isdigit())[:20]
+            kind = item.get("type")
+            try:
+                at = datetime.fromtimestamp(int(item.get("timestamp")), tz=UTC)
+            except (TypeError, ValueError, OverflowError, OSError):
+                continue
+            if not provider_id or not phone or kind == "reaction":
+                continue
+            base = {"provider_id": provider_id, "phone": phone, "name": names.get(phone, ""), "at": at}
+            body = item.get(kind) if isinstance(item.get(kind), dict) else {}
+            if kind == "text":
+                found.append(InboundMessage(kind="text", text=str(body.get("body") or "")[:4096], **base))
+            elif kind == "interactive":
+                reply = body.get("button_reply") or body.get("list_reply") or {}
+                if not isinstance(reply, dict):
+                    reply = {}
+                found.append(
+                    InboundMessage(
+                        kind="choice",
+                        text=str(reply.get("title") or "")[:4096],
+                        choice=str(reply.get("id") or "")[:40],
+                        **base,
+                    )
+                )
+            elif kind == "button":
+                found.append(
+                    InboundMessage(
+                        kind="choice",
+                        text=str(body.get("text") or "")[:4096],
+                        choice=str(body.get("payload") or "")[:40],
+                        **base,
+                    )
+                )
+            elif kind in _MEDIA:
+                caption = str(body.get("caption") or "")[:4096] if kind in _CAPTIONED else ""
+                found.append(InboundMessage(kind="media", text=caption, media_type=kind, **base))
+            else:
+                found.append(InboundMessage(kind="media", media_type="other", **base))
+    return tuple(found)
+
+
+def session_payload(message: SessionMessage) -> dict[str, Any]:
+    """The Cloud API body of a free message: a text, buttons (at most 3) or a list (at most 10 rows)."""
+    to = phone_e164(message.to)
+    base = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": to}
+    if message.buttons:
+        buttons = [
+            {"type": "reply", "reply": {"id": key[:256], "title": title[:20]}} for key, title in message.buttons[:3]
+        ]
+        return {
+            **base,
+            "type": "interactive",
+            "interactive": {"type": "button", "body": {"text": message.text[:1024]}, "action": {"buttons": buttons}},
+        }
+    if message.rows:
+        rows = [
+            {"id": key[:200], "title": title[:24], **({"description": text[:72]} if text else {})}
+            for key, title, text in message.rows[:10]
+        ]
+        return {
+            **base,
+            "type": "interactive",
+            "interactive": {
+                "type": "list",
+                "body": {"text": message.text[:1024]},
+                "action": {"button": (message.list_label or "Ver opções")[:20], "sections": [{"rows": rows}]},
+            },
+        }
+    return {**base, "type": "text", "text": {"preview_url": False, "body": message.text[:4096]}}
+
+
 def _center() -> Any:
     from ..models import MessageCenter
 
@@ -187,7 +285,27 @@ class WebhookVerifier:
 class WhatsAppCloudBackend:
     channel = "whatsapp"
 
+    def send_session(self, *, message: SessionMessage) -> SendResult:
+        """A free message inside the 24-hour window (#126): Meta refuses it outside, as ``outside_window``."""
+        return self._post(session_payload(message))
+
     def send(self, *, message: OutgoingMessage) -> SendResult:
+        template: dict[str, Any] = {"name": message.template, "language": {"code": LANGUAGE}}
+        if message.variables:
+            # A template without variables (the inbox's reopening, #126) goes without components.
+            template["components"] = [
+                {"type": "body", "parameters": [{"type": "text", "text": value} for value in message.variables]}
+            ]
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": phone_e164(message.to),
+            "type": "template",
+            "template": template,
+        }
+        return self._post(payload)
+
+    def _post(self, payload: dict[str, Any]) -> SendResult:
         import base64
 
         from skeleton.service_api.app_secrets import AppSecretService
@@ -197,19 +315,6 @@ class WhatsAppCloudBackend:
         secret = AppSecretService().get(actor=None, name=TOKEN_SECRET_NAME)
         if center is None or not center.whatsapp_phone_number_id or secret is None:
             return SendResult(error="not_connected")
-        payload = {
-            "messaging_product": "whatsapp",
-            "recipient_type": "individual",
-            "to": phone_e164(message.to),
-            "type": "template",
-            "template": {
-                "name": message.template,
-                "language": {"code": LANGUAGE},
-                "components": [
-                    {"type": "body", "parameters": [{"type": "text", "text": value} for value in message.variables]}
-                ],
-            },
-        }
         try:
             response = OutboundService().request(
                 actor=None,
