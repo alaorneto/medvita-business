@@ -288,25 +288,20 @@ def media_job(*, message_id: Any) -> None:
     fetch_media(UUID(str(message_id)))
 
 
-# The attachment's revision is 1 when attached and 2 once the core's antivirus marked it: the
-# retention removes it with the one it has (a system job reads no attachment through the core).
-_ATTACHMENT_REVISIONS = (1, 2)
-
-
 def _release_media(row: ConversationMessage) -> None:
-    """Past the retention, the file goes with the text: soft deleted, its bytes purged by ``files.purge``."""
+    """Past the retention, the file goes with the text: soft deleted, its bytes purged by ``files.purge``.
+
+    The job removes the attachment's current revision (``expected_revision=None``, skeleton#1465):
+    it reads no attachment through the core, and the antivirus scan changes the revision.
+    """
     from skeleton.service_api.files import FileService
 
     if row.attachment_id is not None:
-        for revision in _ATTACHMENT_REVISIONS:
-            try:
-                with transaction.atomic():
-                    FileService().remove(actor=None, attachment_id=row.attachment_id, expected_revision=revision)
-            except NotFound:
-                break  # Already removed.
-            except Conflict:
-                continue
-            break
+        try:
+            with transaction.atomic():
+                FileService().remove(actor=None, attachment_id=row.attachment_id, expected_revision=None)
+        except NotFound:
+            pass  # Already removed.
         row.media_status = MEDIA_REMOVED
     row.media_id = ""
 
