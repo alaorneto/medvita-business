@@ -46,6 +46,18 @@
 <thead><tr><th scope="col">{% translate "Profissional" %}</th><th scope="col" class="col-number">{% translate "Pagamentos" %}</th><th scope="col" class="col-number">{% translate "Recebido" %}</th></tr></thead>
 <tbody>{% for row in finance.by_professional %}<tr><td data-label="{% translate "Profissional" %}">{{ row.label }}</td><td class="col-number" data-label="{% translate "Pagamentos" %}">{{ row.count }}</td><td class="col-number" data-label="{% translate "Recebido" %}">{{ row.amount|reais }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum recebimento no período.") icon="billing"|concept_icon %}{% endfor %}</tbody></table></div>
 </section>
+{% if insurance %}<section class="mb-6" aria-labelledby="insurance-heading"><h2 id="insurance-heading">{% translate "Convênios" %}</h2>
+<p class="helptext">{% translate "As guias das consultas do período, de todas as agendas e profissionais, com o que cada operadora pagou e glosou até agora. Contam as guias emitidas desde que os indicadores foram configurados." %}</p>
+<dl class="stat-grid mb-4">
+{% translate "Faturado" as label %}{% blocktranslate count count=insurance.total.guides asvar hint %}{{ count }} guia{% plural %}{{ count }} guias{% endblocktranslate %}{% include "skeleton/web/components/stat.html" with label=label value=insurance.total.billed|reais hint=hint %}
+{% translate "Glosado" as label %}{% blocktranslate with rate=insurance.total.denial_rate|rate asvar hint %}{{ rate }} do faturado{% endblocktranslate %}{% include "skeleton/web/components/stat.html" with label=label value=insurance.total.denied|reais hint=hint %}
+{% translate "Pago" as label %}{% include "skeleton/web/components/stat.html" with label=label value=insurance.total.paid|reais %}
+{% translate "Sem resposta" as label %}{% include "skeleton/web/components/stat.html" with label=label value=insurance.total.open|reais %}
+</dl>
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Faturado e glosado por operadora" %}</caption>
+<thead><tr><th scope="col">{% translate "Operadora" %}</th><th scope="col" class="col-number">{% translate "Guias" %}</th><th scope="col" class="col-number">{% translate "Faturado" %}</th><th scope="col" class="col-number">{% translate "Pago" %}</th><th scope="col" class="col-number">{% translate "Glosado" %}</th><th scope="col" class="col-number">{% translate "Taxa de glosa" %}</th><th scope="col" class="col-number">{% translate "Sem resposta" %}</th></tr></thead>
+<tbody>{% for row in insurance.rows %}<tr><td data-label="{% translate "Operadora" %}">{{ row.operator_name }}</td><td class="col-number" data-label="{% translate "Guias" %}">{{ row.guides }}</td><td class="col-number" data-label="{% translate "Faturado" %}">{{ row.billed|reais }}</td><td class="col-number" data-label="{% translate "Pago" %}">{{ row.paid|reais }}</td><td class="col-number" data-label="{% translate "Glosado" %}">{{ row.denied|reais }}</td><td class="col-number" data-label="{% translate "Taxa de glosa" %}">{{ row.denial_rate|rate }}</td><td class="col-number" data-label="{% translate "Sem resposta" %}">{{ row.open|reais }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=7 message=_("Nenhuma guia no período.") icon="billing"|concept_icon %}{% endfor %}</tbody></table></div>
+</section>{% endif %}
 {% elif agenda %}<p class="helptext mb-6">{% translate "Os valores em dinheiro aparecem para quem lê o financeiro." %}</p>{% endif %}
 <section class="mb-6" aria-labelledby="goals-heading"><h2 id="goals-heading">{% translate "Metas do mês" %}</h2>
 <div class="table-scroll table-stack"><table><caption class="sr-only">{% translate "Metas do mês" %}</caption>

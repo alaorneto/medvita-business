@@ -49,7 +49,7 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
 | `med_packages` | `io.medvita.packages` | Pacotes | Financeiro, Agenda médica, Pacientes |
 | `med_telehealth` | `io.medvita.telehealth` | Telemedicina | Pacientes, Agenda médica, Prontuário; Prescrição pelo registro de serviços e Portal do paciente pelo encaixe da página inicial, quando ativos |
 | `med_reception` | `io.medvita.reception` | Recepção | Pacientes, Agenda médica, Mensagens (opcional) |
-| `med_insights` | `io.medvita.insights` | Indicadores | Pacientes, Agenda médica, Financeiro; Convênios quando existir (#28) |
+| `med_insights` | `io.medvita.insights` | Indicadores | Pacientes, Agenda médica, Financeiro; Convênios (opcional, só pelos eventos) |
 | `med_inventory` | `io.medvita.inventory` | Estoque | Prontuário, Financeiro, Pacientes |
 | `med_interop` | `io.medvita.interop` | Interoperabilidade | Pacientes, Prontuário, Agenda médica, Assinatura digital |
 | `med_assistant` | `io.medvita.assistant` | Assistente | Pacientes, Prontuário e a Agenda médica de que ele depende (a ficha com conselho de quem assina) |

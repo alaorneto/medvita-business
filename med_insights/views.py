@@ -83,7 +83,7 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         return render(request, "med_insights/empty.html", {"organization_id": organization_id})
     form, chosen, valid = _filters(request)
     schedule_id, professional_id = _uuid(str(chosen["schedule"])), _uuid(str(chosen["professional"]))
-    agenda = finance = None
+    agenda = finance = insurance = None
     error = "" if valid else gettext("Revise os filtros.")
     try:
         if error:
@@ -104,8 +104,9 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             finance = service.finance(
                 actor=request.user, start=chosen["start"], end=chosen["end"], professional_id=professional_id
             )
+            insurance = service.insurance(actor=request.user, start=chosen["start"], end=chosen["end"])
         except (NotFound, Forbidden):
-            finance = None
+            finance = insurance = None
     methods = []
     if finance is not None and finance.received > 0:
         methods = [
@@ -127,6 +128,7 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "form": form,
             "agenda": agenda,
             "finance": finance,
+            "insurance": insurance,
             "methods": methods,
             "error": error,
             "query": request.GET.urlencode(),

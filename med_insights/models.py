@@ -1,6 +1,8 @@
 """Tables of the Indicadores app: the board (container), the facts of the appointments and the goals.
 
 The board is the managers' container; the facts and the goals derive from it (``access_parent``).
+An insurance fact is what the events of the Convênios app told about one guide: the operator, the
+day and what was billed, paid and denied, without the patient nor the procedure (#28).
 A fact is what the schedule's events told about one appointment, without the patient: the
 schedule, the kind, when it starts, its situation and, when the events said it, when it was
 booked and why it was cancelled. Rows of Medvita Core are kept by their ``sysid``, never read
@@ -67,6 +69,39 @@ class AppointmentFact(OrganizationRecord):
             models.Index(fields=("organization", "schedule_id", "starts_at"), name="med_insights_fact_period"),
         ]
         ordering = ("starts_at", "sysid")
+
+
+class InsuranceFact(OrganizationRecord):
+    """One health plan guide as the Convênios app's events told it (#28); never the patient nor its number.
+
+    Each event carries the guide's state, not a change: ``last_revision`` is the revision of the
+    guide the last applied event carried, so a late or repeated event changes nothing.
+    """
+
+    board = models.ForeignKey(InsightsBoard, on_delete=models.PROTECT, related_name="+")
+    guide_id = models.UUIDField()
+    operator_id = models.UUIDField()
+    operator_name = models.CharField(max_length=120)
+    performed_on = models.DateField()
+    billed = models.PositiveBigIntegerField()
+    paid = models.PositiveBigIntegerField(default=0)
+    denied = models.PositiveBigIntegerField(default=0)
+    is_cancelled = models.BooleanField(default=False)
+    last_revision = models.PositiveIntegerField(default=0)
+    immutable_fields = ("board_id", "guide_id")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "guide_id"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_insights_one_fact_per_guide",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=("organization", "performed_on"), name="med_insights_insurance_day"),
+        ]
+        ordering = ("performed_on", "sysid")
 
 
 class Goal(OrganizationRecord):

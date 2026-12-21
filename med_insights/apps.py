@@ -60,6 +60,26 @@ class MedInsightsConfig(AppConfig):
         )
         register(
             TableSpec(
+                model=models.InsuranceFact,
+                description=gettext_lazy("O que os eventos do Convênios disseram de cada guia, sem o paciente."),
+                label=gettext_lazy("Fatos das guias"),
+                read_fields=(
+                    "board",
+                    "guide_id",
+                    "operator_id",
+                    "operator_name",
+                    "performed_on",
+                    "billed",
+                    "paid",
+                    "denied",
+                    "is_cancelled",
+                ),
+                write_fields=(),
+                access_parent="board",
+            )
+        )
+        register(
+            TableSpec(
                 model=models.Goal,
                 description=gettext_lazy("As metas de cada profissional por mês."),
                 label=gettext_lazy("Metas"),

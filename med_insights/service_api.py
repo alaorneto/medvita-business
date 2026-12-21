@@ -29,10 +29,11 @@ from skeleton.service_api import (
     service_method,
 )
 
-from .models import AppointmentFact, Goal, InsightsBoard
+from .models import AppointmentFact, Goal, InsightsBoard, InsuranceFact
 
 APP_LABEL = "med_insights"
 BOARD_TABLE = "med_insights.insightsboard"
+INSURANCE_APP = "io.medvita.insurance"
 MAX_PERIOD_DAYS = 366
 MAX_IMPORT_DAYS = 92
 PLAN_DAYS = 62
@@ -147,6 +148,32 @@ class FinanceReport:
     overdue: int
     overdue_count: int
     as_of: date
+
+
+@dataclass(frozen=True, slots=True)
+class OperatorIndicators:
+    """The guides of one operator (``operator_id`` ``None`` in the total): billed, paid, denied and still open.
+
+    ``denial_rate`` is the share of what was billed that stands denied; ``open`` is what the
+    operator has neither paid nor denied yet.
+    """
+
+    operator_id: UUID | None
+    operator_name: str
+    guides: int
+    billed: int
+    paid: int
+    denied: int
+    open: int
+    denial_rate: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class InsuranceReport:
+    start: date
+    end: date
+    rows: tuple[OperatorIndicators, ...]
+    total: OperatorIndicators
 
 
 @dataclass(frozen=True, slots=True)
@@ -337,6 +364,20 @@ def _indicators(
         occupancy=_rate(planned, open_minutes),
         walk_in_capacity=capacity,
         walk_in_taken=taken,
+    )
+
+
+def _operator(operator_id: UUID | None, name: str, rows: list[dict[str, Any]]) -> OperatorIndicators:
+    billed, paid, denied = (sum(row[key] for row in rows) for key in ("billed", "paid", "denied"))
+    return OperatorIndicators(
+        operator_id=operator_id,
+        operator_name=name,
+        guides=len(rows),
+        billed=billed,
+        paid=paid,
+        denied=denied,
+        open=sum(max(row["billed"] - row["paid"] - row["denied"], 0) for row in rows),
+        denial_rate=_rate(denied, billed),
     )
 
 
@@ -597,6 +638,42 @@ class InsightsService(ServiceAPI):
             overdue_count=sum(row.count for row in overdue),
             as_of=today,
         )
+
+    # ---------------------------------------------------------------- health plans (#28)
+
+    @service_method(read_only=True, since="0.4.0")
+    def insurance(self, *, actor: Any, start: date, end: date) -> InsuranceReport | None:
+        """Billed against denied per health plan operator, over the guides of the visits of the period.
+
+        From what the events of the Convênios app told of each guide since this app was set up; a
+        cancelled guide is out. ``None`` while the Convênios app is not active in the organization.
+        Autorização: leitura do quadro e de algum caixa do Financeiro, como os outros valores em dinheiro.
+        Erros: NotFound sem quadro ou para quem não lê caixa nenhum; InvalidInput para período
+        invertido ou acima de 366 dias.
+        Efeitos: nenhum.
+        """
+        from applications.med_finance.service_api import FinanceService
+        from skeleton.service_api.applications import ApplicationService
+
+        board = _board(actor)
+        _period(actor, start, end)
+        if not FinanceService().desks(actor=actor):
+            raise NotFound()
+        if not ApplicationService().is_enabled(actor=actor, app_id=INSURANCE_APP):
+            return None
+        found = list(
+            _queryset(InsuranceFact, actor)
+            .filter(board=board, is_cancelled=False, performed_on__gte=start, performed_on__lte=end)
+            .order_by("performed_on", "last_revision", "sysid")
+            .values("operator_id", "operator_name", "billed", "paid", "denied")
+        )
+        operators: dict[UUID, list[dict[str, Any]]] = {}
+        for row in found:
+            operators.setdefault(row["operator_id"], []).append(row)
+        # The name of the newest guide: an operator renamed since keeps one line.
+        rows = [_operator(key, items[-1]["operator_name"], items) for key, items in operators.items()]
+        rows.sort(key=lambda item: (-item.billed, item.operator_name.casefold()))
+        return InsuranceReport(start, end, tuple(rows), _operator(None, gettext("Total"), found))
 
     # ---------------------------------------------------------------- goals (#30)
 

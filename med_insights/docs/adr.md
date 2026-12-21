@@ -12,11 +12,11 @@ Os indicadores não podem ler modelo de outra app nem guardar dado pessoal. Os e
 
 - **Agenda pelos eventos.** Um consumidor por evento de consulta grava um fato por consulta (`AppointmentFact`), sem o paciente, e o atualiza a cada evento, só se a revisão da consulta for mais nova que a última aplicada. É a única fonte da hora da marcação (a antecedência) e do motivo do cancelamento.
 - **Ocupação pela grade.** Lida na hora do `day_plan` de cada agenda, como o ator, em blocos de 62 dias.
-- **Dinheiro pelos relatórios do Financeiro.** Nada de dinheiro é guardado aqui: a página lê `receipts_report` e `receivables` como quem a abre. O total bate com o Financeiro por construção, o estorno e a conta cancelada já estão descontados, e quem não lê o financeiro não vê o dinheiro.
+- **Dinheiro pelos relatórios do Financeiro.** Nada desse dinheiro é guardado aqui: a página lê `receipts_report` e `receivables` como quem a abre. O total bate com o Financeiro por construção, o estorno e a conta cancelada já estão descontados, e quem não lê o financeiro não vê o dinheiro.
 - **Granularidade.** O fato é por consulta, e o indicador é agregado no pedido, pelo período e pelas agendas que o ator lê. Não há tabela por dia: o volume de uma clínica cabe numa agregação indexada por organização, agenda e início.
 - **Reprocessamento.** Os fatos contam da configuração em diante. O gestor importa o histórico de até 92 dias por vez, pelo `appointments` da agenda como ele; o fato importado não tem a hora da marcação nem o motivo, e um evento posterior o completa.
 - **Retenção.** O fato não tem dado pessoal e fica enquanto houver o quadro; nada é excluído.
-- **Convênios (#28) fora.** Esperam a app Convênios (#109) e os eventos dela.
+- **Convênios pelos eventos dele (#28).** A app é opcional, então não entra nas dependências nem é importada: um consumidor aceita os eventos `med_insurance.guide_issued`, `guide_reconciled` e `guide_cancelled`, que levam a situação da guia (faturado, pago, glosado), e grava um fato por guia (`InsuranceFact`). É o único dinheiro guardado aqui, porque o Financeiro não conhece a glosa. Só o vê quem lê algum caixa, como os outros valores.
 
 ## Consequences
 
