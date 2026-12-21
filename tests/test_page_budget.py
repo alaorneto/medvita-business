@@ -57,6 +57,7 @@ from applications.med_assistant.tests import scenario as assistant
 from applications.med_equipment.tests import scenario as equipment
 from applications.med_health_receipt.tests import scenario as health_receipt
 from applications.med_insights.tests import scenario as insights
+from applications.med_insurance.tests import scenario as insurance
 from applications.med_intake.tests import scenario as intake
 from applications.med_interop.tests import labs as interop_labs
 from applications.med_interop.tests import scenario as interop
@@ -110,6 +111,7 @@ MIN_ROUTES = {
     "med_equipment": 6,
     "med_health_receipt": 5,
     "med_insights": 3,
+    "med_insurance": 5,
     "med_intake": 11,
     "med_interop": 10,
     "med_inventory": 7,
@@ -286,6 +288,16 @@ def _insights(clinic, request) -> Prepared:
     return Prepared()
 
 
+def _insurance(clinic, request) -> Prepared:
+    ready = insurance.build(clinic)
+    ready.priced()
+    ready.visit("cons")
+    ready.visit("exam")
+    ready.issue()
+    ready.visit("odd")
+    return Prepared((url(clinic, "med_patients:detail", ready.patient.sysid),))
+
+
 def _intake(clinic, request) -> Prepared:
     ready = request.getfixturevalue("intake_ready")
     patient = ready.patient()
@@ -446,6 +458,7 @@ PREPARE: dict[str, Callable[[Any, pytest.FixtureRequest], Prepared]] = {
     "med_equipment": _equipment,
     "med_health_receipt": _health_receipt,
     "med_insights": _insights,
+    "med_insurance": _insurance,
     "med_intake": _intake,
     "med_interop": _interop,
     "med_inventory": _inventory,
