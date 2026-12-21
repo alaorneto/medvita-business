@@ -1,0 +1,8 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_payout_format %}{% block title %}{% translate "Meu repasse" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Meu repasse" %}</h1><p class="page-description">{% translate "Os demonstrativos dos períodos fechados: o que você recebeu, as despesas rateadas e o saldo." %}</p></div></div>
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Demonstrativos" %}</caption>
+<thead><tr><th scope="col">{% translate "Fechamento" %}</th><th scope="col">{% translate "Período" %}</th><th scope="col" class="col-number">{% translate "Saldo" %}</th></tr></thead>
+<tbody>{% for row in statements %}<tr><td data-label="{% translate "Fechamento" %}"><a href="{% url 'med_payout:statement' organization_id row.sysid %}">{{ row.code }}</a></td><td data-label="{% translate "Período" %}">{{ row.start|date:"d/m/Y" }} a {{ row.end|date:"d/m/Y" }}</td><td class="col-number" data-label="{% translate "Saldo" %}">{{ row.balance|reais }}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum demonstrativo ainda.") icon="calendar"|concept_icon %}{% endfor %}</tbody></table></div>
+{% endblock %}

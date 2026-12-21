@@ -1,0 +1,2 @@
+{% load i18n med_payout_format %}<ul>{% for line in lines %}<li>{% if line.member_id %}{{ line.name|default:"—" }}{% else %}{% translate "Clínica" %}{% endif %} · {{ line.amount|reais }}</li>{% endfor %}</ul>
+<p class="helptext">{% translate "Pela regra de receita em vigor hoje; o fechamento do período usa a regra do dia de cada pagamento." %}</p>
