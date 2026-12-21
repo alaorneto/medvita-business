@@ -36,12 +36,15 @@
 - **Núcleo:**
   - `ExternalAccessService`: `invite`, `revoke_invitation`, `access_for` e `revoke`, como a própria app;
   - `register_external_admission("med_portal")`;
-  - `runtime.portal_urls`.
+  - `runtime.portal_urls`;
+  - `ExternalAccessService.portal_url` (Skeleton 0.35), o endereço do portal no aviso de novidade (#194).
 - **Registries de `med_patients`:**
   - `register_portal_patients("med_portal.links")`;
   - `register_setup_step("med_portal.portal", order 49)`.
 - **Encaixe:** `med_patients.summary` (`med_portal.access_panel`).
 - **Consentimento:** `PatientService.consent_purposes` e, no portal, `grant_consent_in_portal` (#132).
+- **Avisos (#194):** consumidores de `med_finance.receipt_issued` (`med_portal.notice_receipt`, com `FinanceService.receipt_notice`) e de `med_records.document_issued` (`med_portal.notice_document`); `PatientService.send_notice`, em `system_context`.
+- **Escopos do portal (Medvita Core 0.24):** o resolver devolve o par (paciente, escopos) para o acompanhante (#193); as leituras daqui pedem o escopo `act`.
 - **Medvita Core no portal (`allow_external`):** `SchedulingService.public_schedules`, `public_slots` e `book_external` (#46); `FinanceService.portal_receipts` e `portal_receipt` (#48); `clinic_timezone` dá as horas no relógio da clínica.
 
 ## Encaixe oferecido
@@ -56,4 +59,4 @@ A app ainda não publica eventos nem oferece registries.
 
 ## Histórico de versões
 
-- 0.4.0: primeira versão (epic #44): convite e ligação (#45), marcação online (#46), o encaixe `med_portal.home_panels` (#47), a segunda via dos recibos (#48) e os termos aceitos no portal (#132) e o acompanhante autorizado (#193).
+- 0.4.0: primeira versão (epic #44): convite e ligação (#45), marcação online (#46), o encaixe `med_portal.home_panels` (#47), a segunda via dos recibos (#48) e os termos aceitos no portal (#132), o acompanhante autorizado (#193) e o aviso de novidade no canal preferido (#194).

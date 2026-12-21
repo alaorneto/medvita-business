@@ -4,7 +4,7 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
 
 ## Contract
 
-**Dependências.** Pacientes (o cadastro, os responsáveis, `register_portal_patients` e `portal_patients`, as finalidades e o consentimento no portal, o passo do assistente e o painel da página do paciente), Agenda (a marcação online) e Financeiro (os recibos), pelo `service_api`. O acesso externo, o convite e o portal são do núcleo (`ExternalAccessService`, `docs/portal.md` do Skeleton).
+**Dependências.** Pacientes (o cadastro, os responsáveis, `register_portal_patients` e `portal_patients`, as finalidades e o consentimento no portal, o aviso no canal preferido, o passo do assistente e o painel da página do paciente), Agenda (a marcação online), Financeiro (os recibos) e Prontuário (os documentos emitidos), pelo `service_api` e pelos eventos. O acesso externo, o convite e o portal são do núcleo (`ExternalAccessService`, `docs/portal.md` do Skeleton).
 
 **Tabelas.**
 
@@ -55,7 +55,14 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
 
 **Recibos (#48).** "Recibos" (`recibos/`) lista os recibos dos pacientes da pessoa, do mais recente ao mais antigo, até 50, por `FinanceService.portal_receipts`. Cada um abre a segunda via (`recibos/<recibo>/`), relida a cada pedido por `portal_receipt`, para imprimir ou salvar em PDF pelo navegador; o anulado vem marcado. Recibo de outro paciente responde como inexistente.
 
-**Termos e consentimentos (#132).**
+**Aviso de novidade (#194).** Um recibo emitido no caixa (`med_finance.receipt_issued`) ou um documento emitido no prontuário (`med_records.document_issued`) vira um aviso ao paciente, no canal preferido do cadastro, por `PatientService.send_notice` (finalidade `med_patients.contact`, que confere o contato e o consentimento a cada aviso):
+
+- só para o paciente com uma ligação ativa (dele, do representante ou de um acompanhante);
+- o texto diz só que há um recibo ou um documento novo no portal e o endereço do portal (`ExternalAccessService.portal_url`), nunca o tipo do documento, o valor ou um nome;
+- um aviso por recibo ou documento (a chave é o registro); a falha do provedor não é tentada de novo: o portal já mostra a novidade;
+- a pré-consulta não ganha aviso daqui: o pedido já vai ao paciente com o link dele.
+
+**Termos e consentimentos (#132).
 
 1. Em Configuração › Termos do portal, quem altera o portal escreve um termo para uma finalidade de consentimento do cadastro (uma por finalidade), com título e texto. O termo nasce na versão 1.
 2. Mudar o texto publica uma versão nova, e o portal pede o aceite de novo. O mesmo texto não muda a versão. Desativar o termo faz o portal parar de pedi-lo, e os aceites ficam.
@@ -77,6 +84,7 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
 - Revogar a ligação tira o paciente do portal na requisição seguinte.
 - Quem só lê o portal não convida nem revoga; o método do portal passa no `assert_external_contract` do núcleo.
 - A pessoa vê e abre só os recibos dos pacientes ligados; o recibo de outro paciente e o membro da clínica recebem 404.
+- O recibo ou o documento novo do paciente com acesso vira um aviso no canal preferido, só com o endereço do portal; sem acesso ou com o acesso revogado, nada vai.
 - O acompanhante é convidado só com escopos e para paciente maior de idade; vê só o que foi escolhido, não marca nem aceita termo, e o paciente o retira no portal.
 - A página inicial mostra os painéis das apps ativas, e a pré-consulta pendente do paciente ligado aparece nela.
 - O aceite de um termo grava a versão, a hora, o acesso e o resumo do texto, e cria o consentimento no cadastro; termo alterado pede novo aceite, e o aceite de uma página antiga é recusado.
