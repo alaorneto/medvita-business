@@ -1,0 +1,20 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_equipment_format %}{% block title %}{{ order.code }} · {% translate "Equipamentos" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% blocktranslate with code=order.code %}Ordem de serviço {{ code }}{% endblocktranslate %}</h1><p class="page-description"><a href="{% url 'med_equipment:detail' organization_id order.equipment_id %}">{{ order.equipment_code }} · {{ order.equipment_name }}</a> · {{ kinds|lookup:order.kind }} · {% if order.status == "open" %}{{ "open"|status_badge:order_domain }}{% else %}{{ order.result|status_badge:order_domain }}{% endif %}</p></div></div>
+<section class="card mb-6" aria-labelledby="order-heading"><h2 id="order-heading">{% translate "Ordem" %}</h2><dl class="grid gap-x-6 gap-y-2 md:grid-cols-3">
+<div><dt>{% translate "Abertura" %}</dt><dd>{{ order.opened_at|moment }}</dd></div>
+<div><dt>{% translate "Quem executa" %}</dt><dd>{{ executors|lookup:order.executor }}</dd></div>
+{% if order.status == "closed" %}<div><dt>{% translate "Execução" %}</dt><dd>{{ order.performed_on|date:"d/m/Y" }}</dd></div>
+<div><dt>{% translate "Peças" %}</dt><dd>{{ order.parts_cost|reais }}</dd></div><div><dt>{% translate "Serviço" %}</dt><dd>{{ order.service_cost|reais }}</dd></div>
+<div><dt>{% translate "Selo" %}</dt><dd>{% if order.sealed %}{% translate "Fechada e selada: não muda mais." %}{% endif %}</dd></div>{% endif %}
+</dl>{% if order.problem %}<h3>{% translate "Problema relatado" %}</h3><p>{{ order.problem|linebreaksbr }}</p>{% endif %}
+{% if order.restriction %}<h3>{% translate "Restrição" %}</h3><p>{{ order.restriction }}</p>{% endif %}
+{% if order.report %}<h3>{% translate "Laudo" %}</h3><p>{{ order.report|linebreaksbr }}</p>{% endif %}</section>
+<section class="mb-6" aria-labelledby="files-heading"><h2 id="files-heading">{% translate "Relatório e certificado" %}</h2>
+{% if files %}<ul class="mb-4">{% for file in files %}<li><a href="{% url 'med_equipment:attachment' organization_id 'order' order.sysid file.sysid %}" translate="no">{{ file.filename }}</a> · {{ file.created_at|moment }}</li>{% endfor %}</ul>{% else %}<p class="helptext mb-4">{% translate "Nenhum arquivo anexado." %}</p>{% endif %}
+{% if writable %}<form method="post" enctype="multipart/form-data" class="card max-w-xl">{% csrf_token %}<input type="hidden" name="action" value="attach"><div class="field"><label for="order-file">{% translate "Arquivo" %}</label><input id="order-file" name="file" type="file" accept="application/pdf,image/png,image/jpeg" required><p class="helptext">{% translate "O relatório técnico ou o certificado de calibração, antes de fechar: depois do fechamento os arquivos ficam selados." %}</p></div><div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Anexar" %}</button></div></form>{% endif %}
+</section>
+{% if writable %}<section class="mb-6" aria-labelledby="close-heading"><h2 id="close-heading">{% translate "Fechar a ordem" %}</h2>
+<form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="action" value="close"><input type="hidden" name="expected_revision" value="{{ order.revision }}">{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
+<p class="helptext">{% translate "Aprovado devolve o equipamento ao uso; reprovado o deixa inativo. A ordem fechada é selada e não muda mais." %}</p><div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Fechar e selar" %}</button></div></form></section>{% endif %}
+{% endblock %}

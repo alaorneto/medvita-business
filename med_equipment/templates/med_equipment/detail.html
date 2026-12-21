@@ -1,0 +1,62 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_equipment_format %}{% block title %}{{ item.code }} · {% translate "Equipamentos" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{{ item.name }}</h1><p class="page-description">{{ item.code }} · {{ item.kind }} · {{ item.status|status_badge:status_domain }}{% if item.plan_state %} {{ item.plan_state|status_badge:plan_domain }}{% endif %}</p></div>
+{% if detail.writable and item.status != "retired" %}<a class="btn btn-secondary" href="{% url 'med_equipment:edit' organization_id item.sysid %}">{% translate "Editar ficha" %}</a>{% endif %}</div>
+<section class="card mb-6" aria-labelledby="card-heading"><h2 id="card-heading">{% translate "Ficha" %}</h2><dl class="grid gap-x-6 gap-y-2 md:grid-cols-3">
+<div><dt>{% translate "Fabricante e modelo" %}</dt><dd>{{ item.manufacturer|default:"—" }} {{ item.model }}</dd></div>
+<div><dt>{% translate "Número de série" %}</dt><dd>{{ item.serial_number|default:"—" }}</dd></div>
+<div><dt>{% translate "Registro na Anvisa" %}</dt><dd>{{ item.anvisa_registration|default:"—" }}</dd></div>
+<div><dt>{% translate "Classe de risco" %}</dt><dd>{{ item.risk_class|default:"—" }}</dd></div>
+<div><dt>{% translate "Local" %}</dt><dd>{{ item.location|default:"—" }}</dd></div>
+<div><dt>{% translate "Responsável" %}</dt><dd>{{ professional_names|lookup:item.responsible_id|default:"—" }}</dd></div>
+<div><dt>{% translate "Fornecedor" %}</dt><dd>{{ supplier_names|lookup:item.supplier_id|default:"—" }}</dd></div>
+<div><dt>{% translate "Aquisição" %}</dt><dd>{{ item.acquired_on|date:"d/m/Y"|default:"—" }}{% if item.acquisition_value is not None %} · {{ item.acquisition_value|reais }}{% endif %}</dd></div>
+<div><dt>{% translate "Fim da garantia" %}</dt><dd>{{ item.warranty_until|date:"d/m/Y"|default:"—" }}</dd></div>
+<div><dt>{% translate "Valor contábil" %}</dt><dd>{% if detail.depreciation %}{{ detail.depreciation.book_value|reais }} <span class="cell-secondary">{% blocktranslate with monthly=detail.depreciation.monthly|reais months=detail.depreciation.months %}{{ monthly }} por mês, {{ months }} meses{% endblocktranslate %}</span>{% else %}—{% endif %}</dd></div>
+<div><dt>{% translate "Custo total" %}</dt><dd>{{ detail.total_cost|reais }}</dd></div>
+<div><dt>{% translate "Usos" %}</dt><dd>{{ item.usage_count }} <span class="cell-secondary">{% blocktranslate count count=uses.uses %}{{ count }} nos últimos 30 dias{% plural %}{{ count }} nos últimos 30 dias{% endblocktranslate %}</span></dd></div>
+</dl>{% if item.notes %}<p class="mt-4">{{ item.notes|linebreaksbr }}</p>{% endif %}</section>
+
+<section class="mb-6" aria-labelledby="plans-heading"><h2 id="plans-heading">{% translate "Planos de manutenção e calibração" %}</h2>
+<div class="table-scroll table-stack mb-4"><table><caption class="sr-only">{% translate "Planos" %}</caption>
+<thead><tr><th scope="col">{% translate "Plano" %}</th><th scope="col">{% translate "Periodicidade" %}</th><th scope="col">{% translate "Próxima" %}</th><th scope="col">{% translate "Situação" %}</th>{% if detail.writable %}<th scope="col">{% translate "Ação" %}</th>{% endif %}</tr></thead>
+<tbody>{% for plan in detail.plans %}<tr>
+<td data-label="{% translate "Plano" %}">{{ plan_kinds|lookup:plan.kind }}{% if plan.description %}<br><span class="cell-secondary">{{ plan.description }}</span>{% endif %}</td>
+<td data-label="{% translate "Periodicidade" %}">{% blocktranslate with interval=plan.interval unit=plan_units|lookup:plan.unit %}a cada {{ interval }} {{ unit }}{% endblocktranslate %}</td>
+<td data-label="{% translate "Próxima" %}">{% if plan.next_due %}{{ plan.next_due|date:"d/m/Y" }}{% elif plan.uses_left is not None %}{% blocktranslate count count=plan.uses_left %}{{ count }} uso restante{% plural %}{{ count }} usos restantes{% endblocktranslate %}{% else %}—{% endif %}</td>
+<td data-label="{% translate "Situação" %}">{% if plan.is_active %}{{ plan.state|status_badge:plan_domain }}{% else %}{% translate "Encerrado" %}{% endif %}</td>
+{% if detail.writable %}<td class="col-actions"><form method="post" action="{% url 'med_equipment:plan_action' organization_id item.sysid plan.sysid %}">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ plan.revision }}"><input type="hidden" name="active" value="{% if plan.is_active %}0{% else %}1{% endif %}"><button type="submit" class="btn btn-ghost btn-sm">{% if plan.is_active %}{% translate "Encerrar" %}{% else %}{% translate "Retomar" %}{% endif %}</button></form></td>{% endif %}
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhum plano cadastrado.") icon="calendar"|concept_icon %}{% endfor %}</tbody></table></div>
+{% if detail.writable and item.status != "retired" %}<details class="card max-w-3xl"><summary>{% translate "Novo plano" %}</summary><form method="post" action="{% url 'med_equipment:action' organization_id item.sysid 'plan' %}">{% csrf_token %}<input type="hidden" name="idempotency_key" value="plan-{{ item.sysid }}-{{ detail.plans|length }}">{% with form=plan_form %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}<div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Cadastrar plano" %}</button></div></form></details>{% endif %}
+</section>
+
+<section class="mb-6" aria-labelledby="orders-heading"><h2 id="orders-heading">{% translate "Ordens de serviço" %}</h2>
+<div class="table-scroll table-stack mb-4"><table><caption class="sr-only">{% translate "Ordens de serviço" %}</caption>
+<thead><tr><th scope="col">{% translate "Ordem" %}</th><th scope="col">{% translate "Abertura" %}</th><th scope="col">{% translate "Resultado" %}</th><th scope="col">{% translate "Custo" %}</th></tr></thead>
+<tbody>{% for order in detail.orders %}<tr>
+<td data-label="{% translate "Ordem" %}"><a href="{% url 'med_equipment:order' organization_id order.sysid %}">{{ order.code }}</a><br><span class="cell-secondary">{{ order_kinds|lookup:order.kind }}</span></td>
+<td data-label="{% translate "Abertura" %}">{{ order.opened_at|moment:"date" }}</td>
+<td data-label="{% translate "Resultado" %}">{% if order.status == "open" %}{{ "open"|status_badge:order_domain }}{% else %}{{ order.result|status_badge:order_domain }}{% endif %}</td>
+<td class="col-number" data-label="{% translate "Custo" %}">{% if order.status == "closed" %}{{ order.parts_cost|add:order.service_cost|reais }}{% else %}—{% endif %}</td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhuma ordem de serviço.") icon="tasks"|concept_icon %}{% endfor %}</tbody></table></div>
+{% if detail.writable and item.status != "retired" and item.status != "inactive" %}<details class="card max-w-3xl"><summary>{% translate "Abrir ordem de serviço" %}</summary><p class="helptext">{% translate "Abrir a ordem põe o equipamento em manutenção e o bloqueia na agenda até o fechamento." %}</p><form method="post" action="{% url 'med_equipment:action' organization_id item.sysid 'order' %}">{% csrf_token %}<input type="hidden" name="idempotency_key" value="order-{{ item.sysid }}-{{ detail.orders|length }}">{% with form=order_form %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}<div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Abrir ordem" %}</button></div></form></details>{% endif %}
+</section>
+
+<section class="mb-6" aria-labelledby="costs-heading"><h2 id="costs-heading">{% translate "Custos e contas a pagar" %}</h2>
+{% if detail.costs %}<ul class="mb-4">{% for cost in detail.costs %}<li>{{ cost_origins|lookup:cost.origin }} · {{ cost.amount|reais }} · {{ category_names|lookup:cost.category|default:cost.category }} · {% if cost.bill_id %}{% translate "conta criada no financeiro" %}{% else %}<span class="cell-secondary">{{ cost_errors|lookup:cost.sysid }}</span>{% if detail.writable %} <form method="post" action="{% url 'med_equipment:cost_retry' organization_id item.sysid cost.sysid %}" class="inline">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ cost.revision }}"><button type="submit" class="btn btn-ghost btn-sm">{% translate "Tentar de novo" %}</button></form>{% endif %}{% endif %}</li>{% endfor %}</ul>{% else %}<p class="helptext mb-4">{% translate "Nenhum custo enviado ao financeiro." %}</p>{% endif %}
+{% if detail.writable and item.acquisition_value and item.supplier_id and item.acquired_on %}{% if not detail.costs or detail.costs.0.origin != "acquisition" %}<form method="post" action="{% url 'med_equipment:action' organization_id item.sysid 'acquisition' %}" class="card max-w-3xl">{% csrf_token %}<p>{% translate "Lançar a aquisição nas contas a pagar" %}</p>{% with form=acquisition_form %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}<div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Lançar a aquisição" %}</button></div></form>{% endif %}{% endif %}
+</section>
+
+<section class="mb-6" aria-labelledby="files-heading"><h2 id="files-heading">{% translate "Arquivos" %}</h2>
+{% if files %}<ul class="mb-4">{% for file in files %}<li><a href="{% url 'med_equipment:attachment' organization_id 'equipment' item.sysid file.sysid %}" translate="no">{{ file.filename }}</a> · {{ file.created_at|moment }}</li>{% endfor %}</ul>{% else %}<p class="helptext mb-4">{% translate "Nenhum arquivo anexado." %}</p>{% endif %}
+{% if detail.writable %}<form method="post" action="{% url 'med_equipment:action' organization_id item.sysid 'attach' %}" enctype="multipart/form-data" class="card max-w-xl">{% csrf_token %}<div class="field"><label for="equipment-file">{% translate "Arquivo" %}</label><input id="equipment-file" name="file" type="file" accept="application/pdf,image/png,image/jpeg" required><p class="helptext">{% translate "Manual, nota fiscal, contrato ou certificado: PDF, PNG ou JPEG de até 10 MB, guardado com o código do equipamento." %}</p></div><div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Anexar" %}</button></div></form>{% endif %}
+</section>
+
+<section class="mb-6" aria-labelledby="timeline-heading"><h2 id="timeline-heading">{% translate "Linha do tempo" %}</h2>
+<ol class="mb-4">{% for event in detail.timeline %}<li>{{ event.occurred_on|date:"d/m/Y" }} · {{ event.to_status|status_badge:status_domain }}{% if event.reason %} · {{ event.reason }}{% endif %}</li>{% endfor %}</ol>
+{% if detail.writable and transitions %}<details class="card max-w-3xl"><summary>{% translate "Mudar a situação" %}</summary><form method="post" action="{% url 'med_equipment:action' organization_id item.sysid 'status' %}">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ item.revision }}">
+<div class="field"><label for="id_status">{% translate "Nova situação" %}</label><select id="id_status" name="status">{% for code, label in transitions %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</select></div>
+{% for field in status_form %}{% if field.name != "status" %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}</div>{% endif %}{% endfor %}
+<p class="helptext">{% translate "Inativar ou baixar desliga o equipamento na agenda. A baixa é definitiva." %}</p><div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Salvar a situação" %}</button></div></form></details>{% endif %}
+</section>
+{% endblock %}
