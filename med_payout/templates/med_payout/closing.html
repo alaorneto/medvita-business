@@ -1,0 +1,22 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_payout_format %}{% block title %}{{ closing.code }} · {% translate "Repasse e rateio" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% blocktranslate with code=closing.code %}Fechamento {{ code }}{% endblocktranslate %}</h1><p class="page-description">{{ closing.start|date:"d/m/Y" }} a {{ closing.end|date:"d/m/Y" }} · {% translate "fechado e selado em" %} {{ closing.closed_at|moment }}</p></div>
+<a class="btn btn-ghost" href="{% url 'med_payout:home' organization_id %}">{% translate "Voltar" %}</a></div>
+<section class="card mb-6" aria-labelledby="totals-heading"><h2 id="totals-heading">{% translate "Totais" %}</h2><dl class="grid gap-x-6 gap-y-2 md:grid-cols-5">
+<div><dt>{% translate "Receita do período" %}</dt><dd>{{ closing.revenue_total|reais }}</dd></div>
+<div><dt>{% translate "Fica com a clínica" %}</dt><dd>{{ closing.clinic_revenue|reais }}</dd></div>
+<div><dt>{% translate "Despesas rateadas" %}</dt><dd>{{ closing.expense_total|reais }}</dd></div>
+<div><dt>{% translate "Despesas com regra sem rateio" %}</dt><dd>{{ closing.clinic_expense|reais }}</dd></div>
+<div><dt>{% translate "Contas sem leitura" %}</dt><dd>{{ closing.unread }}</dd></div>
+</dl></section>
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Acertos" %}</caption>
+<thead><tr><th scope="col">{% translate "Profissional" %}</th><th scope="col" class="col-number">{% translate "Receita" %}</th><th scope="col" class="col-number">{% translate "Despesas" %}</th><th scope="col" class="col-number">{% translate "Anterior" %}</th><th scope="col" class="col-number">{% translate "Saldo" %}</th><th scope="col">{% translate "Conta a pagar" %}</th></tr></thead>
+<tbody>{% for row in rows %}<tr>
+<td data-label="{% translate "Profissional" %}">{{ row.member.professional_name|default:"—" }}</td>
+<td class="col-number" data-label="{% translate "Receita" %}">{{ row.settlement.revenue|reais }}</td>
+<td class="col-number" data-label="{% translate "Despesas" %}">{{ row.settlement.expense|reais }}</td>
+<td class="col-number" data-label="{% translate "Anterior" %}">{{ row.settlement.carried_in|reais }}</td>
+<td class="col-number" data-label="{% translate "Saldo" %}">{{ row.settlement.balance|reais }}</td>
+<td data-label="{% translate "Conta a pagar" %}">{{ row.status|status_badge:domain }}{% if row.error %}<br><span class="cell-secondary">{{ row.error }}</span>{% if writable %}<form method="post" action="{% url 'med_payout:retry' organization_id closing.sysid row.settlement.sysid %}" class="mt-2">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ row.settlement.revision }}"><input type="hidden" name="due_date" value="{{ due_date|date:'Y-m-d' }}"><button type="submit" class="btn btn-ghost btn-sm">{% translate "Tentar de novo" %}</button></form>{% endif %}{% endif %}</td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhum profissional teve receita ou despesa no período.") icon="people"|concept_icon %}{% endfor %}</tbody></table></div>
+{% endblock %}

@@ -1,0 +1,7 @@
+{
+  "name": "Demonstrativo de repasse",
+  "description": "O demonstrativo de um profissional num fechamento do repasse (#58): receitas partilhadas, despesas rateadas e saldo.",
+  "header_markdown": "**{organizacao}**",
+  "footer_markdown": "{titulo} {numero} · emitido em {data}",
+  "body_markdown": "# {titulo}\n"
+}

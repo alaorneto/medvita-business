@@ -1,0 +1,6 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Repasse e rateio" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Repasse e rateio" %}</h1></div></div>
+{% include "skeleton/web/components/empty-state.html" with message=_("O repasse ainda não foi configurado nesta organização, ou você não cuida dele.") hint=_("A configuração cria o livro do repasse e diz quem cadastra as regras e fecha os períodos.") icon="tables"|concept_icon %}
+<p><a class="btn btn-secondary" href="{% url 'med_payout:setup' organization_id %}">{% translate "Configurar o repasse" %}</a></p>
+{% endblock %}

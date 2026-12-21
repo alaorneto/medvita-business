@@ -1,0 +1,127 @@
+{
+  "app_config": "applications.med_payout.apps.MedPayoutConfig",
+  "app_id": "io.medvita.payout",
+  "app_label": "med_payout",
+  "compatibility": {
+    "django": ">=6.1,<6.2",
+    "python": ">=3.12,<3.15",
+    "skeleton": ">=0.36.0,<0.37.0"
+  },
+  "conflicts": {},
+  "dependencies": {
+    "io.medvita.finance": ">=0.25.0,<0.26.0",
+    "io.medvita.patients": ">=0.25.0,<0.26.0",
+    "io.medvita.scheduling": ">=0.25.0,<0.26.0"
+  },
+  "description": "Repasse da receita e rateio das despesas entre os profissionais, por regra e por período: fechamento selado, demonstrativo do profissional e conta a pagar do saldo.",
+  "files": [],
+  "kind": "app",
+  "lifecycle": {
+    "backup": true,
+    "data_retention": "retain",
+    "maintenance": true
+  },
+  "manifest_version": 2,
+  "migrations": {
+    "from_versions": ">=0.0.0",
+    "labels": [
+      "med_payout"
+    ],
+    "leaves": [
+      "0002_record_infrastructure"
+    ]
+  },
+  "name": "Repasse e rateio",
+  "package_name": "med_payout",
+  "publisher": "katua-tech",
+  "python_dependencies": [],
+  "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_finance.finance",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_payout.payoutbook"
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.clinic_admin",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_payout.payoutbook"
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.physician",
+        "table_permissions": [
+          {
+            "actions": [
+              "read"
+            ],
+            "table_key": "med_payout.statement"
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.health_professional",
+        "table_permissions": [
+          {
+            "actions": [
+              "read"
+            ],
+            "table_key": "med_payout.statement"
+          }
+        ]
+      }
+    ],
+    "administration": {
+      "configuration_sections": [],
+      "screens": [],
+      "sections": []
+    },
+    "configuration_fields": [],
+    "default_enabled": false,
+    "document_templates": [
+      {
+        "path": "document_templates/demonstrativo",
+        "slug": "demonstrativo"
+      }
+    ],
+    "documentation_root": "docs",
+    "model_ui": [],
+    "navigation": [
+      {
+        "action": "read",
+        "label": "Repasse e rateio",
+        "subject": "Gestão",
+        "table_key": "med_payout.payoutbook",
+        "url_name": "med_payout:home"
+      },
+      {
+        "action": "read",
+        "label": "Meu repasse",
+        "subject": "Gestão",
+        "table_key": "med_payout.statement",
+        "url_name": "med_payout:mine"
+      }
+    ],
+    "service_api": {
+      "classes": [
+        "PayoutService"
+      ],
+      "module": "applications.med_payout.service_api"
+    },
+    "urls": "applications.med_payout.urls"
+  },
+  "version": "0.3.0"
+}

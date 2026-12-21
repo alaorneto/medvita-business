@@ -1,0 +1,196 @@
+"""How the Repasse e rateio app plugs into Medvita Core: event consumers, registries and the charge's panel.
+
+Consumers run in the system context of the event's organization, without an actor: they only keep
+the facts of the events (a payment, a reversal, a use or a cost of an equipment) and never read
+another app's data; the closing reads the charges as the manager who closes. The events of the
+optional Equipamentos app are taken by a consumer of every event that accepts only theirs, so
+nothing here imports that app and nothing breaks while it is not installed (#159).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from django.utils.translation import gettext, gettext_lazy
+
+APP_LABEL = "med_payout"
+SETTLEMENT_DOMAIN = "med_payout.settlement"
+MEMBER_DOMAIN = "med_payout.member"
+USED_EVENT = "med_equipment.equipment_used"
+COST_EVENT = "med_equipment.cost_recorded"
+EQUIPMENT_EVENTS = (USED_EVENT, COST_EVENT)
+
+
+def _book() -> Any:
+    from .models import PayoutBook
+
+    return PayoutBook.objects.order_by("created_at").first()
+
+
+def _uuid(value: object) -> UUID | None:
+    try:
+        return UUID(str(value)) if value else None
+    except ValueError:
+        return None
+
+
+def _notice(envelope: Any, kind: str) -> None:
+    from .models import PaymentNotice
+
+    book = _book()
+    data = dict(envelope.data)
+    charge, amount = _uuid(data.get("charge")), data.get("amount")
+    if book is None or charge is None or type(amount) is not int or amount <= 0:
+        return
+    if PaymentNotice.objects.filter(payment_id=envelope.record_sysid, kind=kind).exists():
+        return
+    PaymentNotice(
+        organization_id=envelope.organization_id,
+        book=book,
+        payment_id=envelope.record_sysid,
+        charge_id=charge,
+        kind=kind,
+        amount=amount,
+        occurred_at=envelope.occurred_at,
+    ).save()
+
+
+def on_payment_registered(envelope: Any) -> None:
+    """``med_finance.payment_registered``: keep the payment for the next closing; a repeated event changes nothing."""
+    _notice(envelope, "payment")
+
+
+def on_payment_reversed(envelope: Any) -> None:
+    """``med_finance.payment_reversed``: keep the reversal, which falls in the closing of when it happened."""
+    _notice(envelope, "reversal")
+
+
+def accepts_equipment(event_type: Any) -> bool:
+    return event_type.code in EQUIPMENT_EVENTS
+
+
+def on_equipment_event(envelope: Any) -> None:
+    """The Equipamentos app's use and cost: their ``sysid``, the equipment and its label, never the patient."""
+    from .models import CostFact, UseFact
+
+    book = _book()
+    data = dict(envelope.data)
+    equipment = _uuid(data.get("equipment"))
+    if book is None or equipment is None:
+        return
+    label = str(data.get("label", ""))[:160]
+    if envelope.event_type == USED_EVENT:
+        if UseFact.objects.filter(use_id=envelope.record_sysid).exists():
+            return
+        quantity = data.get("quantity")
+        try:
+            used_at = datetime.fromisoformat(str(data.get("used_at", "")))
+        except ValueError:
+            used_at = envelope.occurred_at
+        UseFact(
+            organization_id=envelope.organization_id,
+            book=book,
+            use_id=envelope.record_sysid,
+            equipment_id=equipment,
+            label=label,
+            appointment_id=_uuid(data.get("appointment")),
+            professional_id=_uuid(data.get("professional")),
+            quantity=quantity if type(quantity) is int and quantity > 0 else 1,
+            used_at=used_at,
+        ).save()
+    elif envelope.event_type == COST_EVENT:
+        if CostFact.objects.filter(cost_id=envelope.record_sysid).exists():
+            return
+        amount = data.get("amount")
+        CostFact(
+            organization_id=envelope.organization_id,
+            book=book,
+            cost_id=envelope.record_sysid,
+            equipment_id=equipment,
+            label=label,
+            category=str(data.get("category", ""))[:60],
+            amount=amount if type(amount) is int and amount > 0 else 0,
+        ).save()
+
+
+def setup_done(*, actor: Any) -> bool:
+    from .service_api import PayoutService
+
+    return PayoutService().is_set_up(actor=actor)
+
+
+def charge_panel(*, actor: Any, charge_id: UUID, request: Any = None) -> dict[str, Any] | None:
+    """Panel of the charge (#59): who takes what by the rules in force; only for who manages the sharing."""
+    from skeleton.service_api import NotFound
+
+    from .service_api import PayoutService
+
+    try:
+        lines = PayoutService().charge_split(actor=actor, charge_id=charge_id)
+    except NotFound:
+        return None
+    if not lines:
+        return None
+    return {"lines": list(lines)}
+
+
+def contributions() -> tuple[Any, ...]:
+    from skeleton.system.slots import SlotContribution
+
+    return (
+        SlotContribution(
+            slot="med_finance.charge_panels",
+            name="med_payout.split",
+            owner_app=APP_LABEL,
+            label=gettext("Repasse e rateio"),
+            order=52,
+            context=charge_panel,
+            template="med_payout/_charge_panel.html",
+        ),
+    )
+
+
+def register_all() -> None:
+    """Called in ``ready()``: the consumers, the registries of Medvita Core and the charge's panel."""
+    from applications.med_finance.service_api import BillOrigin, register_bill_origin
+    from applications.med_patients.service_api import SetupStep, register_setup_step
+    from skeleton.events.registry import register_consumer
+    from skeleton.sequences.registry import SequenceSpec, register_sequence
+    from skeleton.system.slots import contribute
+    from skeleton.web.vocabulary import register_status
+
+    from .service_api import CLOSING_SEQUENCE
+
+    register_consumer(
+        "med_finance.payment_registered", "med_payout.notice_on_payment", on_payment_registered, owner_app=APP_LABEL
+    )
+    register_consumer(
+        "med_finance.payment_reversed", "med_payout.notice_on_reversal", on_payment_reversed, owner_app=APP_LABEL
+    )
+    register_consumer(
+        "*", "med_payout.equipment_facts", on_equipment_event, owner_app=APP_LABEL, accepts=accepts_equipment
+    )
+    register_sequence(SequenceSpec(key=CLOSING_SEQUENCE, period="none", template="RP{number:06d}", owner_app=APP_LABEL))
+    register_bill_origin(BillOrigin(APP_LABEL, gettext_lazy("Repasse e rateio")))
+    register_status(
+        SETTLEMENT_DOMAIN,
+        {
+            "billed": (gettext_lazy("Conta a pagar criada"), "success"),
+            "refused": (gettext_lazy("Conta recusada"), "danger"),
+            "carried": (gettext_lazy("Saldo a compensar"), "warning"),
+            "zero": (gettext_lazy("Sem saldo"), "neutral"),
+        },
+    )
+    register_status(
+        MEMBER_DOMAIN,
+        {
+            "active": (gettext_lazy("Ativo"), "success"),
+            "inactive": (gettext_lazy("Inativo"), "neutral"),
+            "ended": (gettext_lazy("Encerrada"), "neutral"),
+        },
+    )
+    register_setup_step(SetupStep("med_payout.book", gettext("Repasse e rateio"), "med_payout:setup", setup_done, 62))
+    for item in contributions():
+        contribute(item)
