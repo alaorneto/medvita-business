@@ -107,3 +107,26 @@ O lote XML (#108) segue os XSD do TISS 04.03.00. A guia emitida aqui precisa gua
 - **CBO-S:** o `dm_CBOS` é uma lista fechada, e o profissional do Medvita Core não tem o CBO-S, só a especialidade em texto. Ele entra com o lote (#108), por um campo da app ou do Core.
 - **Domínios do lote:** `tipoConsulta`, `caraterAtendimento`, `regimeAtendimento`, `indicacaoAcidente` e `codigoTabela` são do lote (#108). A guia de consulta só leva consulta eletiva (ADR 2).
 - **Contratado:** o CNES (até 7 dígitos) e o código do prestador na operadora são da clínica e do contrato com cada operadora. Eles entram com o lote.
+
+## 5. Os XSD do TISS versionados e validados com a lxml do núcleo (#224)
+
+## Context
+
+O lote (#108) e o demonstrativo (#109) seguem os esquemas oficiais do Componente de Comunicação do Padrão TISS 04.03.00. A biblioteca padrão do Python não valida XSD. O responsável autorizou, em 21/12/2026, baixar o pacote da ANS e usar a `lxml`, que já vem com o núcleo (`django-skeleton`, pelo login SAML), como na Assinatura digital.
+
+## Decision
+
+- **Esquemas versionados sem alteração:**
+  - Os 7 arquivos 04.03.00 do pacote `PadroTISSComunicao_202511.zip` ficam em `med_insurance/tiss/schemas/`, byte a byte.
+  - `SOURCE.md` guarda a fonte, o tamanho e o SHA-256 do pacote, a data e o SHA-256 de cada arquivo.
+  - O `.gitattributes` da app os marca `-text`, para o Git guardar o CRLF como veio. Um teste confere o resumo de cada arquivo.
+- **`lxml` do núcleo:** a app não declara nem empacota a biblioteca, e um teste falha se o núcleo deixar de instalá-la.
+- **Dois analisadores:**
+  - O dos esquemas é nosso e confiável. Ele aceita o DOCTYPE com subconjunto interno do `xmldsig-core-schema.xsd`, do W3C, mas não usa rede nem DTD externa, não expande entidades e só abre arquivos da pasta `schemas/`, por um `Resolver` próprio.
+  - O da mensagem a validar não é confiável: pode ser o lote que a app escreveu ou um arquivo da operadora. Ele recusa qualquer DOCTYPE ou entidade, primeiro pelos bytes e depois pelo documento lido. Ele também recusa UTF-16 e qualquer mensagem acima de 5 MB, e não usa rede nem DTD.
+- **Erro sem valor:** a mensagem de erro diz a linha, o elemento e a regra quebrada (`pattern`, `maxLength`, elemento esperado), no máximo 20 erros. O valor nunca aparece, porque pode ser do paciente.
+
+### Consequences
+
+- Uma versão nova do padrão TISS entra por issue própria, com os arquivos e o registro novos.
+- A validação roda sem rede, também no CI.

@@ -22,6 +22,7 @@ Faturamento de convênio no padrão TISS: operadoras, tabelas de preço TUSS, a 
 3. Toda conta é do Financeiro, com a origem `med_insurance` e a chave `guide:<sysid>`.
 4. A carga da TUSS é tudo ou nada.
 5. Nada é excluído; a operadora e a tabela saem por `is_active`, o preço por exclusão lógica, a guia pela situação.
+6. Todo XML do TISS é lido por `tiss/validation.py` (sem DOCTYPE, entidade nem rede) e validado pelos XSD de `tiss/schemas/`, que nunca são editados (`SOURCE.md`). A `lxml` vem do núcleo e não entra no pacote.
 
 ## Testes e especificação
 

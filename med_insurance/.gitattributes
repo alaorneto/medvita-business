@@ -2,3 +2,4 @@
 # exportam esta subárvore com git archive, que respeita export-ignore.
 .gitattributes export-ignore
 AGENTS.md export-ignore
+tiss/schemas/*.xsd -text
