@@ -103,3 +103,36 @@ def test_who_does_not_read_the_book_sees_the_empty_page(scenario):
 def test_the_setup_step_says_it_is_done(scenario):
     response = page(scenario, scenario.side.admin).get(url(scenario, "setup"))
     assert response.status_code == 200 and "A NFS-e está configurada." in response.content.decode()
+
+
+def test_the_issued_invoice_is_replaced_from_its_page(scenario):
+    scenario.configure()
+    old = scenario.issued()
+    client = page(scenario)
+    text = client.get(url(scenario, "home") + "?tab=issued").content.decode()
+    assert url(scenario, "replace", old.sysid) in text and "Substituir" in text
+    text = client.get(url(scenario, "replace", old.sysid)).content.decode()
+    assert "Substituir a NFS-e" in text and old.access_key in text and "Motivo da substituição" in text
+    form = {
+        "expected_revision": old.revision,
+        "token": "8a1f8a49-46a6-4a8e-9d6f-0e0c2f9b3c11",
+        "reason": "99",
+        "reason_text": "curto",
+        "payer_document": "390.533.447-05",
+        "payer_name": "João Responsável",
+        "description": "Consulta médica",
+    }
+    response = client.post(url(scenario, "replace", old.sysid), form)
+    assert response.status_code == 400 and "pelo menos 15 caracteres" in response.content.decode()
+    form["reason_text"] = "Tomador informado com o CPF de outra pessoa"
+    response = client.post(url(scenario, "replace", old.sysid), form, follow=True)
+    assert "Nota substituta enviada para o emissor nacional." in response.content.decode()
+    run_pending_jobs()
+    text = client.get(url(scenario, "home") + "?tab=closed").content.decode()
+    assert "Substituída" in text and "Substituída pela NFS-e 2" in text
+    text = client.get(url(scenario, "home") + "?tab=issued").content.decode()
+    assert "Substitui a NFS-e 1" in text and "João Responsável" in text
+    response = client.get(url(scenario, "replace", old.sysid), follow=True)
+    assert "Só a nota emitida pode ser substituída." in response.content.decode()
+    text = client.get(url(scenario, "danfse", old.sysid)).content.decode()
+    assert "NFS-e substituída" in text

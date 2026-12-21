@@ -7,6 +7,7 @@ urlpatterns = [
     path("", views.home, name="home"),
     path("review/", views.review, name="review"),
     path("invoices/<uuid:invoice_id>/danfse/", views.danfse, name="danfse"),
+    path("invoices/<uuid:invoice_id>/replace/", views.replace, name="replace"),
     path("invoices/<uuid:invoice_id>/<slug:action>/", views.invoice_action, name="invoice_action"),
     path("report/", views.report, name="report"),
     path("setup/", views.setup, name="setup"),

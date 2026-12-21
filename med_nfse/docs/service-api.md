@@ -19,12 +19,13 @@
 | `emit(*, actor, invoice_id, expected_revision) -> InvoiceInfo` | Em revisão ou recusada → na fila de envio |
 | `discard(*, actor, invoice_id, expected_revision) -> InvoiceInfo` | Em revisão ou recusada → descartada |
 | `retry_cancellation(*, actor, invoice_id, expected_revision) -> InvoiceInfo` | Cancelamento recusado → cancelando de novo |
+| `replace(*, actor, invoice_id, expected_revision, reason, payer_name, payer_document, description, reason_text, idempotency_key) -> InvoiceInfo` | Emitida → nota substituta na fila, com o grupo `subst`; a antiga fica substituída quando a nova sai; a mesma chave devolve a mesma substituta |
 | `danfse(*, actor, invoice_id) -> DanfseInfo` | Os campos do DANFSe (NT 008) e o link da consulta pública |
 | `month_report(*, actor, year, month) -> MonthReport` | Totais do mês e o ZIP com os XML e o CSV |
 
 ## DTOs
 
-`BookInfo`, `EmitterInfo`, `InvoiceInfo`, `ReviewResult`, `DanfseInfo` e `MonthReport`, congelados, com datas em UTC. `InvoiceInfo` traz o nome e o documento do tomador para as páginas de quem lê a nota; nenhum deles sai em evento, log, erro, URL ou nome de arquivo. `EmitterInfo` traz o A1 só pelo `certificate_id`.
+`BookInfo`, `EmitterInfo`, `InvoiceInfo`, `ReviewResult`, `DanfseInfo` e `MonthReport`, congelados, com datas em UTC. `InvoiceInfo` traz o nome e o documento do tomador para as páginas de quem lê a nota; nenhum deles sai em evento, log, erro, URL ou nome de arquivo. `EmitterInfo` traz o A1 só pelo `certificate_id`. Na substituição, `InvoiceInfo.replaces_id` é a nota substituída, `replaced_by_id` a que a substituiu e `replace_reason` o `cMotivo`.
 
 ## Pontos de extensão usados
 
@@ -44,4 +45,4 @@ A app ainda não publica eventos nem oferece registries.
 
 ## Histórico de versões
 
-- 0.4.0: primeira versão (epic #9).
+- 0.4.0: primeira versão (epic #9), com a substituição da nota emitida (#204): `replace`, a situação `replaced` e, em `InvoiceInfo`, `replaces_id`, `replaced_by_id` e `replace_reason`.

@@ -7,6 +7,10 @@ an interrupted send or a duplicate (``E0014``) is recovered by the DPS's Id. The
 each signature is the invoice's ``sysid``. A network failure raises ``Unavailable`` and the core
 tries again; a rejection keeps the issuer's code, never its text.
 
+A replacement (#204) is sent as any other DPS, with the ``subst`` group: when it is authorized, the
+issuer registers the replacement on the old NFS-e and the app moves the old one to "replaced"; a
+rejection leaves the old one as it was.
+
 The review of the automatic mode runs as who turned it on (``run_as="actor"``), so it reads only the
 payments that person reads, and schedules itself for the next hour while the mode lasts.
 """
@@ -118,6 +122,9 @@ def _credentials(emitter: Emitter) -> tuple[Any, str]:
 
 
 def _dps_data(invoice: Invoice, emitter: Emitter, when: datetime) -> dps.DpsData:
+    replaced = Invoice.objects.filter(pk=invoice.replaces_id).first() if invoice.replaces_id else None
+    if invoice.replaces_id and (replaced is None or not replaced.access_key):
+        raise dps.DpsError("replaces_key")
     return dps.DpsData(
         environment=invoice.environment,
         issued_at=when,
@@ -142,6 +149,9 @@ def _dps_data(invoice: Invoice, emitter: Emitter, when: datetime) -> dps.DpsData
         ibs_cst=emitter.ibs_cst,
         ibs_class=emitter.ibs_class,
         operation_code=emitter.operation_code,
+        replaces_key=replaced.access_key if replaced is not None else "",
+        replace_reason=invoice.replace_reason,
+        replace_text=invoice.replace_text,
     )
 
 
@@ -176,7 +186,10 @@ def _issued(invoice: Invoice, document: str) -> None:
     if found is None:
         raise Unavailable()
     with transaction.atomic():
-        row = Invoice.objects.select_for_update().get(pk=invoice.pk)
+        # The replaced NFS-e is locked with its replacement, in one order, as the reversal locks them.
+        pks = [invoice.pk] + ([invoice.replaces_id] if invoice.replaces_id else [])
+        rows = {item.pk: item for item in Invoice.objects.select_for_update().filter(pk__in=pks).order_by("sysid")}
+        row = rows[invoice.pk]
         if row.status != Status.QUEUED:
             return
         services.move(
@@ -188,6 +201,10 @@ def _issued(invoice: Invoice, document: str) -> None:
             issued_at=timezone.now(),
             last_error="",
         )
+        replaced = rows.get(row.replaces_id) if row.replaces_id else None
+        # The issuer registered the replacement on the old NFS-e (e105102): the app records it.
+        if replaced is not None and services.can_move(replaced.status, Status.REPLACED):
+            services.move(replaced, Status.REPLACED, replaced_by=row)
         if row.cancel_requested:
             services.move(row, Status.CANCEL_PENDING)
             enqueue_cancel(None, row)

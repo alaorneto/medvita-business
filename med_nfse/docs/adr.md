@@ -83,7 +83,13 @@ Pesquisa de 21/12/2026 nas fontes oficiais do portal `gov.br/nfse` (Documentaç�
 **Cancelamento.**
 - O estorno do pagamento cancela a nota emitida pelo evento `e101101`, com `cMotivo` 9 e `xMotivo` "Pagamento estornado no caixa".
 - A recusa do evento fica com o código, por exemplo o prazo de cancelamento do município (`E0822`), e a nota passa a esperar a decisão da clínica.
-- A substituição (`subst`) e o cancelamento por análise fiscal ficam fora desta versão.
+- O cancelamento por análise fiscal fica fora.
+
+**Substituição (#204).**
+- A nota emitida com erro é substituída pela DPS com o grupo `subst` (`TCSubstituicao` do XSD v1.02): `chSubstda` com a chave da antiga, `cMotivo` (`TSCodJustSubst`: 01 a 05 e 99) e `xMotivo` (`TSMotivo`, 15 a 255 caracteres). O XSD deixa `xMotivo` opcional; a app o pede quando o motivo é 99.
+- A nova é outra nota do mesmo pagamento, com série e número novos, enviada pelo mesmo job da emissão. A Sefin registra na antiga o evento `e105102` (cancelamento por substituição) quando autoriza a nova; a app não envia evento, só passa a antiga a "substituída" e a liga à nova.
+- A recusa (o prazo do município para substituir, por exemplo) fica na nova com o código do emissor, e a antiga segue emitida.
+- A substituição por decisão do Fisco fica fora.
 
 **Fora do escopo.**
 - O município fora do emissor nacional e o A3 em token ou cartão.

@@ -7,6 +7,7 @@ with codes only, and the month's file is named after the clinic's CNPJ and the m
 from __future__ import annotations
 
 import base64
+import uuid
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -31,12 +32,12 @@ OPEN_STATUSES = ("in_review", "queued", "rejected", "cancel_pending", "cancel_re
 TABS = (
     ("open", gettext("A emitir")),
     ("issued", gettext("Emitidas")),
-    ("closed", gettext("Canceladas e descartadas")),
+    ("closed", gettext("Canceladas, substituídas e descartadas")),
 )
 TAB_STATUSES = {
     "open": OPEN_STATUSES,
     "issued": ("issued",),
-    "closed": ("cancelled", "discarded"),
+    "closed": ("cancelled", "replaced", "discarded"),
 }
 
 
@@ -52,6 +53,9 @@ def conflict_text(error: Conflict) -> str:
         "already_set_up": gettext("A NFS-e já foi configurada nesta organização."),
         "certificate_unusable": gettext("Escolha um certificado A1 ativo e válido do cofre da Assinatura digital."),
         "not_issued": gettext("A nota ainda não foi emitida."),
+        "replacement_pending": gettext(
+            "Já há uma nota substituta desta a caminho: acompanhe-a em A emitir, ou descarte-a para tentar outra."
+        ),
     }
     return texts.get(error.code, gettext("A operação conflita com o estado atual."))
 
@@ -88,6 +92,17 @@ def _revision(request: HttpRequest) -> int:
         return 0
 
 
+def _link(row: Any, numbers: dict[UUID, str]) -> str:
+    """How an invoice is tied to its replacement (#204), by the NFS-e numbers: never a person."""
+    if row.replaced_by_id:
+        number = numbers.get(row.replaced_by_id, "")
+        return gettext("Substituída pela NFS-e %(number)s") % {"number": number} if number else gettext("Substituída")
+    if row.replaces_id:
+        number = numbers.get(row.replaces_id, "")
+        return gettext("Substitui a NFS-e %(number)s") % {"number": number} if number else gettext("Nota substituta")
+    return ""
+
+
 # ------------------------------------------------------------------------------------ routine
 
 
@@ -103,7 +118,9 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     tab = request.GET.get("tab", "open")
     if tab not in TAB_STATUSES:
         tab = "open"
-    rows = [row for row in service.invoices(actor=request.user) if row.status in TAB_STATUSES[tab]]
+    invoices = service.invoices(actor=request.user)
+    numbers = {row.sysid: row.nfse_number for row in invoices}
+    rows = [row for row in invoices if row.status in TAB_STATUSES[tab]]
     return render(
         request,
         "med_nfse/home.html",
@@ -113,7 +130,7 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "emitter": service.emitter(actor=request.user),
             "tab": tab,
             "tabs": TABS,
-            "rows": [(row, error_text(row.last_error) if row.last_error else "") for row in rows],
+            "rows": [(row, error_text(row.last_error) if row.last_error else "", _link(row, numbers)) for row in rows],
             "to_review": service.notices_to_review(actor=request.user),
             "status_domain": STATUS_DOMAIN,
             "month": timezone.localdate().strftime("%Y-%m"),
@@ -185,6 +202,83 @@ def danfse(request: HttpRequest, organization_id: UUID, invoice_id: UUID) -> Htt
     except (NotFound, Conflict):
         raise Http404 from None
     return render(request, "med_nfse/danfse.html", {"organization_id": organization_id, "danfse": found})
+
+
+def _token(request: HttpRequest) -> str:
+    """The key of the replacement page: the one it was drawn with, so a second submit makes one note."""
+    try:
+        return str(UUID(request.POST.get("token", "")))
+    except ValueError:
+        return str(uuid.uuid4())
+
+
+@clinic_page()
+def replace(request: HttpRequest, organization_id: UUID, invoice_id: UUID) -> HttpResponse:
+    """ "Substituir": a new NFS-e with the payer and the description corrected, and the layout's motive (#204)."""
+    service = _service()
+    try:
+        book = service.book(actor=request.user)
+        invoice = service.invoice(actor=request.user, invoice_id=invoice_id)
+    except NotFound:
+        raise Http404 from None
+    if not book.writable:
+        messages.error(request, gettext("Você só lê a NFS-e."))
+        return redirect("med_nfse:home", organization_id)
+    if invoice.status != "issued":
+        messages.error(request, gettext("Só a nota emitida pode ser substituída."))
+        return redirect("med_nfse:home", organization_id)
+    initial = {
+        "payer_document": invoice.payer_document,
+        "payer_name": invoice.payer_name,
+        "description": invoice.description,
+    }
+    form = forms.ReplaceForm(request.POST or None, initial=initial)
+    token = _token(request)
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            values = form.cleaned_data
+            try:
+                with transaction.atomic():
+                    service.replace(
+                        actor=request.user,
+                        invoice_id=invoice_id,
+                        expected_revision=_revision(request),
+                        reason=values["reason"],
+                        reason_text=values["reason_text"],
+                        payer_document=values["payer_document"],
+                        payer_name=values["payer_name"],
+                        description=values["description"],
+                        idempotency_key=f"page-replace-{token}",
+                    )
+            except NotFound:
+                raise Http404 from None
+            except Forbidden:
+                form.add_error(None, gettext("Só quem altera a NFS-e e o caixa da nota faz esta ação."))
+            except InvalidInput as error:
+                for field, texts in error.errors.items():
+                    form.add_error(field if field in form.fields else None, " ".join(str(text) for text in texts))
+            except Conflict as error:
+                form.add_error(None, conflict_text(error))
+            else:
+                messages.success(
+                    request,
+                    gettext("Nota substituta enviada para o emissor nacional. A antiga fica emitida até ela sair."),
+                )
+                return redirect("med_nfse:home", organization_id)
+    return render(
+        request,
+        "med_nfse/replace.html",
+        {
+            "organization_id": organization_id,
+            "invoice": invoice,
+            "form": form,
+            "token": token,
+            "status_domain": STATUS_DOMAIN,
+        },
+        status=status,
+    )
 
 
 @require_GET

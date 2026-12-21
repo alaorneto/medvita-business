@@ -137,6 +137,28 @@ def test_the_signature_verifies_as_an_xmldsig_verifier_does():
     assert dps.certificate_body(CERTIFICATE) in document
 
 
+REPLACED = "355030822" + CNPJ + "0" * 21 + "1" + "ABCD" + "7"
+
+
+def test_the_replacement_carries_the_subst_group_after_the_place_of_issue():
+    body = dps.info_dps(data(replaces_key=REPLACED, replace_reason="99", replace_text="Tomador  com o CPF errado"))[1]
+    assert (
+        f"<cLocEmi>3550308</cLocEmi><subst><chSubstda>{REPLACED}</chSubstda><cMotivo>99</cMotivo>"
+        "<xMotivo>Tomador com o CPF errado</xMotivo></subst><prest>"
+    ) in body
+    assert "<xMotivo>" not in dps.info_dps(data(replaces_key=REPLACED, replace_reason="01"))[1]
+    assert "<subst>" not in dps.info_dps(data())[1]
+    for changes, code in (
+        ({"replaces_key": "123", "replace_reason": "01"}, "replaces_key"),
+        ({"replaces_key": REPLACED, "replace_reason": "06"}, "replace_reason"),
+        ({"replaces_key": REPLACED, "replace_reason": "99"}, "replace_text"),
+        ({"replaces_key": REPLACED, "replace_reason": "01", "replace_text": "curto"}, "replace_text"),
+    ):
+        with pytest.raises(dps.DpsError) as error:
+            dps.info_dps(data(**changes))
+        assert error.value.code == code
+
+
 def _lxml():
     return pytest.importorskip("lxml.etree")
 
@@ -170,6 +192,8 @@ def test_the_documents_follow_the_official_schema(schema):
                 data(),
                 data(payer_document="", competence=dt.date(2026, 9, 1), iss_rate=200),
                 data(simples="3", simples_regime="2", simples_rate=1550, payer_document="11222333000181"),
+                data(replaces_key=REPLACED, replace_reason="99", replace_text="Tomador com o CPF de outra pessoa"),
+                data(replaces_key=REPLACED, replace_reason="05", payer_document=""),
             )
         ]
     else:

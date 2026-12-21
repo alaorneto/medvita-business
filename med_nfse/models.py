@@ -126,7 +126,12 @@ class PaymentNotice(OrganizationRecord):
 
 
 class Invoice(OrganizationRecord):
-    """The NFS-e of one payment, from the review to the national issuer and its cancellation (#12, #13, #14)."""
+    """The NFS-e of one payment, from the review to the national issuer and its cancellation (#12, #13, #14).
+
+    An issued NFS-e with a mistake is replaced by a new invoice of the same payment (#204): the new
+    one ``replaces`` the old and carries the motive of the layout's ``subst`` group; once it is
+    authorized, the old one is "replaced" and points to it (``replaced_by``).
+    """
 
     class Status(models.TextChoices):
         IN_REVIEW = "in_review", gettext_lazy("Em revisão")
@@ -137,6 +142,17 @@ class Invoice(OrganizationRecord):
         CANCELLED = "cancelled", gettext_lazy("Cancelada")
         CANCEL_REFUSED = "cancel_refused", gettext_lazy("Cancelamento recusado")
         DISCARDED = "discarded", gettext_lazy("Descartada")
+        REPLACED = "replaced", gettext_lazy("Substituída")
+
+    class ReplaceReason(models.TextChoices):
+        """``cMotivo`` of the replacement (``TSCodJustSubst``); "99" asks for the text (``xMotivo``)."""
+
+        LEAVING_SIMPLES = "01", gettext_lazy("Desenquadramento do Simples Nacional")
+        JOINING_SIMPLES = "02", gettext_lazy("Enquadramento no Simples Nacional")
+        IMMUNITY_ADDED = "03", gettext_lazy("Inclusão retroativa de imunidade ou isenção")
+        IMMUNITY_REMOVED = "04", gettext_lazy("Exclusão retroativa de imunidade ou isenção")
+        PAYER_REJECTED = "05", gettext_lazy("Rejeição da nota pelo tomador")
+        OTHER = "99", gettext_lazy("Outros")
 
     book = models.ForeignKey(NfseBook, on_delete=models.PROTECT, related_name="+")
     emitter = models.ForeignKey(Emitter, on_delete=models.PROTECT, related_name="+")
@@ -172,6 +188,12 @@ class Invoice(OrganizationRecord):
     attempts = models.PositiveIntegerField(default=0)
     # The last error as a code (``rejected:E0310``, ``municipality_not_adhered``): never the issuer's text.
     last_error = models.CharField(max_length=80, blank=True)
+    # The replacement (#204): the NFS-e this one replaces, with the layout's motive, and, on the
+    # replaced one, the invoice that replaced it once authorized.
+    replaces = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    replace_reason = models.CharField(max_length=2, choices=ReplaceReason.choices, blank=True)
+    replace_text = models.CharField(max_length=255, blank=True)
+    replaced_by = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
     immutable_fields = (
         "book_id",
         "emitter_id",
@@ -182,14 +204,23 @@ class Invoice(OrganizationRecord):
         "amount",
         "paid_at",
         "provider_cnpj",
+        "replaces_id",
+        "replace_reason",
     )
 
     class Meta(OrganizationRecord.Meta):
         constraints = OrganizationRecord.Meta.constraints + [
+            # The payment's first invoice; a replacement is of the same payment and links to the one it replaces.
             models.UniqueConstraint(
                 fields=("organization", "payment"),
-                condition=Q(deleted_at__isnull=True),
+                condition=Q(deleted_at__isnull=True, replaces__isnull=True),
                 name="med_nfse_one_invoice_per_payment",
+            ),
+            # One replacement under way per NFS-e: a discarded one leaves room for another.
+            models.UniqueConstraint(
+                fields=("organization", "replaces"),
+                condition=Q(deleted_at__isnull=True, replaces__isnull=False) & ~Q(status="discarded"),
+                name="med_nfse_one_replacement",
             ),
             models.UniqueConstraint(
                 fields=("organization", "emitter", "series", "number"),

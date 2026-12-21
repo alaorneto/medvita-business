@@ -256,6 +256,37 @@ class Scenario:
         run_pending_jobs()
         return found
 
+    def issued(self, patient: Any | None = None) -> Any:
+        """A payment of ``patient`` (a new one by default) reviewed and sent: its issued invoice."""
+        payment = self.pay(patient or self.patient())
+        self.review()
+        (invoice,) = (row for row in self.invoices() if row.payment_id == payment.sysid)
+        self.emit(invoice)
+        with self.clinic.as_user(self.side.finance) as actor:
+            return NfseService().invoice(actor=actor, invoice_id=invoice.sysid)
+
+    def replace(self, invoice: Any, *, user: Any | None = None, run: bool = True, **values: Any) -> Any:
+        """Replace ``invoice`` with the payer corrected (#204) and run the send, outside the actor."""
+        arguments = {
+            "reason": "99",
+            "reason_text": "Tomador informado com o CPF de outra pessoa",
+            "payer_document": "39053344705",
+            "payer_name": "João Responsável",
+            "description": "Consulta médica",
+            "idempotency_key": f"replace-{invoice.sysid}-{invoice.revision}",
+            "expected_revision": invoice.revision,
+        }
+        arguments.update(values)
+        with self.clinic.as_user(user or self.side.finance) as actor:
+            found = NfseService().replace(actor=actor, invoice_id=invoice.sysid, **arguments)
+        if run:
+            run_pending_jobs()
+        return found
+
+    def get(self, invoice_id: Any) -> Any:
+        with self.clinic.as_user(self.side.finance) as actor:
+            return NfseService().invoice(actor=actor, invoice_id=invoice_id)
+
 
 def build(clinic: Any, issuer: FakeIssuer) -> Scenario:
     """Organization A ready to receive by the practice's CNPJ, with the NFS-e app active and its book."""

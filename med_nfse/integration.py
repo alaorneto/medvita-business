@@ -43,32 +43,37 @@ def on_payment_reversed(envelope: Any) -> None:
 
     A notice not yet reviewed gets no invoice; an invoice not yet sent is discarded; one on its way
     is cancelled once issued; one issued waits for its cancellation at the issuer, which a job asks.
-    A repeated event changes nothing.
+    Each invoice of the payment still open follows it: the issued one and a replacement on its way
+    (#204). A repeated event changes nothing.
     """
     from .jobs import enqueue_cancel
     from .models import Invoice, PaymentNotice
-    from .services import move
+    from .services import CLOSED_STATUSES, move
 
     notice = PaymentNotice.objects.filter(payment_id=envelope.record_sysid).first()
     if notice is not None and notice.status == PaymentNotice.Status.NEW:
         notice.status, notice.reason = PaymentNotice.Status.SKIPPED, "payment_reversed"
         notice.save(update_fields={"status", "reason"})
     with transaction.atomic():
-        invoice = Invoice.objects.select_for_update().filter(payment_id=envelope.record_sysid).first()
-        if invoice is None:
-            return
+        rows = (
+            Invoice.objects.select_for_update()
+            .filter(payment_id=envelope.record_sysid)
+            .exclude(status__in=CLOSED_STATUSES)
+            .order_by("sysid")
+        )
         status = Invoice.Status
-        if invoice.status in (status.IN_REVIEW, status.REJECTED):
-            move(invoice, status.DISCARDED)
-        elif invoice.status == status.QUEUED:
-            if invoice.dps_xml:
-                invoice.cancel_requested = True
-                invoice.save(update_fields={"cancel_requested"})
-            else:
+        for invoice in rows:
+            if invoice.status in (status.IN_REVIEW, status.REJECTED):
                 move(invoice, status.DISCARDED)
-        elif invoice.status == status.ISSUED:
-            move(invoice, status.CANCEL_PENDING)
-            enqueue_cancel(None, invoice)
+            elif invoice.status == status.QUEUED:
+                if invoice.dps_xml:
+                    invoice.cancel_requested = True
+                    invoice.save(update_fields={"cancel_requested"})
+                else:
+                    move(invoice, status.DISCARDED)
+            elif invoice.status == status.ISSUED:
+                move(invoice, status.CANCEL_PENDING)
+                enqueue_cancel(None, invoice)
 
 
 def keeps_patient(*, patient_id: UUID) -> str | None:
@@ -204,6 +209,7 @@ def register_all() -> None:
             "cancelled": (gettext_lazy("Cancelada"), "neutral"),
             "cancel_refused": (gettext_lazy("Cancelamento recusado"), "danger"),
             "discarded": (gettext_lazy("Descartada"), "neutral"),
+            "replaced": (gettext_lazy("Substituída"), "neutral"),
         },
     )
     register_retention_guard("med_nfse.fiscal_keeping", keeps_patient)
