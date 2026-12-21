@@ -130,3 +130,41 @@ O lote (#108) e o demonstrativo (#109) seguem os esquemas oficiais do Componente
 
 - Uma versão nova do padrão TISS entra por issue própria, com os arquivos e o registro novos.
 - A validação roda sem rede, também no CI.
+
+## 6. O webservice TISS das operadoras (#225)
+
+Situação: **aceita** em 21/12/2026, na implementação do epic #105. As fontes foram lidas em 21/12/2026. O Componente de Segurança e Privacidade só existe em zip e não foi aberto; o que depende dele está em "Perguntas abertas".
+
+## Context
+
+- **Oferta:** a operadora oferece webservice e portal à rede dela, e o prestador escolhe ([RN 501/2022](https://bvsms.saude.gov.br/bvs/saudelegis/ans/2022/res0501_01_04_2022.html), art. 15, §§ 2º e 3º). A elegibilidade e a autorização são **opcionais** ([Componente Organizacional 202611](https://www.gov.br/ans/pt-br/assuntos/prestadores/padrao-para-troca-de-informacao-de-saude-suplementar-2013-tiss/padrao-tiss_componente-organizacional_202611.pdf), itens 34 e 36): há operadora que não tem.
+- **Endereço:** cada operadora publica o dela no próprio Portal TISS (RN 501, art. 16). Não foi achado um diretório central.
+- **Transporte:** os WSDL oficiais 04.03.00 são SOAP 1.1, `document/literal`, com `soapAction` vazio. O pedido de elegibilidade é `pedidoElegibilidadeWS`, e a recusa vem em `tissFaultWS`.
+- **Credencial:** `loginSenhaPrestador`, com login de até 20 caracteres e a senha enviada como resumo MD5 (item 147). A assinatura digital é opcional no esquema.
+- **Custo:** não foi achada cobrança pelo webservice. O contrato com a operadora pode prever.
+
+## Decision
+
+- **Operações:** elegibilidade, solicitação de procedimento e situação da autorização. São as três que a recepção usa antes do atendimento.
+- **Configuração por operadora:** o administrador informa o endereço de cada operação, o login, a senha e a versão. Sem isso, a operadora é "sem webservice", e a recepção registra à mão a senha de autorização.
+- **Credencial:** a senha fica cifrada e só o job de sistema a lê. O MD5 é o que o padrão pede no envio; ele não protege a senha, e quem protege é o TLS. Nem a senha nem o MD5 vão para log, evento, erro ou URL.
+- **Chamada externa:** por uma interface de backend (`TissBackend`), em job do núcleo, com idempotência pelo `sysid` do pedido e nova tentativa em falha de rede. A tela mostra "Consultando" até a resposta. Os testes usam um dublê, e o CI nunca chama uma operadora.
+- **Hosts:** o núcleo só chama hosts declarados no manifesto. Cada operadora entra na lista por uma issue, depois de conferida na homologação dela.
+- **Resposta:** é validada pelo XSD (#224) e guarda só o que a recepção precisa: situação, número da autorização, validade e código da negativa.
+
+### Fora do escopo
+
+- **Envio do lote, demonstrativo e recurso por webservice:** seguem por arquivo, no portal da operadora (#108 e #109).
+- **Assinatura digital das mensagens:** opcional no padrão. Entra por issue própria se uma operadora exigir.
+- **Comunicação de internação:** o Medvita Business atende consultório e clínica.
+
+### Perguntas abertas (conferidas na homologação de cada operadora)
+
+- Se a operadora pede certificado de cliente e qual versão de TLS aceita.
+- O tempo de resposta e o limite de chamadas.
+- Em que codificação a operadora calcula o resumo da mensagem. O padrão diz ISO-8859-1, e a app envia só texto ASCII, que dá o mesmo resumo nas duas leituras.
+
+### Consequences
+
+- A clínica ganha a consulta só com as operadoras já declaradas. As demais seguem pelo portal, sem perder o faturamento.
+- Uma operadora nova pede uma versão da app, por causa da lista de hosts.
