@@ -67,7 +67,7 @@ O bloqueio de sala e o aviso do item consumido pedem o Medvita Core 0.25.
 
 - **Oferta:** os equipamentos em uso aparecem como item consumível do Prontuário, na unidade "uso".
 - **Registro:** o consumidor de `med_records.items_consumed` grava um uso por item e soma ao contador do equipamento.
-- **Evento:** `med_equipment.equipment_used` leva o equipamento, o atendimento e o profissional. Nunca leva o paciente.
+- **Evento:** `med_equipment.equipment_used` leva o equipamento com o nome e o código, o atendimento, a consulta (quando o atendimento veio da agenda), o profissional, a quantidade e a hora. Nunca leva o paciente.
 
 **Custos (#156).**
 

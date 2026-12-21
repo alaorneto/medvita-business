@@ -57,8 +57,10 @@ O dinheiro é sempre em centavos inteiros. Nenhum DTO tem dado de paciente.
 
 | Evento | Tabela | Campos |
 |---|---|---|
-| `med_equipment.equipment_used` | `med_equipment.equipmentuse` | `equipment`, `encounter`, `professional` |
-| `med_equipment.cost_recorded` | `med_equipment.cost` | `equipment`, `origin`, `category`, `amount` |
+| `med_equipment.equipment_used` | `med_equipment.equipmentuse` | `equipment`, `encounter`, `professional`, `appointment`, `label`, `quantity`, `used_at` |
+| `med_equipment.cost_recorded` | `med_equipment.cost` | `equipment`, `label`, `origin`, `category`, `amount` |
+
+`label` é o nome e o código do equipamento no momento do fato ("Ultrassom (EQ000001)"), para as telas de outra app sem ler esta. O `sysid` do evento é o do uso ou do custo; a conta a pagar do custo tem esse `sysid` como `origin_key`.
 
 ## Pontos de extensão usados
 

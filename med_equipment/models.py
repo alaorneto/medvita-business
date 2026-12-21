@@ -254,9 +254,25 @@ class EquipmentUse(OrganizationRecord):
     professional = models.ForeignKey(
         "med_scheduling.Professional", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
+    # The appointment of the encounter, when it came from the schedule: what ties the use to the
+    # charge paid, for the sharing of the revenue by equipment (#159).
+    appointment = models.ForeignKey(
+        "med_scheduling.Appointment", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    # "Ultrassom (EQ000001)" when it was used: what the other apps show without reading this one.
+    label = models.CharField(max_length=160, blank=True)
     used_at = models.DateTimeField()
     quantity = models.PositiveIntegerField(default=1)
-    immutable_fields = ("equipment_id", "consumption_id", "encounter_id", "professional_id", "used_at", "quantity")
+    immutable_fields = (
+        "equipment_id",
+        "consumption_id",
+        "encounter_id",
+        "professional_id",
+        "appointment_id",
+        "label",
+        "used_at",
+        "quantity",
+    )
 
     class Meta(OrganizationRecord.Meta):
         constraints = OrganizationRecord.Meta.constraints + [
@@ -281,6 +297,8 @@ class Cost(OrganizationRecord):
         SERVICE_ORDER = "service_order", gettext_lazy("Ordem de serviço")
 
     equipment = models.ForeignKey(Equipment, on_delete=models.PROTECT, related_name="+")
+    # "Ultrassom (EQ000001)" when the cost was recorded, for the other apps' pages.
+    label = models.CharField(max_length=160, blank=True)
     origin = models.CharField(max_length=14, choices=Origin.choices)
     order = models.ForeignKey(ServiceOrder, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
     supplier = models.ForeignKey("med_finance.Supplier", on_delete=models.PROTECT, related_name="+")

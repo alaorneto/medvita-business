@@ -60,6 +60,8 @@ def on_items_consumed(envelope: Any) -> None:
             consumption_id=notice.consumption_id,
             encounter_id=notice.encounter_id,
             professional_id=notice.professional_id,
+            appointment_id=notice.appointment_id,
+            label=f"{equipment.name} ({equipment.code})"[:160],
             used_at=notice.occurred_at,
             quantity=quantity,
         )
@@ -74,6 +76,10 @@ def on_items_consumed(envelope: Any) -> None:
                 ("equipment", str(equipment.pk)),
                 ("encounter", str(notice.encounter_id)),
                 ("professional", str(notice.professional_id) if notice.professional_id else ""),
+                ("appointment", str(notice.appointment_id) if notice.appointment_id else ""),
+                ("label", use.label),
+                ("quantity", quantity),
+                ("used_at", use.used_at.isoformat()),
             ),
         )
 
@@ -123,7 +129,7 @@ def register_all() -> None:
         EventType(
             code=USED_EVENT,
             table_key="med_equipment.equipmentuse",
-            payload_fields=("equipment", "encounter", "professional"),
+            payload_fields=("equipment", "encounter", "professional", "appointment", "label", "quantity", "used_at"),
             owner_app=APP_LABEL,
         )
     )
@@ -131,7 +137,7 @@ def register_all() -> None:
         EventType(
             code=COST_EVENT,
             table_key="med_equipment.cost",
-            payload_fields=("equipment", "origin", "category", "amount"),
+            payload_fields=("equipment", "label", "origin", "category", "amount"),
             owner_app=APP_LABEL,
         )
     )

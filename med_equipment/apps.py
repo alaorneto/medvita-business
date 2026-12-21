@@ -140,7 +140,16 @@ class MedEquipmentConfig(AppConfig):
             TableSpec(
                 model=EquipmentUse,
                 description=gettext_lazy("O uso de cada equipamento no atendimento: atendimento, profissional e hora."),
-                read_fields=("equipment", "consumption", "encounter", "professional", "used_at", "quantity"),
+                read_fields=(
+                    "equipment",
+                    "consumption",
+                    "encounter",
+                    "professional",
+                    "appointment",
+                    "label",
+                    "used_at",
+                    "quantity",
+                ),
                 access_parent="equipment",
             )
         )
@@ -150,6 +159,7 @@ class MedEquipmentConfig(AppConfig):
                 description=gettext_lazy("Os custos enviados às contas a pagar: aquisição e ordens de serviço."),
                 read_fields=(
                     "equipment",
+                    "label",
                     "origin",
                     "order",
                     "supplier",

@@ -705,6 +705,7 @@ def _record_cost(
     cost = Cost(
         organization_id=equipment.organization_id,
         equipment=equipment,
+        label=f"{equipment.name} ({equipment.code})"[:160],
         origin=origin,
         order=order,
         supplier_id=supplier_id,
@@ -720,6 +721,7 @@ def _record_cost(
         record_id=cost.pk,
         data=(
             ("equipment", str(equipment.pk)),
+            ("label", cost.label),
             ("origin", origin),
             ("category", category),
             ("amount", amount),
