@@ -9,9 +9,9 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.27.0,<0.28.0",
-    "io.medvita.patients": ">=0.27.0,<0.28.0",
-    "io.medvita.scheduling": ">=0.27.0,<0.28.0"
+    "io.medvita.finance": ">=0.28.0,<0.29.0",
+    "io.medvita.patients": ">=0.28.0,<0.29.0",
+    "io.medvita.scheduling": ">=0.28.0,<0.29.0"
   },
   "description": "Pacotes de sessões pré-pagos, planos recorrentes com a conta de cada ciclo e orçamentos de procedimentos convertidos em conta.",
   "files": [],
