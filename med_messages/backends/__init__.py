@@ -13,7 +13,9 @@ from contextlib import contextmanager
 from .base import (
     DELIVERY_STATUSES,
     ERRORS,
+    MEDIA_ERRORS,
     InboundMessage,
+    MediaFile,
     MessageBackend,
     OutgoingMessage,
     ProviderEvent,
@@ -24,7 +26,9 @@ from .base import (
 __all__ = [
     "DELIVERY_STATUSES",
     "ERRORS",
+    "MEDIA_ERRORS",
     "InboundMessage",
+    "MediaFile",
     "MessageBackend",
     "OutgoingMessage",
     "ProviderEvent",

@@ -1443,7 +1443,12 @@ class ConversationInfo:
 
 @dataclass(frozen=True, slots=True)
 class ConversationMessageInfo:
-    """One message of a conversation, with what the provider said of an answer (#126)."""
+    """One message of a conversation, with what the provider said of an answer (#126).
+
+    ``media_status`` says what became of the file the patient sent (#211): ``pending``,
+    ``stored`` (``attachment_id`` is its attachment, opened by ``FileService.download_url``),
+    ``too_large``, ``unsupported``, ``quota_exceeded``, ``failed`` or ``removed`` past the retention.
+    """
 
     sysid: UUID
     direction: str
@@ -1458,6 +1463,8 @@ class ConversationMessageInfo:
     delivered_at: datetime | None
     read_at: datetime | None
     redacted: bool
+    media_status: str = ""
+    attachment_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1537,6 +1544,8 @@ def conversation_message_info(row: ConversationMessage) -> ConversationMessageIn
         row.delivered_at,
         row.read_at,
         row.redacted_at is not None,
+        row.media_status,
+        row.attachment_id if row.media_status == "stored" else None,
     )
 
 

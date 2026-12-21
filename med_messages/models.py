@@ -333,8 +333,9 @@ class ConversationMessage(OrganizationRecord):
     """One message of a conversation (#125, #126): the patient's, an answer of the clinic or of the assistant.
 
     The text is what the patient or the clinic wrote and may hold health data: a personal field,
-    wiped past the retention (``redacted_at``). A media is recorded by its kind only: the inbox
-    keeps no file of it. The provider's id makes the receipt idempotent.
+    wiped past the retention (``redacted_at``). A media is recorded by its kind; the file the
+    patient sent (#211) is downloaded by a job and kept as the core's attachment of the message,
+    removed with the text past the retention. The provider's id makes the receipt idempotent.
     """
 
     class Direction(models.TextChoices):
@@ -364,6 +365,12 @@ class ConversationMessage(OrganizationRecord):
     media_type = models.CharField(max_length=16, blank=True)
     # The option the patient chose in a list or a button (#127), as the app sent it.
     choice = models.CharField(max_length=40, blank=True)
+    # Meta's id of the file the patient sent (#211), downloaded by the media job; "" past the retention.
+    media_id = models.CharField(max_length=120, blank=True)
+    # What became of that file, as a code of ``inbox.MEDIA_STATUSES``: never the provider's text.
+    media_status = models.CharField(max_length=16, blank=True)
+    # The core's attachment of the file, read only through ``FileService``.
+    attachment_id = models.UUIDField(null=True, blank=True)
     # The options an assistant's message offered (#127): ``[[id, title, description], ...]``.
     options = models.JSONField(default=list, blank=True)
     status = models.CharField(max_length=12, choices=Status.choices)

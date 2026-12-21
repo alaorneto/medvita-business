@@ -7,11 +7,17 @@ recognizes by the number (``PatientService.recognize_phone``), or to nobody; the
 which. The answers of the clinic and of the assistant (#127) go by a job of their own, as the
 reminders do: a free message inside the 24-hour window, or the approved template outside it.
 
+A file the patient sends (#211) is downloaded by the media job, through the WhatsApp backend,
+and kept as the core's attachment of its message (``FileService.attach`` without a person); only
+Meta's media id and a code of what became of it stay on the message. The file goes with the text
+past the retention.
+
 Nothing of the text, the number or the provider's answer goes to a log, an event or an error.
 """
 
 from __future__ import annotations
 
+import io
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Any
@@ -28,6 +34,33 @@ from .models import Conversation, ConversationMessage, Inbox
 
 SEND_JOB = "med_messages.send_conversation"
 RETENTION_JOB = "med_messages.conversation_retention"
+MEDIA_JOB = "med_messages.fetch_media"
+MESSAGE_TABLE = "med_messages.conversationmessage"
+# The largest file a conversation keeps (#211): Meta's own limit for an audio or a video. The
+# core's ``SKELETON_UPLOAD_MAX_BYTES`` (10 MiB by default) caps it too.
+MEDIA_MAX_BYTES = 16 * 1024 * 1024
+# The types a conversation keeps, by the ``mime_type`` Meta gives, with the extension of the file's
+# name; the core proves the type again by the content (``AttachmentPolicy`` of the message).
+MEDIA_EXTENSIONS = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "application/pdf": ".pdf",
+    "audio/ogg": ".ogg",
+    "audio/mpeg": ".mp3",
+    "audio/aac": ".aac",
+    "audio/amr": ".amr",
+    "audio/mp4": ".m4a",
+    "video/mp4": ".mp4",
+    "video/3gpp": ".3gp",
+}
+MEDIA_TYPES = tuple(MEDIA_EXTENSIONS)
+# What became of the file of a message: waiting for the job, kept, or why not (never tried again),
+# and removed past the retention.
+MEDIA_PENDING, MEDIA_STORED, MEDIA_REMOVED = "pending", "stored", "removed"
+MEDIA_STATUSES = frozenset(
+    {MEDIA_PENDING, MEDIA_STORED, "too_large", "unsupported", "quota_exceeded", "failed", MEDIA_REMOVED}
+)
 # Meta takes a free message only within 24 hours of the patient's last one.
 WINDOW = timedelta(hours=24)
 # The conversations are kept two years after their last message (``docs/compliance.md``).
@@ -100,6 +133,8 @@ def receive(messages: Iterable[InboundMessage]) -> int:
                 kind=item.kind,
                 text=item.text,
                 media_type=item.media_type,
+                media_id=item.media_id,
+                media_status=MEDIA_PENDING if item.media_id else "",
                 choice=item.choice,
                 status=ConversationMessage.Status.RECEIVED,
                 provider_id=item.provider_id,
@@ -110,6 +145,8 @@ def receive(messages: Iterable[InboundMessage]) -> int:
                     row.save()
             except IntegrityError:
                 continue
+            if row.media_id:
+                _enqueue_media(row)
             if conversation.last_inbound_at is None or item.at > conversation.last_inbound_at:
                 conversation.last_inbound_at = item.at
             conversation.last_message_at = max(conversation.last_message_at, item.at)
@@ -162,6 +199,116 @@ def apply_statuses(events: Iterable[ProviderEvent]) -> int:
         for row in changed.values():
             row.save(update_fields={"status", "error", "delivered_at", "read_at"})
     return len(changed)
+
+
+# ------------------------------------------------------------------------------- media (#211)
+
+
+def _enqueue_media(row: ConversationMessage) -> None:
+    from skeleton.service_api.jobs import JobService
+
+    JobService().enqueue(
+        actor=None,
+        job_type=MEDIA_JOB,
+        payload=(("message_id", str(row.pk)),),
+        idempotency_key=f"media:{row.pk}",
+    )
+
+
+def media_limit() -> int:
+    """The largest file kept: the app's limit, or the core's upload limit when smaller."""
+    from django.conf import settings
+
+    return min(MEDIA_MAX_BYTES, int(getattr(settings, "SKELETON_UPLOAD_MAX_BYTES", MEDIA_MAX_BYTES)))
+
+
+def media_filename(row: ConversationMessage, extension: str) -> str:
+    """The name of the kept file: the message's code, never the name the patient's file had."""
+    return f"midia-{row.pk.hex[:12]}{extension}"
+
+
+def _media_done(row: ConversationMessage, status: str) -> str:
+    row.media_status = status
+    row.save(update_fields={"media_status", "attachment_id"})
+    return status
+
+
+def fetch_media(message_id: UUID) -> str:
+    """Download the file of one patient's message and attach it to the message, once.
+
+    Runs in the job's transaction, with the message locked: a second run finds it no longer
+    pending and does nothing. A file too large, of a type the inbox does not keep, or that Meta
+    refused gets only its code; a network failure raises, and the core's job tries again.
+    """
+    from skeleton.service_api.files import FileService
+
+    with transaction.atomic():
+        row = (
+            ConversationMessage.objects.select_for_update()
+            .filter(pk=message_id, direction=ConversationMessage.Direction.INBOUND)
+            .first()
+        )
+        if row is None or row.media_status != MEDIA_PENDING or not row.media_id or row.redacted_at is not None:
+            return row.media_status if row is not None else ""
+        backend = backend_for("whatsapp")
+        fetch = getattr(backend, "fetch_media", None)
+        if fetch is None:
+            return _media_done(row, "failed")
+        limit = media_limit()
+        found = fetch(media_id=row.media_id, max_bytes=limit)
+        if found.error:
+            return _media_done(row, "too_large" if found.error == "too_large" else "failed")
+        if len(found.content) > limit:
+            return _media_done(row, "too_large")
+        extension = MEDIA_EXTENSIONS.get(found.mime_type.split(";", 1)[0].strip().lower())
+        if extension is None or not found.content:
+            return _media_done(row, "unsupported")
+        try:
+            with transaction.atomic():
+                attached = FileService().attach(
+                    actor=None,
+                    table_key=MESSAGE_TABLE,
+                    record_id=row.pk,
+                    filename=media_filename(row, extension),
+                    stream=io.BytesIO(found.content),
+                )
+        except InvalidInput:
+            # The size was checked above: the content is not the type Meta said, or not one kept.
+            return _media_done(row, "unsupported")
+        except Conflict as error:
+            if error.code == "storage_changed":
+                raise  # The organization's storage moved under the upload: the job tries again.
+            return _media_done(row, "quota_exceeded" if error.code == "quota_exceeded" else "failed")
+        row.attachment_id = attached.sysid
+        return _media_done(row, MEDIA_STORED)
+
+
+def media_job(*, message_id: Any) -> None:
+    """The job ``med_messages.fetch_media``: the file of one patient's message."""
+    fetch_media(UUID(str(message_id)))
+
+
+# The attachment's revision is 1 when attached and 2 once the core's antivirus marked it: the
+# retention removes it with the one it has (a system job reads no attachment through the core).
+_ATTACHMENT_REVISIONS = (1, 2)
+
+
+def _release_media(row: ConversationMessage) -> None:
+    """Past the retention, the file goes with the text: soft deleted, its bytes purged by ``files.purge``."""
+    from skeleton.service_api.files import FileService
+
+    if row.attachment_id is not None:
+        for revision in _ATTACHMENT_REVISIONS:
+            try:
+                with transaction.atomic():
+                    FileService().remove(actor=None, attachment_id=row.attachment_id, expected_revision=revision)
+            except NotFound:
+                break  # Already removed.
+            except Conflict:
+                continue
+            break
+        row.media_status = MEDIA_REMOVED
+    row.media_id = ""
 
 
 # ------------------------------------------------------------------------------- sends
@@ -305,15 +452,17 @@ def send_job(*, message_id: Any) -> None:
 
 
 def retention_job() -> int:
-    """Every day: the text of the messages older than two years is wiped, and the number of a
-    conversation silent for two years with it; returns how many messages were wiped."""
+    """Every day: the text of the messages older than two years is wiped, with the file the patient
+    sent (#211), and the number of a conversation silent for two years with it; returns how many
+    messages were wiped."""
     limit = timezone.now() - RETENTION
     rows = ConversationMessage.objects.filter(at__lt=limit, redacted_at__isnull=True).order_by("at", "sysid")
     wiped = 0
     now = timezone.now()
     for row in rows[:5000]:
         row.text, row.options, row.choice, row.redacted_at = "", [], "", now
-        row.save(update_fields={"text", "options", "choice", "redacted_at"})
+        _release_media(row)
+        row.save(update_fields={"text", "options", "choice", "redacted_at", "media_id", "media_status"})
         wiped += 1
     for conversation in Conversation.objects.filter(last_message_at__lt=limit).exclude(phone="")[:1000]:
         conversation.phone, conversation.contact_name, conversation.patient_id = "", "", None
