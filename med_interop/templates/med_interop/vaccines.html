@@ -1,0 +1,15 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Vacinas da clínica" %} · {% translate "Interoperabilidade" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Interoperabilidade" %}</p><h1>{% translate "Vacinas da clínica" %}</h1><p class="page-description">{% translate "As vacinas que a clínica aplica, com o código do imunobiológico e o do fabricante nas tabelas da RNDS. Sem os códigos, a dose não sai." %}</p></div></div>
+{% include "med_interop/_nav.html" %}
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Vacinas" %}</caption>
+<thead><tr><th scope="col">{% translate "Vacina" %}</th><th scope="col">{% translate "Imunobiológico" %}</th><th scope="col">{% translate "Fabricante" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead>
+<tbody>{% for row in rows %}<tr>
+<td data-label="{% translate "Vacina" %}"><span class="cell-primary">{{ row.name }}</span></td>
+<td data-label="{% translate "Imunobiológico" %}">{{ row.immunobiological_code }}</td>
+<td data-label="{% translate "Fabricante" %}">{{ row.manufacturer_code }}</td>
+<td data-label="{% translate "Situação" %}">{% if row.active %}{% translate "Oferecida" %}{% else %}{% translate "Fora do registro" %}{% endif %}</td>
+<td class="col-actions">{% if book.writable %}<a class="btn btn-ghost btn-sm" href="{% url 'med_interop:vaccine' organization_id row.sysid %}">{% translate "Alterar" %}</a>{% endif %}</td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma vacina cadastrada.") icon="tables"|concept_icon %}{% endfor %}</tbody></table></div>
+{% if book.writable %}<form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="token" value="{{ token }}"><h2>{% translate "Nova vacina" %}</h2>{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar" %}</button></div></form>{% endif %}
+{% endblock %}

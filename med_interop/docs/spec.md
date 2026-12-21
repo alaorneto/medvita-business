@@ -1,0 +1,64 @@
+# Interoperabilidade
+
+O envio à RNDS de cada dose de vacina aplicada na clínica: o RIA-R, um `Bundle` FHIR R4 do tipo `document` com uma `Composition` e uma `Immunization`. As decisões de canal estão em [adr.md](adr.md) (ADR 1); o contrato do serviço em [service-api.md](service-api.md).
+
+## Contract
+
+**Dependências.** Pacientes (o CPF e o CNS do paciente, o fuso da clínica, a aba e os registries), Prontuário (o prontuário e a trilha de leitura), Agenda médica (o profissional que aplicou e o CNS dele, a UF do consultório) e Assinatura digital (o A1 da clínica). Todas pelo `service_api`.
+
+**Tabelas.**
+
+- `InteropBook`: contêiner, um por organização.
+- `RndsSettings`: o estabelecimento na RNDS, um por livro.
+- `Vaccine`: as vacinas que a clínica aplica, com o código do imunobiológico (`BRImunobiologico`) e o do fabricante (`BRFabricantePNI`).
+- `VaccineRecord`: a dose aplicada, ligada ao paciente, ao prontuário e ao profissional, com a situação do envio.
+- As três últimas derivam do livro.
+
+**Acesso.**
+
+- **Livro.** O passo "Interoperabilidade" do assistente de configuração cria o livro e dá leitura e alteração aos grupos escolhidos; vêm marcados os dos perfis Médico e Profissional de saúde, que o manifesto alcança pela tabela do livro. A recepção e o financeiro não o alcançam.
+- **Ler uma dose.** Pede o livro e ler o arquivo do prontuário da dose; cada dose mostrada vai para a trilha de leitura do prontuário.
+- **Registrar, enviar de novo ou corrigir.** Pede alteração no livro e escrever o arquivo do prontuário (aberto no primeiro uso).
+- **Configuração da RNDS.** Pede alteração no livro e a administração da organização (`access.manage`). A tela fica em Configurações › Interoperabilidade, só do administrador.
+
+**Configuração.**
+
+- CNES (7 dígitos), identificador do solicitante (o número que o Portal de Serviços do DATASUS dá ao pedido aprovado), ambiente, UF (vem do consultório) e o A1 ativo do cofre, por referência.
+- **Produção:** os serviços de produção da RNDS são um host por UF, mais do que os 16 hosts exatos que o núcleo deixa um manifesto declarar. Esta versão declara só os dois hosts da homologação (`ehr-auth-hmg.saude.gov.br`, `ehr-services.hmg.saude.gov.br`) e recusa a produção com `Conflict("production_unavailable")`; o formulário só oferece a homologação.
+
+**A dose.**
+
+- O profissional registra na aba "Vacinas" do paciente: a vacina, quem aplicou, a hora (nunca no futuro), o lote, a validade, a dose (`BRDose`), a via (`BRViaAdministracao`), o local (`BRLocalAplicacao`), a estratégia (`BREstrategiaVacinacao`, padrão 1, rotina), o grupo de atendimento (`BRGrupoAtendimento`, padrão 000210, população geral) e a condição maternal (`BRCondicaoMaternal`, padrão 1, nenhuma). Na BCG (código 15), se a pessoa é contato de hanseníase.
+- No registro e em cada "Enviar de novo", o serviço lê, como o ator, o CPF (preferido) ou o CNS do paciente, o CNS do profissional e os códigos da vacina, e os guarda na dose para o job.
+- Faltando a configuração, o A1, um documento do paciente, o CNS do profissional ou os códigos, a dose fica "A enviar" com o que falta, nenhum job é criado e a página diz o quê.
+- Completa, a dose vai para "Enviando" e um job de sistema (`med_interop.send`, idempotente pelo `sysid` e pela tentativa) a envia.
+
+**O envio.**
+
+- O job pede o token (`GET /api/token` com o A1 no TLS mútuo) e envia o `Bundle` (`POST /api/fhir/r4/Bundle`, com `X-Authorization-Server: Bearer` e `Authorization: <CNS do profissional>`). O `identifier.value` do `Bundle` é o `sysid` da dose.
+- **Aceito (200/201):** "Enviado", com o id da RNDS (o último segmento de `Location`); a dose é selada.
+- **401:** um token novo e uma segunda tentativa; outro 401, nova tentativa do job mais tarde.
+- **Rede, 5xx ou resposta cortada:** nova tentativa do job (10 tentativas com espera crescente a partir de 2 minutos, dentro das 24 h da Portaria).
+- **`EHR-ERR866` (documento já recebido):** numa dose original, conta como enviada, sem o id que a RNDS não devolveu, com o código guardado; numa correção, é recusa. As duas leituras são conferidas na homologação (ADR 1).
+- **Outra recusa (4xx):** "Recusado", com o código (`EHR-ERRxxx`, `practitioner_unknown` ou `http_<status>`), sem nova tentativa; a página explica o código em texto fixo. Resolvida a causa, "Enviar de novo" põe a dose de volta na fila.
+- Uma dose presa em "Enviando" por mais de 24 h (as tentativas acabaram) também pode ser enviada de novo.
+
+**Correção.** Só de uma dose enviada com o id da RNDS: um registro novo do mesmo paciente e prontuário, com o mesmo `identifier.value` e `relatesTo replaces` para `Composition/<id da RNDS>`. Quando a correção é aceita, a dose corrigida fica "Substituído". Uma correção por vez (restrição do banco).
+
+**Situações** (`med_interop.record`): A enviar (atenção), Enviando (em andamento), Enviado (sucesso), Recusado (perigo), Substituído (neutro).
+
+**Cobrança.** A RNDS não cobra pelo envio e o `billing.md` do núcleo não pede medidor: nenhum consumo é medido.
+
+**Retenção.** A dose segue o prontuário (20 anos), e a trava de retenção do prontuário a cobre; nada é excluído. O relatório do titular lista as doses (`register_patient_data_provider`).
+
+## Acceptance
+
+- O `Bundle` tem os elementos obrigatórios, os sistemas e os perfis do RIA-R; a correção leva `relatesTo`; a BCG leva o contato de hanseníase (`tests/test_ria.py`).
+- O CNES tem 7 dígitos; a aplicação no futuro, um código fora da tabela e a BCG sem o contato são recusados.
+- A dose é enviada uma vez, mesmo com o job rodando duas vezes, e fica selada.
+- `EHR-ERR924` deixa a dose recusada, sem nova tentativa; rede ou 5xx são tentados de novo; um 401 pede um token novo e o envio sai.
+- Sem o CNS do profissional ou sem CPF e CNS do paciente, a dose não sai e a página diz por quê; com o documento acrescentado, "Enviar de novo" a envia.
+- A correção envia `relatesTo` com o id da RNDS e o mesmo identificador, e a dose anterior fica substituída.
+- A organização B e a recepção não veem nem registram doses; a configuração é só da administração.
+- O token nunca aparece numa URL chamada nem num log (`tests/test_rnds.py`).
+- Com o cofre real, o job alcança o A1 da clínica (`tests/integration/test_interop_signature.py`).

@@ -56,8 +56,8 @@ A RNDS (Rede Nacional de Dados em Saúde) foi criada pela Portaria GM/MS 1.434/2
 - **O que se envia:** só o **RIA-R**, a dose de vacina aplicada na clínica. É o único registro obrigatório para quem usa o Medvita Business: o consultório e a clínica que vacinam.
   - O registro de vacina aplicada é da app Interoperabilidade (#40). Quem cria é o profissional que aplica, no atendimento ou na consulta, com estes dados:
     - o paciente;
-    - a vacina, que é um item `vaccine` do Estoque, com o lote;
-    - o código do imunobiológico e o do fabricante, das tabelas da RNDS, guardados na configuração do item na app;
+    - a vacina, do cadastro de vacinas da própria app, com o lote;
+    - o código do imunobiológico e o do fabricante, das tabelas da RNDS, guardados no cadastro da vacina;
     - a dose, a via, o local e a data.
   - O envio sai em até 24 h, normalmente minutos depois.
   - A app guarda a situação (a enviar, enviado, recusado com o código) e o identificador devolvido.
@@ -70,6 +70,8 @@ A RNDS (Rede Nacional de Dados em Saúde) foi criada pela Portaria GM/MS 1.434/2
   - O CNS do profissional que envia vem do cadastro do profissional da Agenda médica (alaorneto/medvita-core#447). Sem CNS, o registro não sai, e a tela diz o que falta.
   - O paciente é identificado pelo CPF (preferido) ou pelo CNS do cadastro do Medvita Core. Sem nenhum dos dois, o registro não sai.
 - **Ambiente:** homologação ou produção, escolhido na configuração. A UF da produção vem do endereço da clínica. Os hosts são declarados no manifesto.
+  - Revisão na implementação (#40): a produção tem um host de serviços por UF (`{uf}-ehr-services.saude.gov.br`), mais do que os 16 hosts exatos que o núcleo deixa um manifesto declarar. A primeira versão declara só os dois hosts da homologação e recusa a produção (`production_unavailable`); a produção abre com a mudança do núcleo que permita os hosts da RNDS.
+- **Cadastro de vacinas (revisão na implementação, #40):** a vacina é um cadastro da própria app (nome, código do imunobiológico, código do fabricante), não um item do Estoque. A baixa do lote no Estoque, quando houver, é uma issue própria, pelo `service_api` dele.
 - **Chamada externa:** pela interface de backend da app (`RndsBackend`), em job do núcleo, com idempotência pelo `sysid` do registro, usado como `identifier.value`, e nova tentativa. Os testes usam um dublê, e o CI nunca chama a RNDS.
 - **Ficam para depois, por issue própria quando houver demanda ou norma:**
   - **Consulta do histórico de vacinas e do cadastro do cidadão:** o acesso é restrito ao contexto de atendimento e à interface do SUS Digital Profissional, e a API para terceiros não está documentada.
