@@ -1,0 +1,10 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Novo orçamento" %} · {{ patient.code }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Novo orçamento" %}</h1><p class="page-description">{{ patient.display_name }} · {{ patient.code }}</p></div>
+<a class="btn btn-ghost" href="{% url 'med_packages:patient' organization_id patient.sysid %}">{% translate "Voltar" %}</a></div>
+<form method="post" class="card mb-6">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% include "skeleton/web/components/form-errors.html" %}
+<p class="helptext">{% translate "Escolha um item da tabela de preços (o valor de hoje) ou escreva uma descrição livre com o valor." %}</p>
+{% for row in rows %}<fieldset class="grid gap-4 md:grid-cols-5 mb-4"><legend>{% blocktranslate with n=forloop.counter %}Item {{ n }}{% endblocktranslate %}</legend>{% for field in row %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}</div>{% endfor %}</fieldset>{% endfor %}
+<div class="grid gap-4 md:grid-cols-2"><div class="field"><label for="{{ form.valid_until.id_for_label }}">{{ form.valid_until.label }}</label>{{ form.valid_until }}</div><div class="field"><label for="{{ form.note.id_for_label }}">{{ form.note.label }}</label>{{ form.note }}</div></div>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Criar orçamento" %}</button></div></form>
+{% endblock %}

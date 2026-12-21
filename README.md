@@ -6,7 +6,7 @@ Medvita Business é o pacote da suíte Medvita que reúne tudo o que vai além d
 
 ## Apps planejadas
 
-Receita Saúde, Mensagens, Assinatura digital, Prescrição, Pré-consulta, Pagamento online, Portal do paciente (a entrada por convite, #45), NFS-e, Equipamentos e Repasse e rateio já existem; as demais nascem no epic de cada uma (veja as issues `epic`). A tabela segue a ordem do roteiro em `docs/roadmap.md`: fase 1 (consultório) até Portal do paciente, fase 2 (clínica) até Indicadores, fase 3 (ampliação) no fim.
+Receita Saúde, Mensagens, Assinatura digital, Prescrição, Pré-consulta, Pagamento online, Portal do paciente (a entrada por convite, #45), NFS-e, Equipamentos, Repasse e rateio e Pacotes já existem; as demais nascem no epic de cada uma (veja as issues `epic`). A tabela segue a ordem do roteiro em `docs/roadmap.md`: fase 1 (consultório) até Portal do paciente, fase 2 (clínica) até Indicadores, fase 3 (ampliação) no fim.
 
 | Pacote e label | `app_id` | Nome exibido | Para quê |
 |---|---|---|---|
@@ -21,7 +21,7 @@ Receita Saúde, Mensagens, Assinatura digital, Prescrição, Pré-consulta, Paga
 | `med_equipment` | `io.medvita.equipment` | Equipamentos | Inventário, manutenção e calibração dos aparelhos (RDC 509/2021), ordens de serviço, uso e custo |
 | `med_payout` | `io.medvita.payout` | Repasse e rateio | Repasse da receita e rateio das despesas entre os profissionais, por regra, com fechamento selado, demonstrativo e conta a pagar do saldo |
 | `med_insurance` | `io.medvita.insurance` | Convênios | Guias e lotes TISS, glosas e conciliação com as operadoras |
-| `med_packages` | `io.medvita.packages` | Pacotes | Pacotes de sessões, planos recorrentes e orçamentos |
+| `med_packages` | `io.medvita.packages` | Pacotes | Pacotes de sessões pré-pagos usados pela consulta realizada, planos recorrentes com a conta de cada ciclo e orçamentos convertidos em conta |
 | `med_telehealth` | `io.medvita.telehealth` | Telemedicina | Teleconsulta conforme a Resolução CFM 2.314/2022 |
 | `med_reception` | `io.medvita.reception` | Recepção | Painel de chamada, check-in por link ou QR code e totem |
 | `med_insights` | `io.medvita.insights` | Indicadores | Indicadores de gestão a partir dos eventos das apps |

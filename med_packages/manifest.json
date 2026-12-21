@@ -1,0 +1,92 @@
+{
+  "app_config": "applications.med_packages.apps.MedPackagesConfig",
+  "app_id": "io.medvita.packages",
+  "app_label": "med_packages",
+  "compatibility": {
+    "django": ">=6.1,<6.2",
+    "python": ">=3.12,<3.15",
+    "skeleton": ">=0.36.0,<0.37.0"
+  },
+  "conflicts": {},
+  "dependencies": {
+    "io.medvita.finance": ">=0.25.0,<0.26.0",
+    "io.medvita.patients": ">=0.25.0,<0.26.0",
+    "io.medvita.scheduling": ">=0.25.0,<0.26.0"
+  },
+  "description": "Pacotes de sessões pré-pagos, planos recorrentes com a conta de cada ciclo e orçamentos de procedimentos convertidos em conta.",
+  "files": [],
+  "kind": "app",
+  "lifecycle": {
+    "backup": true,
+    "data_retention": "retain",
+    "maintenance": true
+  },
+  "manifest_version": 2,
+  "migrations": {
+    "from_versions": ">=0.0.0",
+    "labels": [
+      "med_packages"
+    ],
+    "leaves": [
+      "0002_record_infrastructure"
+    ]
+  },
+  "name": "Pacotes",
+  "package_name": "med_packages",
+  "publisher": "katua-tech",
+  "python_dependencies": [],
+  "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_patients.reception",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_packages.packagebook"
+          }
+        ]
+      },
+      {
+        "profile": "med_finance.finance",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_packages.packagebook"
+          }
+        ]
+      }
+    ],
+    "administration": {
+      "configuration_sections": [],
+      "screens": [],
+      "sections": []
+    },
+    "configuration_fields": [],
+    "default_enabled": false,
+    "documentation_root": "docs",
+    "model_ui": [],
+    "navigation": [
+      {
+        "action": "read",
+        "label": "Pacotes",
+        "subject": "Gestão",
+        "table_key": "med_packages.packagebook",
+        "url_name": "med_packages:home"
+      }
+    ],
+    "service_api": {
+      "classes": [
+        "PackagesService"
+      ],
+      "module": "applications.med_packages.service_api"
+    },
+    "urls": "applications.med_packages.urls"
+  },
+  "version": "0.3.0"
+}
