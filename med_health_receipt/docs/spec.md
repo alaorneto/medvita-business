@@ -86,6 +86,21 @@ O CSV (`receita-saude-<ano>-<mês>.csv`) traz data, pagador, CPF, valor, situaç
 | Emitido | Cancelamento pendente |
 | Cancelamento pendente | Cancelado, Emitido |
 
+Nas telas, a situação aparece no domínio `med_health_receipt.receipt`, pela etiqueta de situação da base, nos cinco tons fixos (v6, #144):
+
+| Código | Etiqueta | Tom |
+|---|---|---|
+| `in_review` | Em revisão | aviso |
+| `pending` | Aguardando emissão | aviso |
+| `sent` | Enviando | marca |
+| `issued` | Recibo emitido | sucesso |
+| `rejected` | Recusado pela Receita | perigo |
+| `cancel_pending` | Cancelamento pendente | aviso |
+| `cancelled` | Cancelado | neutro |
+| `discarded` | Descartado | neutro |
+
+O CSV e o relatório do titular continuam com o nome curto da tabela acima.
+
 Nada é apagado fisicamente.
 
 ## Acceptance

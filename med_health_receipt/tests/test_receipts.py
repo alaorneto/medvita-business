@@ -437,3 +437,20 @@ def test_the_charge_panel_shows_the_situation(scenario):
     with scenario.clinic.as_user(scenario.side.finance) as actor:
         panels = FinanceService().charge_panels(actor=actor, charge_id=payment.charge_id)
     assert "med_health_receipt.receipt" in [panel.code for panel in panels]
+
+
+def test_the_receipts_page_shows_the_situation_in_the_base_tones(scenario):
+    """v6 (#144): the situation by ``status_badge``, the second line of a cell without ``<br>``, labels per cell."""
+    from django.test import Client
+    from django.urls import reverse
+
+    scenario.configure()
+    scenario.pay(scenario.patient())
+    scenario.review()
+    client = Client()
+    client.force_login(scenario.side.doctor)
+    page = client.get(reverse("med_health_receipt:home", args=(scenario.clinic.org_a.pk,))).content.decode()
+    table = page[page.index("<table") : page.index("</table>")]
+    assert '<span class="badge badge-warning badge-dot">Aguardando emissão</span>' in table
+    assert "<br" not in table and 'class="badge"' not in table
+    assert 'data-label="Pagador"' in table and '<span class="cell-secondary">' in table and "<time" in table
