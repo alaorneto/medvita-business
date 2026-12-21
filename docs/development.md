@@ -107,6 +107,7 @@ Todos a partir da raiz, com o virtualenv e as variáveis carregados.
 | Conferir que não falta migration | `python -m django makemigrations --check --dry-run` |
 | Testes de uma app | `python -m pytest med_<nome>/tests -q` |
 | Suíte inteira | `python -m pytest -q -n auto --dist loadfile` |
+| Uma das partes do CI (#202) | `python -m pytest -q -n auto --dist loadfile $(python tools/test_shard.py 1 3)` |
 | Lint | `ruff check .` e `ruff format --check .` |
 | Diagnóstico de um pacote | `python -m skeleton.system.packages doctor med_<nome> --git-ref HEAD` (só enxerga o que está commitado; sem `--git-ref`, reprova o `.gitattributes` da app, que é `export-ignore`) |
 | Conteúdo de um `.skapp` | `python tools/check_package.py <arquivo>.skapp med_<nome>`: reprova arquivo de desenvolvimento, do repositório ou de outra app, e pacote sem `LICENSE` |
@@ -120,7 +121,7 @@ O `build` do pacote precisa de um sistema de arquivos POSIX (`os.O_NOFOLLOW`); n
 | Job | O que faz |
 |---|---|
 | `lint` | `ruff check .` e `ruff format --check .` |
-| `test` (Python 3.12 e 3.14) | PostgreSQL 16 descartável, o núcleo pelos wheels da release, o Medvita Core pelo checkout da tag em `var/medvita-core`, os wheels de `python_dependencies` das apps (`tools/app_wheels.py`), os bancos por worker, `tools/system_checks.py`, `makemigrations --check` e a suíte com `pytest -n 4` |
+| `test` (Python 3.12 e 3.14) | PostgreSQL 16 descartável, o núcleo pelos wheels da release, o Medvita Core pelo checkout da tag em `var/medvita-core`, os wheels de `python_dependencies` das apps (`tools/app_wheels.py`), os bancos por worker, `tools/system_checks.py`, `makemigrations --check` e a suíte com `pytest -n 4`, em três partes por versão do Python (`tools/test_shard.py` reparte os arquivos por tamanho e confere com `--check 3` que nenhum fica fora) |
 | `packages` | Para cada app daqui e a de referência, a partir da árvore commitada: `doctor`, `build` com uma chave descartável do job e os wheels de `python_dependencies` conferidos pelo SHA-256, `tools/check_package.py`, `validate`, `inspect` e `extract` |
 | `CI` | O agregador que o ruleset da `main` exige: falha se qualquer job acima falhar |
 

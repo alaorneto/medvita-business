@@ -40,13 +40,16 @@ jobs:
       - run: ruff format --check .
 
   test:
-    name: test (${{ matrix.python }})
+    # A suíte roda em três partes por versão do Python (#202): cada uma prepara os próprios bancos e
+    # leva uma fração do tempo; tools/test_shard.py reparte os arquivos e confere que nenhum fica fora.
+    name: test (${{ matrix.python }}, ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         python: ["3.12", "3.14"]
+        shard: [1, 2, 3]
     services:
       postgres:
         image: postgres:16.15
@@ -116,7 +119,10 @@ jobs:
           python tools/system_checks.py
           python -m django makemigrations --check --dry-run
       - name: Testes
-        run: python -m pytest -q -n "${WORKERS}" --dist loadfile --durations=10
+        run: |
+          python tools/test_shard.py --check 3
+          mapfile -t files < <(python tools/test_shard.py "${{ matrix.shard }}" 3)
+          python -m pytest -q -n "${WORKERS}" --dist loadfile --durations=10 "${files[@]}"
 
   packages:
     runs-on: ubuntu-latest
