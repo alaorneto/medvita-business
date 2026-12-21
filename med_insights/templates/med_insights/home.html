@@ -1,0 +1,58 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_insights_format %}{% block title %}{% translate "Indicadores" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Indicadores" %}</h1><p class="page-description">{% translate "A agenda, o dinheiro e as metas da clínica por agenda, profissional e período." %}</p></div>
+<div class="flex flex-wrap gap-2"><a class="btn btn-secondary" href="{% url 'med_insights:goals' organization_id %}">{% translate "Metas" %}</a>{% if agenda %}<a class="btn btn-secondary" href="{% url 'med_insights:export' organization_id %}{% if query %}?{{ query }}{% endif %}">{% translate "Exportar CSV" %}</a>{% endif %}</div></div>
+<form method="get" class="card mb-4" role="search" aria-label="{% translate "Filtrar os indicadores" %}"><div class="grid gap-4 md:grid-cols-4">{% for field in form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endfor %}</div>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Filtrar" %}</button><a class="btn btn-secondary" href="{% url 'med_insights:home' organization_id %}">{% translate "Limpar filtros" %}</a></div></form>
+{% if error %}<p class="message error mb-4" role="alert">{{ error }}</p>{% endif %}
+{% if agenda %}
+<section class="mb-6" aria-labelledby="agenda-heading"><h2 id="agenda-heading">{% translate "Agenda" %}</h2>
+<p class="helptext">{% blocktranslate with since=agenda.counting_since|moment:"date" %}As consultas contam a partir de {{ since }}, quando os indicadores foram configurados, mais o histórico importado. A ocupação vem da grade de cada agenda.{% endblocktranslate %}</p>
+<dl class="stat-grid mb-4">
+{% translate "Consultas" as label %}{% include "skeleton/web/components/stat.html" with label=label value=agenda.total.appointments %}
+{% translate "Taxa de falta" as label %}{% blocktranslate count count=agenda.total.no_show asvar hint %}{{ count }} falta{% plural %}{{ count }} faltas{% endblocktranslate %}{% include "skeleton/web/components/stat.html" with label=label value=agenda.total.no_show_rate|rate hint=hint %}
+{% translate "Ocupação" as label %}{% include "skeleton/web/components/stat.html" with label=label value=agenda.total.occupancy|rate %}
+{% translate "Antecedência média" as label %}{% include "skeleton/web/components/stat.html" with label=label value=agenda.total.lead_days|days %}
+</dl>
+<div class="table-scroll table-stack mb-4"><table><caption class="sr-only">{% translate "Indicadores por agenda" %}</caption>
+<thead><tr><th scope="col">{% translate "Agenda" %}</th><th scope="col" class="col-number">{% translate "Consultas" %}</th><th scope="col" class="col-number">{% translate "Realizadas" %}</th><th scope="col" class="col-number">{% translate "Faltas" %}</th><th scope="col" class="col-number">{% translate "Taxa de falta" %}</th><th scope="col" class="col-number">{% translate "Cancelamentos" %}</th><th scope="col" class="col-number">{% translate "Antecedência média" %}</th><th scope="col" class="col-number">{% translate "Ocupação" %}</th></tr></thead>
+<tbody>{% for row in agenda.rows %}<tr>
+<td data-label="{% translate "Agenda" %}"><span class="cell-primary">{{ row.schedule_name }}</span>{% if row.professional_name %}<span class="cell-secondary">{{ row.professional_name }}</span>{% endif %}</td>
+<td class="col-number" data-label="{% translate "Consultas" %}">{{ row.appointments }}</td>
+<td class="col-number" data-label="{% translate "Realizadas" %}">{{ row.completed }}</td>
+<td class="col-number" data-label="{% translate "Faltas" %}">{{ row.no_show }}</td>
+<td class="col-number" data-label="{% translate "Taxa de falta" %}">{{ row.no_show_rate|rate }}</td>
+<td class="col-number" data-label="{% translate "Cancelamentos" %}">{{ row.cancelled }}</td>
+<td class="col-number" data-label="{% translate "Antecedência média" %}">{{ row.lead_days|days }}</td>
+<td class="col-number" data-label="{% translate "Ocupação" %}">{{ row.occupancy|rate }}{% if row.walk_in_capacity %}<span class="cell-secondary">{% blocktranslate with taken=row.walk_in_taken capacity=row.walk_in_capacity %}{{ taken }} de {{ capacity }} vagas por chegada{% endblocktranslate %}</span>{% endif %}</td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=8 message=_("Nenhuma agenda que você lê.") icon="calendar"|concept_icon %}{% endfor %}</tbody></table></div>
+<h3>{% translate "Cancelamentos por motivo" %}</h3>
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Cancelamentos por motivo" %}</caption>
+<thead><tr><th scope="col">{% translate "Motivo" %}</th><th scope="col" class="col-number">{% translate "Cancelamentos" %}</th></tr></thead>
+<tbody>{% for reason in agenda.total.cancellations %}<tr><td data-label="{% translate "Motivo" %}">{{ reason.label }}</td><td class="col-number" data-label="{% translate "Cancelamentos" %}">{{ reason.count }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=2 message=_("Nenhum cancelamento no período.") icon="calendar"|concept_icon %}{% endfor %}</tbody></table></div>
+</section>
+{% endif %}
+{% if finance %}
+<section class="mb-6" aria-labelledby="money-heading"><h2 id="money-heading">{% translate "Financeiro" %}</h2>
+<dl class="stat-grid mb-4">
+{% translate "Faturado" as label %}{% blocktranslate count count=finance.charges_issued asvar hint %}{{ count }} conta emitida{% plural %}{{ count }} contas emitidas{% endblocktranslate %}{% include "skeleton/web/components/stat.html" with label=label value=finance.charged|reais hint=hint %}
+{% translate "Ticket médio" as label %}{% include "skeleton/web/components/stat.html" with label=label value=finance.average_ticket|reais %}
+{% translate "Recebido" as label %}{% include "skeleton/web/components/stat.html" with label=label value=finance.received|reais %}
+{% translate "Em atraso" as label %}{% blocktranslate count count=finance.overdue_count asvar hint %}{{ count }} conta vencida hoje{% plural %}{{ count }} contas vencidas hoje{% endblocktranslate %}{% include "skeleton/web/components/stat.html" with label=label value=finance.overdue|reais hint=hint %}
+</dl>
+{% if methods %}<h3>{% translate "Recebido por forma de pagamento" %}</h3><div class="mb-4">{% include "skeleton/web/components/distribution.html" with parts=methods %}</div>{% endif %}
+<h3>{% translate "Produção por profissional" %}</h3>
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Recebido por profissional" %}</caption>
+<thead><tr><th scope="col">{% translate "Profissional" %}</th><th scope="col" class="col-number">{% translate "Pagamentos" %}</th><th scope="col" class="col-number">{% translate "Recebido" %}</th></tr></thead>
+<tbody>{% for row in finance.by_professional %}<tr><td data-label="{% translate "Profissional" %}">{{ row.label }}</td><td class="col-number" data-label="{% translate "Pagamentos" %}">{{ row.count }}</td><td class="col-number" data-label="{% translate "Recebido" %}">{{ row.amount|reais }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum recebimento no período.") icon="billing"|concept_icon %}{% endfor %}</tbody></table></div>
+</section>
+{% elif agenda %}<p class="helptext mb-6">{% translate "Os valores em dinheiro aparecem para quem lê o financeiro." %}</p>{% endif %}
+<section class="mb-6" aria-labelledby="goals-heading"><h2 id="goals-heading">{% translate "Metas do mês" %}</h2>
+<div class="table-scroll table-stack"><table><caption class="sr-only">{% translate "Metas do mês" %}</caption>
+<thead><tr><th scope="col">{% translate "Profissional" %}</th><th scope="col">{% translate "Medida" %}</th><th scope="col">{% translate "Progresso" %}</th></tr></thead>
+<tbody>{% for goal in goals %}{% include "med_insights/_goal_row.html" with actions=False %}{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhuma meta neste mês.") icon="insights"|concept_icon %}{% endfor %}</tbody></table></div>
+</section>
+{% if board.writable %}<section class="card max-w-3xl mb-6" aria-labelledby="import-heading"><h2 id="import-heading">{% translate "Importar o histórico" %}</h2>
+<p class="helptext">{% translate "Traz da agenda as consultas de um período passado, até 92 dias por vez. Elas entram sem a antecedência e sem o motivo do cancelamento, que só os eventos dizem." %}</p>
+<form method="post" action="{% url 'med_insights:import' organization_id %}">{% csrf_token %}<div class="grid gap-4 md:grid-cols-2">{% for field in import_form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}</div>{% endfor %}</div><div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Importar" %}</button></div></form></section>{% endif %}
+{% endblock %}

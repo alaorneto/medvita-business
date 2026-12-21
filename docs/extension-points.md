@@ -52,7 +52,7 @@ O contrato de cada superfície se fecha na `docs/spec.md` e na `docs/service-api
 | Pacotes (`med_packages`) | Saldo de sessões do paciente, pelo serviço e por encaixe na página do paciente | #60 |
 | Telemedicina (`med_telehealth`) | Sala da teleconsulta de uma consulta `telehealth`; evento de teleconsulta encerrada | #17 |
 | Recepção (`med_reception`) | Ação de chamada no encaixe `med_scheduling.appointment_actions`; painel por sala sem dado pessoal | #119 |
-| Indicadores (`med_insights`) | Só leitura; registry de indicadores de outras apps, se o ADR da fonte de dados (#25) pedir | #24 |
+| Indicadores (`med_insights`) | Consumidores dos eventos de consulta da Agenda, sem o paciente; relatórios do Financeiro lidos como o ator; passo `med_insights.board` do assistente. Sem registry de indicadores: o ADR da fonte (#25) não o pediu | #24 |
 | Estoque (`med_inventory`) | Itens consumíveis pelo `register_consumable_provider` do Core; exportação para add-ons de especialidade | #31 |
 | Interoperabilidade (`med_interop`) | Exportação FHIR do prontuário; envio à RNDS | #38 |
 | Assistente (`med_assistant`) | Rascunho de seções para o médico revisar; nada é gravado no prontuário sem a assinatura do médico | #50 |

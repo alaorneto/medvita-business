@@ -6,7 +6,7 @@ Medvita Business é o pacote da suíte Medvita que reúne tudo o que vai além d
 
 ## Apps planejadas
 
-Receita Saúde, Mensagens, Assinatura digital, Prescrição, Pré-consulta, Pagamento online, Portal do paciente (a entrada por convite, #45), NFS-e, Equipamentos, Repasse e rateio, Pacotes, Estoque e Recepção já existem; as demais nascem no epic de cada uma (veja as issues `epic`). A tabela segue a ordem do roteiro em `docs/roadmap.md`: fase 1 (consultório) até Portal do paciente, fase 2 (clínica) até Indicadores, fase 3 (ampliação) no fim.
+Receita Saúde, Mensagens, Assinatura digital, Prescrição, Pré-consulta, Pagamento online, Portal do paciente (a entrada por convite, #45), NFS-e, Equipamentos, Repasse e rateio, Pacotes, Estoque, Recepção e Indicadores já existem; as demais nascem no epic de cada uma (veja as issues `epic`). A tabela segue a ordem do roteiro em `docs/roadmap.md`: fase 1 (consultório) até Portal do paciente, fase 2 (clínica) até Indicadores, fase 3 (ampliação) no fim.
 
 | Pacote e label | `app_id` | Nome exibido | Para quê |
 |---|---|---|---|
@@ -24,7 +24,7 @@ Receita Saúde, Mensagens, Assinatura digital, Prescrição, Pré-consulta, Paga
 | `med_packages` | `io.medvita.packages` | Pacotes | Pacotes de sessões pré-pagos usados pela consulta realizada, planos recorrentes com a conta de cada ciclo e orçamentos convertidos em conta |
 | `med_telehealth` | `io.medvita.telehealth` | Telemedicina | Teleconsulta conforme a Resolução CFM 2.314/2022 |
 | `med_reception` | `io.medvita.reception` | Recepção | Painel de chamada, check-in por link ou QR code e totem |
-| `med_insights` | `io.medvita.insights` | Indicadores | Indicadores de gestão a partir dos eventos das apps |
+| `med_insights` | `io.medvita.insights` | Indicadores | Faltas, cancelamentos, antecedência e ocupação por agenda, faturado, recebido e atraso, metas por profissional e exportação em CSV |
 | `med_inventory` | `io.medvita.inventory` | Estoque | Materiais, medicamentos e vacinas por local e lote, com a conta a pagar da compra, a baixa pelo atendimento, alertas de mínimo e validade e inventário |
 | `med_interop` | `io.medvita.interop` | Interoperabilidade | RNDS, exportação FHIR e resultados de laboratório |
 | `med_assistant` | `io.medvita.assistant` | Assistente | Transcrição e rascunho do atendimento (opcional, depois de decisão de LGPD) |
