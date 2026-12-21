@@ -37,6 +37,7 @@ class PortalLink(OrganizationRecord):
     class Recipient(models.TextChoices):
         PATIENT = "patient", gettext_lazy("Paciente")
         GUARDIAN = "guardian", gettext_lazy("Representante legal")
+        COMPANION = "companion", gettext_lazy("Acompanhante")
 
     class Status(models.TextChoices):
         INVITED = "invited", gettext_lazy("Convidado")
@@ -56,7 +57,26 @@ class PortalLink(OrganizationRecord):
     access_id = models.UUIDField(null=True, blank=True)
     accepted_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
-    immutable_fields = ("portal_id", "patient_id", "recipient", "guardian_id", "recipient_key")
+    # A companion (#193): a guardian who is not the legal representative, whom the capable patient
+    # authorized at the clinic to follow them in the portal. ``scopes`` are what they see (of the
+    # Medvita Core's ``PORTAL_SCOPES``, never ``act``); ``authorized_by`` is the member who recorded
+    # the patient's authorization, at ``authorized_at``. Empty for the patient and the legal representative.
+    scopes = models.JSONField(default=list, blank=True)
+    authorized_by = models.UUIDField(null=True, blank=True)
+    authorized_at = models.DateTimeField(null=True, blank=True)
+    # Who revoked: a member (``revoked_by``), or the patient in the portal (``revoked_in_portal``).
+    revoked_by = models.UUIDField(null=True, blank=True)
+    revoked_in_portal = models.BooleanField(default=False)
+    immutable_fields = (
+        "portal_id",
+        "patient_id",
+        "recipient",
+        "guardian_id",
+        "recipient_key",
+        "scopes",
+        "authorized_by",
+        "authorized_at",
+    )
 
     class Meta(OrganizationRecord.Meta):
         constraints = OrganizationRecord.Meta.constraints + [
@@ -67,7 +87,7 @@ class PortalLink(OrganizationRecord):
             ),
             models.CheckConstraint(
                 condition=(Q(recipient="patient", guardian_id__isnull=True, recipient_key="patient"))
-                | Q(recipient="guardian", guardian_id__isnull=False),
+                | Q(recipient__in=("guardian", "companion"), guardian_id__isnull=False),
                 name="med_portal_link_recipient",
             ),
             models.CheckConstraint(

@@ -31,6 +31,8 @@ def conflict_text(error: Conflict) -> str:
         "already_active": gettext("Este destinatário já tem acesso ao portal."),
         "term_exists": gettext("Esta finalidade já tem um termo. Abra o termo para mudar o texto."),
         "not_live": gettext("Esta ligação já foi revogada."),
+        "recipient_changed": gettext("O convite aberto é de outro tipo. Cancele-o antes de convidar de novo."),
+        "scopes_changed": gettext("O convite aberto tem outros escopos. Cancele-o antes de convidar de novo."),
         "external_disabled": gettext(
             "O portal da organização está desligado. Peça a quem gerencia pessoas externas que o ligue em "
             "Administração › Pessoas externas."
@@ -109,6 +111,7 @@ def invite(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> Htt
                 patient_id=patient_id,
                 recipient=request.POST.get("recipient", "")[:40],
                 idempotency_key=f"page-invite-{request.POST.get('nonce', '')[:40]}",
+                scopes=tuple(request.POST.getlist("scopes")[:3]),
             )
     except (NotFound, Forbidden):
         raise Http404 from None

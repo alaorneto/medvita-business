@@ -11,7 +11,7 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
 - `Portal`: contêiner, um por organização.
 - `PortalTerm`, `PortalTermVersion` e `PortalTermAcceptance` (#132): o termo de uma finalidade de consentimento, as versões do texto, que nunca mudam, e a evidência de cada aceite, derivados do portal.
 - `PortalLink`: a ligação de um paciente com a pessoa do portal, derivada do portal.
-  - **O que guarda:** o paciente, a quem foi o convite (o paciente ou um responsável), o convite do núcleo e a validade dele, o acesso admitido e as datas.
+  - **O que guarda:** o paciente, a quem foi o convite (o paciente, o representante legal ou um acompanhante), o convite do núcleo e a validade dele, o acesso admitido e as datas; do acompanhante, os escopos, quem da clínica registrou a autorização do paciente e quando, e quem revogou (um membro ou o paciente, no portal).
   - **Sem dado pessoal:** nem o e-mail, que é do cadastro e do convite do núcleo.
 
 **Acesso.**
@@ -39,6 +39,13 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
    - com acesso, o paciente sai do portal da pessoa na requisição seguinte;
    - sem outra ligação ativa, o acesso do núcleo é revogado;
    - nada é apagado.
+
+**Acompanhante (#193).**
+
+1. O paciente maior de idade (pela data de nascimento do cadastro) pode autorizar, na clínica, um responsável que não é o representante legal a acompanhá-lo no portal: o cônjuge, um filho, um cuidador.
+2. No painel da página do paciente, quem altera marca o que o acompanhante vê (agenda, documentos, recibos) e convida. A ligação grava os escopos, quem registrou a autorização e quando; sem escopo, ou para paciente menor ou sem data de nascimento, o convite é recusado.
+3. O resolver entrega ao Medvita Core o par (paciente, escopos), e cada leitura do portal pede o seu escopo (`PatientService.portal_patients(scope=...)`). O acompanhante nunca age pelo paciente (escopo `act`): não marca consulta, não responde pré-consulta, não aceita termo, não pede renovação de receita.
+4. Na página inicial, o paciente acompanhado aparece com "Você acompanha este paciente". O paciente, ou o representante, vê os acompanhantes em "Acompanhantes" (`acompanhantes/`), com o que cada um vê, e retira o acesso; a clínica também revoga pelo painel. Mudar os escopos é revogar e convidar de novo: a autorização é sempre a registrada.
 
 **Página do portal.** `/portal/<organização>/apps/med_portal/` lista os pacientes da pessoa: nome, código e data de nascimento, por `PortalService.my_patients` (`allow_external`).
 
@@ -68,5 +75,6 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
 - Revogar a ligação tira o paciente do portal na requisição seguinte.
 - Quem só lê o portal não convida nem revoga; o método do portal passa no `assert_external_contract` do núcleo.
 - A pessoa vê e abre só os recibos dos pacientes ligados; o recibo de outro paciente e o membro da clínica recebem 404.
+- O acompanhante é convidado só com escopos e para paciente maior de idade; vê só o que foi escolhido, não marca nem aceita termo, e o paciente o retira no portal.
 - A página inicial mostra os painéis das apps ativas, e a pré-consulta pendente do paciente ligado aparece nela.
 - O aceite de um termo grava a versão, a hora, o acesso e o resumo do texto, e cria o consentimento no cadastro; termo alterado pede novo aceite, e o aceite de uma página antiga é recusado.

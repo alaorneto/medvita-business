@@ -25,12 +25,13 @@ def patient_panel(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[
 
     Hidden for who does not read the portal. The recipients offered are the patient and the
     guardians marked as legal representative; one without email in the registry is shown with
-    the reason, never invited.
+    the reason, never invited. For an adult patient, the other guardians are offered as
+    companions (#193), with what each will see, chosen with the patient's authorization.
     """
     from applications.med_patients.service_api import PatientService
     from skeleton.service_api import NotFound
 
-    from .service_api import PortalService
+    from .service_api import COMPANION_SCOPES, PortalService, _adult
 
     service = PortalService()
     try:
@@ -43,18 +44,37 @@ def patient_panel(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[
     active = {_key(link) for link in links if link.status == "active"}
     invited = {_key(link) for link in links if link.status == "invited"}
     writable = portal.writable and patient.writable and patient.status == "active"
-    recipients = [("patient", patient.display_name, gettext("Paciente"), bool(patient.email))]
+    recipients: list[tuple[Any, ...]] = [("patient", patient.display_name, gettext("Paciente"), bool(patient.email))]
+    adult = _adult(patient)
     recipients += [
-        (str(guardian.sysid), guardian.name, gettext("Representante legal"), bool(guardian.email))
+        (
+            str(guardian.sysid),
+            guardian.name,
+            gettext("Representante legal") if guardian.is_legal_representative else gettext("Acompanhante"),
+            bool(guardian.email),
+            not guardian.is_legal_representative,
+        )
         for guardian in guardians
-        if guardian.is_legal_representative
+        if guardian.is_legal_representative or adult
     ]
     offers = [
-        {"value": value, "name": name, "role": role, "has_email": has_email, "again": value in invited}
-        for value, name, role, has_email in recipients
+        {
+            "value": value,
+            "name": name,
+            "role": role,
+            "has_email": has_email,
+            "again": value in invited,
+            "companion": companion,
+        }
+        for value, name, role, has_email, *rest in recipients
+        for companion in (bool(rest and rest[0]),)
         if value not in active
     ]
-    roles = {"patient": gettext("Paciente"), "guardian": gettext("Representante legal")}
+    roles = {
+        "patient": gettext("Paciente"),
+        "guardian": gettext("Representante legal"),
+        "companion": gettext("Acompanhante"),
+    }
     if not links and not (writable and offers):
         return None
     return {
@@ -63,7 +83,15 @@ def patient_panel(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[
         "writable": writable,
         "patient_id": patient_id,
         "status_domain": LINK_STATUS,
+        "companion_scopes": [(scope, SCOPE_LABELS[scope]) for scope in COMPANION_SCOPES],
     }
+
+
+SCOPE_LABELS = {
+    "appointments": gettext_lazy("Agenda"),
+    "documents": gettext_lazy("Documentos"),
+    "receipts": gettext_lazy("Recibos"),
+}
 
 
 def _key(link: Any) -> str:

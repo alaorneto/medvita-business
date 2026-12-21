@@ -91,10 +91,13 @@ def test_the_legal_representative_of_two_patients_sees_both(ready):
 
 
 def test_who_receives_the_invitation(ready, subtests):
-    """Only the registry's email of the patient or of a legal representative; never a typed address."""
+    """Only the registry's email of the patient or of a legal representative; never a typed address.
+
+    Another guardian is a companion (#193), invited only with what they see (``test_companions``).
+    """
     with subtests.test("not the legal representative"), pytest.raises(InvalidInput) as refused:
         ready.invite(ready.child, str(ready.grandmother.sysid))
-    assert "representante legal" in str(refused.value.errors["recipient"][0])
+    assert "acompanhante" in str(refused.value.errors["recipient"][0])
     with subtests.test("patient without email"), pytest.raises(InvalidInput):
         ready.invite(ready.child)
     with subtests.test("a guardian of another patient"), pytest.raises(InvalidInput):

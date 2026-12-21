@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from django.contrib import messages
+from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.utils import timezone
@@ -22,6 +23,7 @@ from applications.med_scheduling.service_api import SchedulingService
 from skeleton.service_api import Conflict
 from skeleton.web.views import portal_page
 
+from .integration import LINK_STATUS
 from .service_api import PortalService
 
 # The slots page shows one week at a time; the agenda answers at most 62 days per question.
@@ -45,7 +47,9 @@ def _zone(request: HttpRequest) -> ZoneInfo:
 def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The patients the person acts for, with what the portal shows of each."""
     patients = PortalService().my_patients(actor=request.user)
-    schedules = SchedulingService().public_schedules(actor=request.user) if patients else ()
+    acting = any("act" in patient.scopes for patient in patients)
+    schedules = SchedulingService().public_schedules(actor=request.user) if acting else ()
+    receipts = any("receipts" in patient.scopes for patient in patients)
     return render(
         request,
         "med_portal/portal_home.html",
@@ -53,9 +57,43 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "organization_id": organization_id,
             "patients": patients,
             "can_book": bool(schedules),
-            "has_receipts": bool(patients) and bool(FinanceService().portal_receipts(actor=request.user)),
+            "has_receipts": receipts and bool(FinanceService().portal_receipts(actor=request.user)),
+            "has_companions": acting and bool(PortalService().portal_companions(actor=request.user)),
         },
     )
+
+
+@portal_page
+@require_http_methods(["GET", "HEAD", "POST"])
+def companions(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The companions the patient authorized (#193): what each sees, and "Retirar o acesso"."""
+    service = PortalService()
+    if request.method == "POST":
+        try:
+            with transaction.atomic():
+                service.revoke_companion(actor=request.user, link_id=request.POST.get("link_id", ""))
+        except Conflict:
+            messages.error(request, _("Este acompanhante já não tinha acesso."))
+        else:
+            messages.success(request, _("O acompanhante não vê mais o paciente no portal."))
+        return redirect("med_portal_portal:companions", organization_id=organization_id)
+    return render(
+        request,
+        "med_portal/portal_companions.html",
+        {
+            "organization_id": organization_id,
+            "companions": service.portal_companions(actor=request.user),
+            "scope_labels": SCOPE_LABELS,
+            "status_domain": LINK_STATUS,
+        },
+    )
+
+
+SCOPE_LABELS = {
+    "appointments": gettext_lazy("agenda"),
+    "documents": gettext_lazy("documentos"),
+    "receipts": gettext_lazy("recibos"),
+}
 
 
 METHODS = {
@@ -147,7 +185,7 @@ def slots(request: HttpRequest, organization_id: UUID, schedule_id: UUID, type_i
     """The free slots of a published kind, a week at a time, and the booking of one of them."""
     zone = _zone(request)
     schedule, kind = _published(request, schedule_id, type_id)
-    patients = PortalService().my_patients(actor=request.user)
+    patients = tuple(item for item in PortalService().my_patients(actor=request.user) if "act" in item.scopes)
     today = timezone.now().astimezone(zone).date()
     error = ""
     if request.method == "POST":

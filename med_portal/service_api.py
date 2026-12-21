@@ -73,16 +73,25 @@ class LinkInfo:
     created_at: datetime
     revision: int
     expired: bool
+    # A companion's (#193): what they see, who recorded the patient's authorization and when.
+    scopes: tuple[str, ...] = ()
+    authorized_at: datetime | None = None
+    revoked_in_portal: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class PortalPatient:
-    """What the portal shows of a patient of the person: never contacts or documents."""
+    """What the portal shows of a patient of the person: never contacts or documents.
+
+    ``scopes`` are the Medvita Core's ``PORTAL_SCOPES`` the person has for the patient (#193): all
+    of them for the patient and the legal representative; a companion's choice otherwise.
+    """
 
     sysid: UUID
     code: str
     display_name: str
     birth_date: date | None
+    scopes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +152,9 @@ def link_info(row: PortalLink, recipient_name: str = "") -> LinkInfo:
         as_utc(row.created_at),
         row.revision,
         row.status == PortalLink.Status.INVITED and row.invited_until <= timezone.now(),
+        tuple(row.scopes or ()),
+        as_utc(row.authorized_at) if row.authorized_at else None,
+        row.revoked_in_portal,
     )
 
 
@@ -207,24 +219,64 @@ def _names(actor: Any, patient: Any) -> dict[str, str]:
     return names
 
 
-def _invitation_email(actor: Any, patient: Any, recipient: str) -> tuple[str, UUID | None]:
-    """The registry's email of the recipient: the patient's, or a legal representative's."""
+# What a companion may be authorized to see (#193): never ``act`` (booking, answering, consenting).
+COMPANION_SCOPES = ("appointments", "documents", "receipts")
+ADULT_AGE = 18
+
+
+def _adult(patient: Any) -> bool:
+    """A patient of 18 or more by the registry's birth date: who may authorize a companion (#193)."""
+    if patient.birth_date is None:
+        return False
+    today = timezone.localdate()
+    born = patient.birth_date
+    return (today.year - born.year - ((today.month, today.day) < (born.month, born.day))) >= ADULT_AGE
+
+
+def _invitation_email(
+    actor: Any, patient: Any, recipient: str, scopes: tuple[str, ...]
+) -> tuple[str, UUID | None, str]:
+    """The registry's email of the recipient, the guardian and the kind of link.
+
+    The patient and a legal representative see everything; a guardian who is not the legal
+    representative is a companion (#193), only of an adult patient and only with ``scopes``.
+    """
     from applications.med_patients.service_api import PatientService
 
     if recipient == "patient":
+        if scopes:
+            raise InvalidInput({"scopes": [gettext("O paciente vê tudo no portal.")]})
         if not patient.email:
             raise InvalidInput({"recipient": [gettext("O cadastro do paciente não tem e-mail. Complete-o antes.")]})
-        return patient.email, None
+        return patient.email, None, PortalLink.Recipient.PATIENT
     guardian_id = as_uuid(recipient, field="recipient")
     for guardian in PatientService().guardians(actor=actor, patient_id=patient.sysid):
         if guardian.sysid != guardian_id:
             continue
-        if not guardian.is_legal_representative:
-            raise InvalidInput({"recipient": [gettext("Só o representante legal recebe convite para o portal.")]})
+        if guardian.is_legal_representative:
+            if scopes:
+                raise InvalidInput({"scopes": [gettext("O representante legal vê tudo no portal.")]})
+            kind = PortalLink.Recipient.GUARDIAN
+        else:
+            if not scopes:
+                raise InvalidInput(
+                    {"recipient": [gettext("Escolha o que o acompanhante vê, com a autorização do paciente.")]}
+                )
+            if not _adult(patient):
+                raise InvalidInput(
+                    {"recipient": [gettext("Só o paciente maior de idade autoriza um acompanhante no portal.")]}
+                )
+            kind = PortalLink.Recipient.COMPANION
         if not guardian.email:
             raise InvalidInput({"recipient": [gettext("O responsável não tem e-mail no cadastro. Complete-o antes.")]})
-        return guardian.email, guardian_id
+        return guardian.email, guardian_id, kind
     raise InvalidInput({"recipient": [gettext("Responsável desconhecido.")]})
+
+
+def _scopes(value: object) -> tuple[str, ...]:
+    if not isinstance(value, tuple | list) or any(item not in COMPANION_SCOPES for item in value):
+        raise InvalidInput({"scopes": [gettext("Escolha entre agenda, documentos e recibos.")]})
+    return tuple(item for item in COMPANION_SCOPES if item in value)
 
 
 def _digest(title: str, body: str) -> str:
@@ -293,10 +345,24 @@ def admit(access_id: UUID, user_id: UUID, subject_ref: UUID) -> None:
     row.save(update_fields={"status", "access_id", "accepted_at"})
 
 
-def portal_patient_ids(*, actor: Any, access_id: UUID) -> tuple[UUID, ...]:
-    """The resolver of Medvita Core: the patients of the access's active links (``register_portal_patients``)."""
+def portal_patient_ids(*, actor: Any, access_id: UUID) -> tuple[Any, ...]:
+    """The resolver of Medvita Core: the patients of the access's active links (``register_portal_patients``).
+
+    A companion's link gives ``(patient, scopes)`` (#193); the patient's and the legal
+    representative's, the bare ``sysid``: everything.
+    """
     rows = PortalLink.objects.filter(access_id=access_id, status=PortalLink.Status.ACTIVE)
-    return tuple(rows.order_by("accepted_at", "sysid").values_list("patient_id", flat=True)[:50])
+    return tuple(
+        (row.patient_id, tuple(row.scopes)) if row.recipient == PortalLink.Recipient.COMPANION else row.patient_id
+        for row in rows.order_by("accepted_at", "sysid")[:50]
+    )
+
+
+def _acting(actor: Any) -> Any:
+    """The patients the person acts for (scope ``act``): the patient's and the legal representative's links."""
+    from applications.med_patients.service_api import PatientService
+
+    return PatientService().portal_patients(actor=actor, scope="act")
 
 
 # ------------------------------------------------------------------------------------ service
@@ -408,15 +474,19 @@ class PortalService(ServiceAPI):
         )
 
     @service_method(read_only=False, since="0.4.0")
-    def invite(self, *, actor: Any, patient_id: UUID, recipient: str, idempotency_key: str) -> LinkInfo:
-        """Invite the patient, or a legal representative, to the portal by the email of the registry.
+    def invite(
+        self, *, actor: Any, patient_id: UUID, recipient: str, idempotency_key: str, scopes: tuple[str, ...] = ()
+    ) -> LinkInfo:
+        """Invite the patient, a legal representative or a companion to the portal by the email of the registry.
 
-        ``recipient`` is ``"patient"`` or the ``sysid`` of a guardian marked as legal representative.
+        ``recipient`` is ``"patient"`` or the ``sysid`` of a guardian. A guardian marked as legal
+        representative sees everything; any other guardian is a companion (#193): the adult patient
+        authorized them at the clinic, and ``scopes`` (of ``COMPANION_SCOPES``) say what they see.
         An invitation still open for the same recipient is sent again (the core revokes the old one).
         Autorização: alteração do portal e do cadastro do paciente.
         Erros: NotFound para portal ou paciente ilegível; Forbidden se só lê o portal ou o cadastro;
-        InvalidInput sem e-mail no cadastro, para responsável que não é representante legal ou
-        paciente que não está ativo; Conflict("already_active") se o destinatário já tem acesso;
+        InvalidInput sem e-mail no cadastro, para acompanhante sem escopos ou de paciente menor,
+        escopo desconhecido ou paciente que não está ativo; Conflict("already_active") se o destinatário já tem acesso;
         Conflict("external_disabled") com o portal do núcleo desligado.
         Efeitos: grava a ligação (convidado) e o convite do núcleo, que manda o e-mail com o link. A
         mesma chave devolve a ligação já convidada, sem novo e-mail.
@@ -433,7 +503,8 @@ class PortalService(ServiceAPI):
             raise Forbidden()
         if patient.status != "active" or patient.anonymized_at or patient.processing_restricted:
             raise InvalidInput({"patient_id": [gettext("Só paciente ativo recebe convite para o portal.")]})
-        email, guardian_id = _invitation_email(actor, patient, recipient)
+        chosen = _scopes(scopes)
+        email, guardian_id, kind = _invitation_email(actor, patient, recipient, chosen)
         recipient_key = "patient" if guardian_id is None else str(guardian_id)
         names = _names(actor, patient)
         live = (
@@ -451,10 +522,17 @@ class PortalService(ServiceAPI):
             organization_id=organization,
             portal=portal,
             patient_id=patient.sysid,
-            recipient=PortalLink.Recipient.PATIENT if guardian_id is None else PortalLink.Recipient.GUARDIAN,
+            recipient=kind,
             guardian_id=guardian_id,
             recipient_key=recipient_key,
+            scopes=list(chosen),
+            authorized_by=actor.pk if chosen else None,
+            authorized_at=timezone.now() if chosen else None,
         )
+        if live is not None and live.recipient != kind:
+            raise Conflict("recipient_changed", gettext("O convite aberto é de outro tipo. Cancele-o antes."))
+        if live is not None and tuple(live.scopes or ()) != chosen:
+            raise Conflict("scopes_changed", gettext("O convite aberto tem outros escopos. Cancele-o antes."))
         invitation = ExternalAccessService().invite(
             actor=actor, email=email, app_label=APP_LABEL, subject_ref=row.pk, idempotency_key=f"{row.pk}:{key}"
         )
@@ -511,8 +589,8 @@ class PortalService(ServiceAPI):
             access = external.access_for(actor=actor, app_label=APP_LABEL, subject_ref=row.pk)
             if access is not None and access.is_active:
                 external.revoke(actor=actor, access_id=access.sysid, expected_revision=access.revision)
-        row.status, row.revoked_at = PortalLink.Status.REVOKED, timezone.now()
-        row.save(update_fields={"status", "revoked_at"})
+        row.status, row.revoked_at, row.revoked_by = PortalLink.Status.REVOKED, timezone.now(), actor.pk
+        row.save(update_fields={"status", "revoked_at", "revoked_by"})
         return link_info(row, _names(actor, patient).get(row.recipient_key, ""))
 
     # ---------------------------------------------------------------- terms (#132)
@@ -626,9 +704,7 @@ class PortalService(ServiceAPI):
         Erros: Forbidden fora do portal; NotFound sem acesso externo ativo.
         Efeitos: nenhum.
         """
-        from applications.med_patients.service_api import PatientService
-
-        patients = PatientService().portal_patients(actor=actor)
+        patients = _acting(actor)
         if not patients:
             return ()
         terms = list(PortalTerm.objects.filter(is_active=True).order_by("title", "sysid"))
@@ -662,7 +738,7 @@ class PortalService(ServiceAPI):
         from skeleton.service_api.external import ExternalAccessService
 
         pk = as_uuid(patient_id, field="patient_id")
-        if pk not in {item.sysid for item in PatientService().portal_patients(actor=actor)}:
+        if pk not in {item.sysid for item in _acting(actor)}:
             raise NotFound()
         term = (
             PortalTerm.objects.select_for_update().filter(pk=as_uuid(term_id, field="term_id"), is_active=True).first()
@@ -707,12 +783,80 @@ class PortalService(ServiceAPI):
         Erros: Forbidden fora do portal; NotFound sem acesso externo ativo.
         Efeitos: nenhum.
         """
-        from applications.med_patients.service_api import PatientService
+        from applications.med_patients.service_api import PORTAL_SCOPES, PatientService
+        from skeleton.service_api.external import ExternalAccessService
 
+        access = ExternalAccessService().me(actor=actor)
+        scopes: dict[UUID, set[str]] = {}
+        for row in PortalLink.objects.filter(access_id=access.sysid, status=PortalLink.Status.ACTIVE):
+            seen = set(row.scopes) if row.recipient == PortalLink.Recipient.COMPANION else set(PORTAL_SCOPES)
+            scopes.setdefault(row.patient_id, set()).update(seen)
         return tuple(
-            PortalPatient(row.sysid, row.code, row.display_name, row.birth_date)
+            PortalPatient(
+                row.sysid,
+                row.code,
+                row.display_name,
+                row.birth_date,
+                tuple(item for item in PORTAL_SCOPES if item in scopes.get(row.sysid, ())),
+            )
             for row in PatientService().portal_patients(actor=actor)
         )
+
+    @service_method(read_only=True, since="0.4.0", allow_external=True)
+    def portal_companions(self, *, actor: Any) -> tuple[LinkInfo, ...]:
+        """In the portal (#193): the companions of the patients the person acts for, invited or active.
+
+        Autorização: só no portal, pelo vínculo do paciente com o escopo ``act`` (o paciente ou o representante).
+        Erros: Forbidden fora do portal; NotFound sem acesso externo ativo.
+        Efeitos: nenhum.
+        """
+        from applications.med_patients.service_api import PatientService
+
+        patients = {item.sysid for item in _acting(actor)}
+        if not patients:
+            return ()
+        rows = list(
+            PortalLink.objects.filter(
+                patient_id__in=patients, recipient=PortalLink.Recipient.COMPANION, status__in=LIVE
+            ).order_by("created_at", "sysid")[:20]
+        )
+        names: dict[UUID, dict[str, str]] = {}
+        for row in rows:
+            if row.patient_id not in names:
+                names[row.patient_id] = {
+                    str(item.sysid): item.name
+                    for item in PatientService().portal_guardians(actor=actor, patient_id=row.patient_id)
+                }
+        return tuple(link_info(row, names[row.patient_id].get(row.recipient_key, "")) for row in rows)
+
+    @service_method(read_only=False, since="0.4.0", allow_external=True)
+    def revoke_companion(self, *, actor: Any, link_id: UUID) -> LinkInfo:
+        """In the portal (#193): the patient (or the legal representative) takes the companion out.
+
+        The companion loses the patient on the next request; the core's access of the companion
+        stays until the clinic revokes it, with no patient to show.
+        Autorização: só no portal, pelo vínculo do paciente com o escopo ``act``.
+        Erros: Forbidden fora do portal; NotFound para ligação que não é de acompanhante de um
+        paciente da pessoa; Conflict("not_live") para ligação já revogada.
+        Efeitos: grava a ligação como revogada pelo paciente.
+        """
+        patients = {item.sysid for item in _acting(actor)}
+        row = (
+            PortalLink.objects.select_for_update()
+            .filter(
+                pk=as_uuid(link_id, field="link_id"),
+                patient_id__in=patients,
+                recipient=PortalLink.Recipient.COMPANION,
+            )
+            .first()
+        )
+        if row is None:
+            raise NotFound()
+        if row.status not in LIVE:
+            raise Conflict("not_live", gettext("Esta ligação já foi revogada."))
+        row.status, row.revoked_at, row.revoked_in_portal = PortalLink.Status.REVOKED, timezone.now(), True
+        row.save(update_fields={"status", "revoked_at", "revoked_in_portal"})
+        return link_info(row)
 
 
 def _acceptance(row: PortalTermAcceptance, term: PortalTerm) -> TermAcceptance:

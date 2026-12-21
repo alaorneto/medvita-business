@@ -10,9 +10,11 @@
 | `portal(*, actor) -> PortalInfo` | O portal e se o ator o altera |
 | `is_set_up(*, actor) -> bool` | Se o portal existe (passo do assistente) |
 | `links_for_patient(*, actor, patient_id) -> tuple[LinkInfo, ...]` | As ligações de um paciente (painel) |
-| `invite(*, actor, patient_id, recipient, idempotency_key) -> LinkInfo` | Convida o paciente (`"patient"`) ou um representante legal (o `sysid` dele) pelo e-mail do cadastro |
+| `invite(*, actor, patient_id, recipient, idempotency_key, scopes=()) -> LinkInfo` | Convida o paciente (`"patient"`), um representante legal ou um acompanhante (o `sysid` do responsável) pelo e-mail do cadastro; o acompanhante pede `scopes` de `COMPANION_SCOPES` e paciente maior de idade (#193) |
 | `revoke(*, actor, link_id, expected_revision) -> LinkInfo` | Revoga a ligação, o convite aberto e, sem outra ligação ativa, o acesso |
-| `my_patients(*, actor) -> tuple[PortalPatient, ...]` | No portal (`allow_external`): os pacientes da pessoa |
+| `my_patients(*, actor) -> tuple[PortalPatient, ...]` | No portal (`allow_external`): os pacientes da pessoa, com os escopos de cada um |
+| `portal_companions(*, actor) -> tuple[LinkInfo, ...]` | No portal (`allow_external`): os acompanhantes dos pacientes por quem a pessoa age (escopo `act`), convidados ou com acesso (#193) |
+| `revoke_companion(*, actor, link_id) -> LinkInfo` | No portal (`allow_external`): o paciente, ou o representante, retira o acompanhante; `not_live` para ligação já revogada (#193) |
 | `terms(*, actor) -> tuple[TermInfo, ...]` | Os termos do portal, com o texto da versão atual (#132) |
 | `create_term(*, actor, purpose, title, body, idempotency_key) -> TermInfo` | Um termo para uma finalidade de consentimento; um por finalidade (`term_exists`) |
 | `publish_term_version(*, actor, term_id, title, body, expected_revision) -> TermInfo` | Versão nova do texto; o mesmo texto não muda a versão |
@@ -25,7 +27,8 @@
 `PortalInfo`, `LinkInfo`, `PortalPatient`, `TermInfo`, `PendingTerm` e `TermAcceptance`, congelados, com datas em UTC.
 
 - `LinkInfo.recipient_name` é o nome do cadastro para a página da clínica, e `expired` diz se o convite passou da validade.
-- `PortalPatient` traz só código, nome de exibição e data de nascimento.
+- `LinkInfo.scopes`, `authorized_at` e `revoked_in_portal` são do acompanhante (#193): o que ele vê, quando a clínica registrou a autorização do paciente e se foi o paciente quem o retirou.
+- `PortalPatient` traz só código, nome de exibição, data de nascimento e `scopes`, os escopos do portal do Medvita Core que a pessoa tem para o paciente: todos para o paciente e o representante, a escolha do paciente para o acompanhante.
 - Nenhum DTO traz e-mail.
 
 ## Pontos de extensão usados
@@ -53,4 +56,4 @@ A app ainda não publica eventos nem oferece registries.
 
 ## Histórico de versões
 
-- 0.4.0: primeira versão (epic #44): convite e ligação (#45), marcação online (#46), o encaixe `med_portal.home_panels` (#47), a segunda via dos recibos (#48) e os termos aceitos no portal (#132).
+- 0.4.0: primeira versão (epic #44): convite e ligação (#45), marcação online (#46), o encaixe `med_portal.home_panels` (#47), a segunda via dos recibos (#48) e os termos aceitos no portal (#132) e o acompanhante autorizado (#193).

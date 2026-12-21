@@ -1363,7 +1363,7 @@ def portal_rows(actor: Any, *, lock: bool = False, only: UUID | None = None) -> 
     from applications.med_patients.service_api import PatientService
     from applications.med_scheduling.service_api import SchedulingService
 
-    patients = {item.sysid: item for item in PatientService().portal_patients(actor=actor)}
+    patients = {item.sysid: item for item in PatientService().portal_patients(actor=actor, scope="act")}
     if not patients:
         return []
     appointments = {
