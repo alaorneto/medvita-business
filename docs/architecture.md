@@ -72,7 +72,7 @@ No sistema de design **v6** (`DESIGN.md` do Medvita Core, pranchas `E0` e `E2`, 
 
 | Grupo no trilho | Apps do Business (quando contratadas e ativas) |
 |---|---|
-| **Atendimento** | Telemedicina (`med_telehealth`) e Pré-consulta (`med_intake`), além de apps clínicas que criam registros de atendimento |
+| **Atendimento** | Telemedicina (`med_telehealth`), Pré-consulta (`med_intake`) e Recepção (`med_reception`), além de apps clínicas que criam registros de atendimento |
 | **Relacionamento** | Mensagens (`med_messages`) e Portal do paciente (`med_portal`). Enquanto o Portal não existir ou não estiver contratado, um grupo de um item se junta ao assunto mais próximo — Mensagens entra em **Atendimento** |
 | **Gestão** | Receita Saúde (`med_health_receipt`), Equipamentos (`med_equipment`), Repasse e rateio (`med_payout`), Pacotes (`med_packages`), Estoque (`med_inventory`), Indicadores (`med_insights`), além de apps fiscais e financeiras |
 

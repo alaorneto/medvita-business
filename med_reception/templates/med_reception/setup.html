@@ -1,0 +1,7 @@
+{% extends "med_patients/setup_step.html" %}{% load i18n %}{% block title %}{% translate "Recepção" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
+{% block heading %}{% translate "Recepção" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "Cria a recepção: o painel de chamada da sala de espera, o totem e o check-in pelo link ou pelo QR code, e diz quem chama os pacientes." %}</p>{% endblock %}
+{% block body %}{% if done %}<section class="card max-w-3xl mb-6"><p>{% translate "A recepção está configurada." %}</p></section>
+{% else %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
+{% include "med_patients/_setup_actions.html" %}
+{% endblock %}
