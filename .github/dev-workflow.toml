@@ -212,6 +212,10 @@ search = '"version": "{current}"'
 path = "med_telehealth/manifest.json"
 search = '"version": "{current}"'
 
+[[versioning.files]]
+path = "med_assistant/manifest.json"
+search = '"version": "{current}"'
+
 # Contratos que outras apps consomem. Remover um arquivo pede major (minor em 0.x).
 [[versioning.public_surfaces]]
 name = "API de serviços das apps"

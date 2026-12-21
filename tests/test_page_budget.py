@@ -53,6 +53,7 @@ from django.http import HttpResponse
 from django.test import Client
 from django.urls import NoReverseMatch, Resolver404, get_resolver, resolve, reverse
 
+from applications.med_assistant.tests import scenario as assistant
 from applications.med_equipment.tests import scenario as equipment
 from applications.med_health_receipt.tests import scenario as health_receipt
 from applications.med_insights.tests import scenario as insights
@@ -105,6 +106,7 @@ REPORT_SHARE = 0.8
 # The fewest routes of its own each app reaches, over the four people (and the patient, in the
 # portal): a crawl that stops short of the screens of an app fails instead of passing empty.
 MIN_ROUTES = {
+    "med_assistant": 5,
     "med_equipment": 6,
     "med_health_receipt": 5,
     "med_insights": 3,
@@ -124,6 +126,7 @@ MIN_ROUTES = {
 }
 
 # The fixtures of the scenarios that are only fixtures, under names of their own in this module.
+assistant_scenario = assistant.scenario
 messages_ready = messages.ready
 messages_whatsapp = messages.whatsapp
 intake_ready = intake.ready
@@ -414,6 +417,19 @@ def _signature(clinic, request) -> Prepared:
     return Prepared()
 
 
+def _assistant(clinic, request) -> Prepared:
+    ready = request.getfixturevalue("assistant_scenario")
+    ready.record()
+    ready.work()
+    encounter = ready.encounter.header.sysid
+    return Prepared(
+        (
+            url(clinic, "med_assistant:encounter", ready.patient.sysid, ready.chart.sysid, encounter),
+            url(clinic, "med_records:encounter_edit", encounter),
+        )
+    )
+
+
 def _telehealth(clinic, request) -> Prepared:
     ready = request.getfixturevalue("telehealth_scenario")
     booked = ready.book(9)
@@ -426,6 +442,7 @@ def _telehealth(clinic, request) -> Prepared:
 
 
 PREPARE: dict[str, Callable[[Any, pytest.FixtureRequest], Prepared]] = {
+    "med_assistant": _assistant,
     "med_equipment": _equipment,
     "med_health_receipt": _health_receipt,
     "med_insights": _insights,
