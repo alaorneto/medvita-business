@@ -141,3 +141,43 @@ class Prescription(OrganizationRecord):
     class Meta(OrganizationRecord.Meta):
         indexes = [models.Index(fields=("organization", "chart", "created_at"), name="med_rx_chart")]
         ordering = ("-created_at", "sysid")
+
+
+class RenewalRequest(OrganizationRecord):
+    """The patient's request, in the portal, to renew an issued prescription (#131); the author decides.
+
+    Derived from the pad, like the prescription. ``note`` is what the person wrote (health data, up
+    to 300 characters); ``person`` and ``access`` are the portal account and access that asked
+    (the patient or the legal representative). Approved, ``renewal`` is the draft the author opened,
+    pre-filled with the items of ``source``; refused, ``refusal`` is the reason shown to the person.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", gettext_lazy("Aguardando o médico")
+        APPROVED = "approved", gettext_lazy("Aprovado")
+        REFUSED = "refused", gettext_lazy("Recusado")
+
+    pad = models.ForeignKey(PrescriptionPad, on_delete=models.PROTECT, related_name="+")
+    source = models.ForeignKey(Prescription, on_delete=models.PROTECT, related_name="+")
+    patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
+    author = models.UUIDField()
+    person = models.UUIDField()
+    access = models.UUIDField()
+    note = models.CharField(max_length=300, blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
+    decided_by = models.UUIDField(null=True, blank=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    refusal = models.CharField(max_length=200, blank=True)
+    renewal = models.ForeignKey(Prescription, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    immutable_fields = ("pad_id", "source_id", "patient_id", "author", "person", "access", "note")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("source",),
+                condition=models.Q(status="pending"),
+                name="med_rx_renewal_one_pending",
+            )
+        ]
+        indexes = [models.Index(fields=("organization", "author", "status"), name="med_rx_renewal_queue")]
+        ordering = ("-created_at", "sysid")

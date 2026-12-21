@@ -11,6 +11,7 @@ STATUS = "med_prescription.prescription"
 # The prescription each controlled substance asks for, in the five fixed tones (#101).
 CONTROL = "med_prescription.control"
 KIND = "med_prescription.kind"
+RENEWAL = "med_prescription.renewal"
 
 
 def setup_done(*, actor: Any) -> bool:
@@ -65,6 +66,78 @@ def document_panel(*, actor: Any, document_id: Any, request: Any = None) -> dict
     return {"prescription": info, "sharing": info.sharing, "channel_label": channel, "can_share": pad.writable}
 
 
+def portal_panel(*, request: Any, actor: Any, organization_id: Any) -> dict[str, Any] | None:
+    """Panel "Renovação de receita" of the portal's home (#131): only when there is a prescription to renew."""
+    from .service_api import PrescriptionService
+
+    rows = PrescriptionService().portal_renewables(actor=actor)
+    return {"renewables": rows[:3], "more": len(rows) > 3} if rows else None
+
+
+RENEWAL_NOTICE = "med_prescription.renewal_requested"
+
+
+def renewal_link(user: Any, row: Any) -> str | None:
+    """Where the notice leads: the author's queue of renewal requests."""
+    from django.urls import reverse
+
+    return reverse("med_prescription:renewals", args=(row.organization_id,))
+
+
+def renewal_authorized(user: Any, notification: Any) -> bool:
+    """Re-checked at fan-out (system context of the organization): the author still writes in the pad."""
+    from skeleton.access.policies import authorized_queryset
+
+    from .models import PrescriptionPad
+
+    return authorized_queryset(PrescriptionPad, user=user, action="update").exists()
+
+
+def on_renewal_requested(envelope: Any) -> None:
+    """``med_prescription.renewal_requested``: tell the author, in the inbox, that a patient asked for a renewal.
+
+    The notice names no patient nor medicine: the queue shows them to who reads the chart.
+    """
+    from skeleton.service_api.notifications import NotificationService, Recipients
+
+    from .models import RenewalRequest
+
+    row = RenewalRequest.objects.filter(pk=envelope.record_sysid, status=RenewalRequest.Status.PENDING).first()
+    if row is None:
+        return
+    NotificationService().notify(
+        actor=None,
+        type_code=RENEWAL_NOTICE,
+        recipients=Recipients(users=(row.author,)),
+        dedupe_key=f"{RENEWAL_NOTICE}:{row.pk}",
+    )
+
+
+def register_renewals() -> None:
+    from skeleton.events.registry import EventType, register_consumer, register_event_type
+    from skeleton.notifications.registry import NotificationType, register_notification_type
+
+    from .service_api import RENEWAL_EVENT, RENEWAL_TABLE
+
+    register_event_type(
+        EventType(code=RENEWAL_EVENT, table_key=RENEWAL_TABLE, payload_fields=("source",), owner_app=APP_LABEL)
+    )
+    register_consumer(RENEWAL_EVENT, "med_prescription.notify_renewal", on_renewal_requested, owner_app=APP_LABEL)
+    register_notification_type(
+        NotificationType(
+            code=RENEWAL_NOTICE,
+            label="Pedido de renovação de receita",  # A plain string: the core inbox returns it as is.
+            payload_fields=(),
+            owner_app=APP_LABEL,
+            open_url=renewal_link,
+            authorize=renewal_authorized,
+            description=gettext_lazy("Quando um paciente pede, no portal, a renovação de uma receita sua."),
+            title=gettext_lazy("Pedido de renovação de receita"),
+            body=gettext_lazy("Um paciente pediu no portal a renovação de uma receita sua."),
+        )
+    )
+
+
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
@@ -77,6 +150,15 @@ def contributions() -> tuple[Any, ...]:
             order=30,
             context=chart_panel,
             template="med_prescription/_chart_panel.html",
+        ),
+        SlotContribution(
+            slot="med_portal.home_panels",
+            name="med_prescription.renewals",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Renovação de receita"),
+            context=portal_panel,
+            template="med_prescription/portal_panel.html",
+            order=30,
         ),
         SlotContribution(
             slot="med_records.document_panels",
@@ -137,6 +219,15 @@ def register_all() -> None:
             "special": (gettext_lazy("Controle especial"), "brand"),
         },
     )
+    register_status(
+        RENEWAL,
+        {
+            "pending": (gettext_lazy("Aguardando o médico"), "warning"),
+            "approved": (gettext_lazy("Aprovado"), "success"),
+            "refused": (gettext_lazy("Recusado"), "danger"),
+        },
+    )
+    register_renewals()
     register_setup_step(
         SetupStep("med_prescription.pad", gettext("Prescrição"), "med_prescription:setup", setup_done, 75)
     )

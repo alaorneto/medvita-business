@@ -11,6 +11,7 @@ A receita estruturada do prontuário. O médico monta a receita com os medicamen
 - `MedicationProduct`: o catálogo de medicamentos, global, escrito só por `load_medications`. Um produto com registro ativo na Anvisa, por produto e princípio ativo, com a categoria regulatória, a classe terapêutica, as formas e a restrição de prescrição das apresentações. Um produto que sai do arquivo numa carga nova fica `listed=False`: some da busca e fica na tabela.
 - `ControlledSubstance`: as substâncias do Anexo I da Portaria SVS/MS 344/1998, global, escrita só por `load_controlled_substances`. Cada uma com a lista, os outros nomes, a regra (`special`, `limit`, `notification`, `proscribed` ou `common`) e a nota do adendo que a decide. Uma substância que sai numa RDC nova fica `listed=False`: deixa de decidir a receita e fica na tabela.
 - `PrescriptionFavorite`: um favorito (um item) ou protocolo (vários) de um médico (#134), derivado do receituário. Guarda o dono, o nome e os itens, no formato dos da receita. Não guarda paciente, prontuário nem receita. Arquivado, sai da lista e fica na tabela.
+- `RenewalRequest` (#131): o pedido de renovação de uma receita emitida, feito no portal do paciente, derivado do receituário. Guarda a receita de origem, o paciente, o autor dela, a conta e o acesso do portal de quem pediu (o paciente ou o representante legal), a mensagem (até 300 caracteres, dado de saúde em `sensitive_fields`), a situação (`pending`, `approved` ou `refused`), quem decidiu e quando, o motivo da recusa e a receita nova da aprovação. Um pedido pendente por receita.
 - `PrescriptionPad`: contêiner, um por organização, criado pelo assistente. Quem o altera prescreve; quem o lê vê as receitas dos prontuários que lê.
 - `Prescription`: uma receita de um prontuário, derivada do receituário. Guarda o prontuário, o paciente, o autor, a situação (`draft` ou `issued`), o tipo (`common` ou `special`), a justificativa do art. 60 da Portaria 344 (dado de saúde, em `sensitive_fields`), os itens (`items`, dado de saúde em `sensitive_fields`) e o documento clínico que a leva. Emitida, guarda também o `sysid` do link do paciente (#104), a validade dele e a data e o canal do envio; nunca o link nem o endereço de e-mail.
 
@@ -96,6 +97,14 @@ A busca é sem acento nem caixa e aceita parte de palavra. A página mostra a ve
 - o passo "Prescrição" do assistente de configuração (`med_prescription.pad`, ordem 75);
 - os estados `med_prescription.prescription` (rascunho, emitida) para o `status_badge`.
 
+**Renovação pelo portal (#131).**
+
+1. No portal do paciente, o painel "Renovação de receita" da página inicial e a página `/portal/<org>/apps/med_prescription/renovar/` listam as receitas comuns emitidas no último ano para os pacientes da pessoa (no máximo 20), com os medicamentos e a resposta do último pedido. A receita de controle especial nunca aparece.
+2. A pessoa pede a renovação, com uma mensagem opcional ao médico. O pedido vai ao autor da receita, que recebe o aviso "Pedido de renovação de receita" na caixa de entrada, sem paciente nem medicamento. Pedir de novo com um pedido pendente não cria outro.
+3. Em **Atendimento › Renovações de receita**, o autor vê os pedidos pendentes das receitas que emitiu, com o paciente, os medicamentos e a mensagem.
+4. **Aprovar e abrir a receita** cria o rascunho no mesmo prontuário, com os itens da receita de origem. O médico confere, revisa e emite pelo fluxo normal. **Recusar** pede o motivo, que a pessoa lê no portal; depois dela, a pessoa pode pedir de novo.
+5. Só o autor responde: outro médico, a recepção e quem não escreve no prontuário recebem `NotFound` ou `Forbidden`.
+
 **Dados pessoais e de saúde.** Os itens são dado de saúde: ficam no banco, só aparecem nas páginas de quem lê o prontuário e nunca vão para URL, log ou evento. A busca no catálogo vai por POST. Os URLs levam só `sysid`. A receita emitida é o documento do Prontuário, com a retenção do prontuário.
 
 **Fora do escopo.** Notificação de receita (talonário oficial em papel), antimicrobianos da RDC 471/2021, o envio pelo WhatsApp (depende de um ponto de extensão do Medvita Core), a dispensação registrada pela farmácia e o compartilhamento de favoritos entre médicos.
@@ -115,4 +124,5 @@ A busca é sem acento nem caixa e aceita parte de palavra. A página mostra a ve
 - Item com limite de adendo (codeína, tramadol) pede a confirmação do limite antes da emissão.
 - O médico salva os itens de uma receita como favorito ou protocolo e os aplica numa receita nova. Outro médico não vê nem usa o favorito dele.
 - A receita emitida vai ao paciente por um link de 30 dias, pelo canal preferido (e-mail ou, com a Mensagens, WhatsApp) quando o consentimento de contato do Medvita Core deixa, e o paciente baixa o PDF, o assinado quando há. Link vencido, revogado ou substituído é recusado.
+- No portal, a pessoa pede a renovação de uma receita comum emitida no último ano para o seu paciente. O autor é avisado, aprova (a receita nova abre com os mesmos itens) ou recusa com motivo, que a pessoa lê. A receita de outro paciente não aparece nem é pedida.
 - A alergia ativa citada aparece na revisão com o alerta do Prontuário, e a receita é emitida depois da confirmação. O item que já está nos medicamentos em uso mostra o aviso de duplicidade, que não impede a emissão.

@@ -21,7 +21,14 @@ class MedPrescriptionConfig(AppConfig):
         from skeleton.system.registry import TableSpec, register
 
         from .integration import register_all
-        from .models import ControlledSubstance, MedicationProduct, Prescription, PrescriptionFavorite, PrescriptionPad
+        from .models import (
+            ControlledSubstance,
+            MedicationProduct,
+            Prescription,
+            PrescriptionFavorite,
+            PrescriptionPad,
+            RenewalRequest,
+        )
         from .reference_data import load_after_migrate
 
         register_app(AppManifest.from_json(Path(self.path) / "manifest.json", app_config=self))
@@ -107,6 +114,33 @@ class MedPrescriptionConfig(AppConfig):
                 label=gettext_lazy("Favoritos de prescrição"),
                 read_fields=("pad", "owner", "name", "items", "is_active"),
                 write_fields=(),
+                expose_api=False,
+                access_parent="pad",
+            )
+        )
+        register(
+            TableSpec(
+                model=RenewalRequest,
+                description=gettext_lazy(
+                    "Pedidos de renovação de receita feitos pelo paciente no portal; o médico autor decide."
+                ),
+                label=gettext_lazy("Pedidos de renovação"),
+                read_fields=(
+                    "pad",
+                    "source",
+                    "patient",
+                    "author",
+                    "person",
+                    "access",
+                    "note",
+                    "status",
+                    "decided_by",
+                    "decided_at",
+                    "refusal",
+                    "renewal",
+                ),
+                write_fields=(),
+                sensitive_fields=("note",),
                 expose_api=False,
                 access_parent="pad",
             )
