@@ -82,11 +82,14 @@ def on_appointment_completed(envelope: Any) -> None:
     elif guide.status != Guide.Status.PENDING:
         return
     coverage = None
-    if notice.coverage_id is not None:
+    wanted = guide.coverage_id or notice.coverage_id  # the card chosen by a person, else the booked one
+    if wanted is not None:
         try:
-            coverage = PatientService().coverage(actor=None, coverage_id=notice.coverage_id)
+            coverage = PatientService().coverage(actor=None, coverage_id=wanted)
         except NotFound:
             coverage = None  # removed since: the guide waits with "no_coverage"
+        if coverage is not None and coverage.patient_id != patient:
+            coverage = None
     professional = {"professional_name": (notice.professional_name or "")[:200]}
     complete_guide(guide.pk, actor=None, coverage=coverage, professional=professional, views=_views(book))
 

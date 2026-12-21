@@ -32,7 +32,12 @@ O conselho do profissional continua sem leitura de sistema: `SchedulingService.p
 - **A fila não trava:**
   - `issue_guides` toma primeiro as guias sem motivo, depois as tentadas há mais tempo (`tried_at`).
   - Ela passa pelas que continuam presas até emitir `limit` guias ou olhar dez vezes `limit` (no máximo 200).
-  - Assim, guias presas para sempre (consulta marcada sem carteirinha) não escondem as mais novas.
+  - Assim, guias presas (consulta marcada sem carteirinha) não escondem as mais novas.
+- **A carteirinha escolhida (`choose_card`):**
+  - A consulta guarda a carteirinha com que foi marcada e não muda depois. Na consulta marcada sem carteirinha, ou por uma que estava vencida no dia, quem fatura escolhe uma das carteirinhas do paciente.
+  - A carteirinha é lida como essa pessoa (`PatientService.coverages`), tem de ser do paciente da guia e tem de valer no dia da consulta.
+  - A guia guarda a carteirinha, quem a escolheu e quando (`card_chosen_by`, `card_chosen_at`), e a trilha de auditoria do registro guarda a mudança com o ator.
+  - Depois a guia segue por `complete_guide`. A nova tentativa e o evento repetido usam a carteirinha escolhida, e não a da marcação.
 - **A conta é do Financeiro:**
   - A conta leva a operadora como pagadora (nome e CNPJ), o vencimento pelo prazo da operadora e o item TUSS com o valor da tabela.
   - A origem `med_insurance` é registrada como de terceiro: a conta é recebível da clínica, mas não entra no saldo do paciente.

@@ -31,6 +31,10 @@ REASON_TEXTS = {
     "no_price": gettext_lazy("O procedimento não tem preço na tabela da operadora."),
     "finance_refused": gettext_lazy("O Financeiro recusou a conta: confira o caixa padrão."),
 }
+# The reasons a card chosen by the person who bills can fix (``choose_card``).
+CARD_REASONS = frozenset({"no_coverage", "card_expired", "card_number_too_long", "no_operator"})
+# The patients whose cards the guides page reads, at most, to offer the choice.
+CARD_PATIENTS = 20
 STATUS_TABS = (
     ("pending", gettext_lazy("A conferir")),
     ("issued", gettext_lazy("Emitidas")),
@@ -105,7 +109,8 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             actor=request.user, patient_ids=tuple(dict.fromkeys(row.patient_id for row in guides))
         )
     }
-    rows = [(row, patients.get(row.patient_id), reason_text(row.reason)) for row in guides]
+    cards = _cards_to_choose(request.user, book, guides) if tab == "pending" else {}
+    rows = [(row, patients.get(row.patient_id), reason_text(row.reason), cards.get(row.sysid)) for row in guides]
     return render(
         request,
         "med_insurance/home.html",
@@ -121,6 +126,57 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "tuss_size": service.tuss_size(actor=request.user),
         },
     )
+
+
+def _cards_to_choose(actor: Any, book: Any, guides: Any) -> dict[UUID, list[Any]]:
+    """For each pending guide waiting for a card, the patient's cards valid on the day of the visit."""
+    if not book.writable:
+        return {}
+    waiting = [row for row in guides if row.status == "pending" and row.reason in CARD_REASONS]
+    found: dict[UUID, tuple[Any, ...]] = {}
+    for patient_id in list(dict.fromkeys(row.patient_id for row in waiting))[:CARD_PATIENTS]:
+        try:
+            found[patient_id] = _service().patient_cards(actor=actor, patient_id=patient_id)
+        except (NotFound, Forbidden):
+            continue
+    return {
+        row.sysid: [
+            card for card in found[row.patient_id] if card.valid_until is None or card.valid_until >= row.performed_on
+        ]
+        for row in waiting
+        if row.patient_id in found
+    }
+
+
+@require_POST
+@clinic_page()
+def choose_card(request: HttpRequest, organization_id: UUID, guide_id: UUID) -> HttpResponse:
+    """Choose the patient's card for a pending guide and issue it."""
+    try:
+        coverage_id = UUID(request.POST.get("coverage_id", ""))
+    except ValueError:
+        messages.error(request, gettext("Escolha uma carteirinha deste paciente."))
+        return redirect("med_insurance:home", organization_id)
+    try:
+        with transaction.atomic():
+            found = _service().choose_card(
+                actor=request.user,
+                guide_id=guide_id,
+                coverage_id=coverage_id,
+                expected_revision=_revision(request),
+            )
+    except NotFound:
+        raise Http404 from None
+    except (InvalidInput, Conflict, Forbidden) as error:
+        _fail(request, error)
+    else:
+        if found.status == "issued":
+            messages.success(request, gettext("Guia %(number)s emitida.") % {"number": found.number})
+        else:
+            messages.warning(
+                request, gettext("A guia continua a conferir: %(reason)s") % {"reason": reason_text(found.reason)}
+            )
+    return redirect("med_insurance:home", organization_id)
 
 
 @require_POST

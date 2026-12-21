@@ -76,6 +76,8 @@ class MedInsuranceConfig(AppConfig):
                     "performed_on",
                     "professional_id",
                     "tried_at",
+                    "card_chosen_by",
+                    "card_chosen_at",
                     "number",
                     "operator",
                     "coverage_id",

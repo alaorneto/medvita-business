@@ -279,12 +279,12 @@ def test_a_card_expired_on_the_day_waits_and_is_issued_once_renewed(scenario):
     assert len(scenario.charges()) == 1
 
 
-def test_a_visit_booked_without_a_card_waits_for_good(scenario):
+def test_a_visit_booked_without_a_card_waits_until_a_card_is_chosen(scenario):
     scenario.priced()
     scenario.visit("cons", coverage=None)
     (guide,) = scenario.guides()
     assert (guide.status, guide.reason) == ("pending", "no_coverage")
-    assert scenario.issue().waiting == 1
+    assert scenario.issue().waiting == 1  # the retry alone cannot fix it: see test_choose_card.py
 
 
 def test_stuck_guides_never_block_a_newer_one(scenario):

@@ -35,6 +35,7 @@ A autorização de cada método está na docstring dele e no resumo de [spec.md]
 | `appointment_guide(*, actor, appointment_id) -> GuideInfo \| None` | A guia de uma consulta: operadora, plano e preço |
 | `pending_count(*, actor) -> int` | Quantas guias esperam a emissão |
 | `issue_guides(*, actor, limit) -> IssueResult` | Tenta de novo as guias pendentes, faz as contas e completa o conselho das emitidas |
+| `choose_card(*, actor, guide_id, coverage_id, expected_revision) -> GuideInfo` | Escolhe a carteirinha do paciente para uma guia pendente e a emite |
 | `discard_guide(*, actor, guide_id, expected_revision) -> GuideInfo` | Descarta uma guia pendente |
 | `update_provider(*, actor, data, expected_revision) -> BookInfo` | O CNPJ, o nome e o CNES da clínica no lote |
 | `professional_codes(*, actor) -> tuple[ProfessionalCodeInfo, ...]` | O CBO-S de cada profissional |

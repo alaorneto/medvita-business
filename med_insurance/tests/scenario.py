@@ -148,6 +148,41 @@ class Scenario:
             )
         return self.coverage
 
+    def other_patient(self, **values: Any) -> tuple[Any, Any]:
+        """Another patient of organization A, with a card of the same health plan."""
+        data = {
+            "insurer_name": "Saúde Boa",
+            "card_number": "0009999999999",
+            "insurer_code": ANS,
+            "plan_name": "Ouro",
+            "holder_name": "João Outro",
+            "is_primary": True,
+        } | values
+        patients = PatientService()
+        with self.clinic.as_user(self.side.reception) as actor:
+            patient = patients.create(actor=actor, data=PatientInput(full_name="João Outro", cpf="52998224725"))
+            card = patients.add_coverage(actor=actor, patient_id=patient.sysid, data=CoverageInput(**data))
+        return patient, card
+
+    def add_card(self, **values: Any) -> Any:
+        """One more card of the patient (the reception's), not primary."""
+        data = {
+            "insurer_name": "Saúde Boa",
+            "card_number": "0005555555555",
+            "insurer_code": ANS,
+            "plan_name": "Ouro",
+            "holder_name": "Maria Paciente",
+            "is_primary": False,
+        } | values
+        with self.clinic.as_user(self.side.reception) as actor:
+            return PatientService().add_coverage(actor=actor, patient_id=self.patient.sysid, data=CoverageInput(**data))
+
+    def choose(self, guide: Any, card: Any, user: Any = None) -> Any:
+        with self.clinic.as_user(user or self.side.finance) as actor:
+            return InsuranceService().choose_card(
+                actor=actor, guide_id=guide.sysid, coverage_id=card.sysid, expected_revision=guide.revision
+            )
+
     def guides(self, status: str = "") -> tuple[Any, ...]:
         with self.as_finance() as actor:
             return InsuranceService().guides(actor=actor, status=status)

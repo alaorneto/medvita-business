@@ -203,6 +203,8 @@ class GuideInfo:
     charge_id: UUID | None
     issued_at: datetime | None
     revision: int
+    card_chosen_by: UUID | None = None
+    card_chosen_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -401,6 +403,8 @@ def guide_info(row: Guide, operators: dict[UUID, str] | None = None) -> GuideInf
         row.charge_id,
         as_utc(row.issued_at) if row.issued_at else None,
         row.revision,
+        row.card_chosen_by,
+        as_utc(row.card_chosen_at) if row.card_chosen_at else None,
     )
 
 
@@ -1137,10 +1141,10 @@ class InsuranceService(ServiceAPI):
             Guide.objects.filter(book=book, status=Guide.Status.PENDING)
             .annotate(stuck=Case(When(reason="", then=Value(0)), default=Value(1)))
             .order_by("stuck", F("tried_at").asc(nulls_first=True), "performed_on", "created_at")
-            .values_list("pk", "appointment_id", "patient_id")[: min(SCAN_MAX, limit * SCAN_FACTOR)]
+            .values_list("pk", "appointment_id", "patient_id", "coverage_id")[: min(SCAN_MAX, limit * SCAN_FACTOR)]
         )
         issued = waiting = unreadable = 0
-        for guide_id, appointment_id, patient_id in list(queue):
+        for guide_id, appointment_id, patient_id, chosen in list(queue):
             if issued >= limit:
                 break
             try:
@@ -1150,7 +1154,8 @@ class InsuranceService(ServiceAPI):
                 unreadable += 1
                 Guide.objects.filter(pk=guide_id).update(tried_at=timezone.now())
                 continue
-            coverage = next((card for card in cards if card.sysid == appointment.coverage_id), None)
+            wanted = chosen or appointment.coverage_id
+            coverage = next((card for card in cards if card.sysid == wanted), None)
             professional = _professional(actor, appointment.professional_id)
             outcome = complete_guide(guide_id, actor=actor, coverage=coverage, professional=professional, views=views)
             if outcome == "issued":
@@ -1160,6 +1165,43 @@ class InsuranceService(ServiceAPI):
         fill_councils(actor, book)
         remaining = Guide.objects.filter(book=book, status=Guide.Status.PENDING).count()
         return IssueResult(issued, waiting, unreadable, remaining)
+
+    @service_method(read_only=False, since="0.4.0")
+    def choose_card(self, *, actor: Any, guide_id: UUID, coverage_id: UUID, expected_revision: int) -> GuideInfo:
+        """Choose the patient's card for a pending guide and issue it (#107): the visit booked without one.
+
+        The appointment keeps the card it was booked by (none, or one since expired); the person who
+        bills picks one of the patient's cards, read as that person, valid on the day of the visit.
+        The guide records the card, who chose it and when (and the audit of the record keeps the
+        change), then goes by ``complete_guide``, the path of the event and of ``issue_guides``: it
+        is issued with its charge, or waits with the new reason.
+        Autorização: alteração no livro; leitura do paciente; alteração no caixa padrão.
+        Erros: NotFound (guia ou paciente ilegível, outra organização); Forbidden; InvalidInput
+        (``coverage_id`` de outro paciente ou vencida no dia); Conflict("stale_revision"),
+        Conflict("not_pending").
+        Efeitos: grava a carteirinha escolhida e tenta emitir a guia e a conta.
+        """
+        from applications.med_patients.service_api import PatientService
+
+        book = _book(actor, write=True)
+        row = _row(actor, Guide, guide_id, "guide_id", write=True, lock=True)
+        _check_revision(row, expected_revision)
+        if row.status != Guide.Status.PENDING:
+            raise Conflict("not_pending")
+        wanted = as_uuid(coverage_id, field="coverage_id")
+        cards = PatientService().coverages(actor=actor, patient_id=row.patient_id)
+        card = next((item for item in cards if item.sysid == wanted and item.patient_id == row.patient_id), None)
+        if card is None:
+            raise InvalidInput({"coverage_id": [gettext("Escolha uma carteirinha deste paciente.")]})
+        if card.valid_until is not None and card.valid_until < row.performed_on:
+            raise InvalidInput({"coverage_id": [gettext("A carteirinha estava vencida no dia da consulta.")]})
+        row.coverage_id = card.sysid
+        row.card_chosen_by = actor.pk
+        row.card_chosen_at = timezone.now()
+        row.save(update_fields={"coverage_id", "card_chosen_by", "card_chosen_at"})
+        professional = _professional(actor, row.professional_id)
+        complete_guide(row.pk, actor=actor, coverage=card, professional=professional, views=_views(book))
+        return guide_info(Guide.objects.select_related("operator").get(pk=row.pk))
 
     @service_method(read_only=False, since="0.4.0")
     def discard_guide(self, *, actor: Any, guide_id: UUID, expected_revision: int) -> GuideInfo:

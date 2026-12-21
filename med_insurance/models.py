@@ -160,6 +160,9 @@ class Guide(OrganizationRecord):
     performed_on = models.DateField()
     professional_id = models.UUIDField(null=True, blank=True)
     tried_at = models.DateTimeField(null=True, blank=True)
+    # Who chose the card of a visit booked without it, or by a wrong one, and when (#107).
+    card_chosen_by = models.UUIDField(null=True, blank=True)
+    card_chosen_at = models.DateTimeField(null=True, blank=True)
     # Filled when issued, from the services of Medvita Core.
     number = models.CharField(max_length=20, blank=True)
     operator = models.ForeignKey(Operator, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
