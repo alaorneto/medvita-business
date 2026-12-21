@@ -10,8 +10,8 @@ from __future__ import annotations
 import pytest
 from django.test import Client
 
-from applications.med_records.service_api import RecordsService
 from applications.med_portal.tests import scenario
+from applications.med_records.service_api import RecordsService
 from skeleton.testing.documents import pdf_engine_double
 from skeleton.testing.jobs import run_pending_jobs
 
