@@ -17,11 +17,10 @@ from applications.med_messages.models import Message
 from applications.med_messages.service_api import MessagesService
 from applications.med_messages.tests.scenario import FakeBackend
 from applications.med_patients.service_api import PatientInput, PatientService
+from applications.med_portal.models import PortalLink
+from applications.med_portal.service_api import PortalService, e164
+from applications.med_portal.tests import scenario
 from skeleton.service_api import InvalidInput
-
-from ..models import PortalLink
-from ..service_api import PortalService, e164
-from . import scenario
 
 PHONE = "(11) 91234-5678"
 E164 = "+5511912345678"
