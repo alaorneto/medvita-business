@@ -64,6 +64,8 @@ O A1 do CNPJ guardado pela Assinatura digital só é usado pelo sistema, em job 
 
 A Pré-consulta envia o link pela Mensagens só quando ela está ativa, pelo serviço que a Mensagens exporta (#176); sem ela, a recepção copia o link ou mostra o QR code. As respostas entram no cadastro e no prontuário só pelo membro que as revisa, pelos serviços do Core (`med_intake/docs/adr.md`).
 
+Os Convênios leem a carteirinha do paciente só pelo `PatientService` do Medvita Core e a copiam na guia emitida; a guia nasce, sem ator, do evento da consulta realizada de convênio e é emitida por quem fatura, que lê a carteirinha da consulta e faz a conta no Financeiro (`med_insurance/docs/adr.md`). A tabela TUSS é global, como a CID-10, e o operador a carrega com `load_insurance_tuss`.
+
 Laudo de exame não é app daqui: a emissão é do prontuário do Medvita Core (alaorneto/medvita-core#356). A Assinatura digital assina o laudo emitido pelo encaixe e pelo evento que o Core publica (#160).
 
 ## Posicionamento no menu lateral (v6)
@@ -74,6 +76,6 @@ No sistema de design **v6** (`DESIGN.md` do Medvita Core, pranchas `E0` e `E2`, 
 |---|---|
 | **Atendimento** | Telemedicina (`med_telehealth`), Pré-consulta (`med_intake`), Recepção (`med_reception`) e Assistente (`med_assistant`), além de apps clínicas que criam registros de atendimento |
 | **Relacionamento** | Mensagens (`med_messages`) e Portal do paciente (`med_portal`). Enquanto o Portal não existir ou não estiver contratado, um grupo de um item se junta ao assunto mais próximo — Mensagens entra em **Atendimento** |
-| **Gestão** | Receita Saúde (`med_health_receipt`), Equipamentos (`med_equipment`), Repasse e rateio (`med_payout`), Pacotes (`med_packages`), Estoque (`med_inventory`), Indicadores (`med_insights`), além de apps fiscais e financeiras |
+| **Gestão** | Receita Saúde (`med_health_receipt`), Equipamentos (`med_equipment`), Repasse e rateio (`med_payout`), Convênios (`med_insurance`), Pacotes (`med_packages`), Estoque (`med_inventory`), Indicadores (`med_insights`), além de apps fiscais e financeiras |
 
 Apps sem entrada própria no trilho (como Assinatura digital, Prescrição e Pagamento online) se plugam nas telas do Core por painéis de extensão, ações e eventos — sempre sem marcador "Business" nem selo de suíte (`docs/extension-points.md`). Planos, suítes e add-ons ficam em **Configurações › Plano e aplicativos**.
