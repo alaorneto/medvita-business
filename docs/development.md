@@ -108,11 +108,30 @@ Todos a partir da raiz, com o virtualenv e as variáveis carregados.
 | Testes de uma app | `python -m pytest med_<nome>/tests -q` |
 | Suíte inteira | `python -m pytest -q -n auto --dist loadfile` |
 | Uma das partes do CI (#202) | `python -m pytest -q -n auto --dist loadfile $(python tools/test_shard.py 1 3)` |
+| Orçamento das telas (#142) | `python -m pytest tests/test_page_budget.py -q -s`, sozinho e sem `-n` (veja abaixo) |
 | Lint | `ruff check .` e `ruff format --check .` |
 | Diagnóstico de um pacote | `python -m skeleton.system.packages doctor med_<nome> --git-ref HEAD` (só enxerga o que está commitado; sem `--git-ref`, reprova o `.gitattributes` da app, que é `export-ignore`) |
 | Conteúdo de um `.skapp` | `python tools/check_package.py <arquivo>.skapp med_<nome>`: reprova arquivo de desenvolvimento, do repositório ou de outra app, e pacote sem `LICENSE` |
 
 O `build` do pacote precisa de um sistema de arquivos POSIX (`os.O_NOFOLLOW`); no Windows, ele roda só no CI ou no WSL.
+
+## Orçamento das telas
+
+O núcleo exige que toda página responda em `SKELETON_REQUEST_BUDGET_MS` (300 ms por padrão) no servidor. `tests/test_page_budget.py` mede as telas das apps daqui contra esse orçamento, no molde do teste de mesmo nome do Medvita Core:
+
+- cada app é medida numa clínica só dela, montada pelo cenário dos testes dela (`med_<app>/tests/scenario.py`), com as poucas linhas a mais que fazem as listas e as fichas mostrarem algo, sempre pelos serviços públicos;
+- cada pessoa da organização A (recepção, médica, financeiro e administração) abre toda rota da app que só recebe a organização (início, configurações, passo de implantação) e as páginas com id que o cenário criou, e segue os links: o que cai numa app daqui é medido e seguido; uma ficha do Medvita Core (uma rota com id: a cobrança com o painel da Receita Saúde, o paciente com as mensagens, o atendimento com a sala da teleconsulta) alcançada de uma página daqui é medida, e dela só se seguem os links para as apps daqui. O início e as configurações das apps do Medvita Core, que o menu liga de toda página, ficam com o teste de lá. O Portal do paciente é percorrido também como o paciente que aceitou o convite;
+- cada rota é pedida uma vez para aquecer e depois três vezes; a mediana tem de caber no orçamento, e uma rota acima dele é medida de novo antes de contar;
+- a rede fica fechada durante a medição (`outbound_double` do núcleo): uma tela que chama um provedor reprova; uma tela que responde com erro do servidor também, salvo se estiver em `KNOWN_ERRORS` com a issue que a corrige (hoje `med_reception:setup`, #221);
+- um percurso que não alcança o mínimo de rotas de uma app (`MIN_ROUTES`) reprova, em vez de passar vazio; e uma app nova sem entrada no teste também.
+
+O tempo só se mede com a máquina livre: com `-n` o teste é pulado, o arquivo fica fora dos `testpaths` e das partes do `tools/test_shard.py`, e roda sozinho:
+
+```bash
+python -m pytest tests/test_page_budget.py -q -s
+```
+
+Com `-s`, ele mostra por app as páginas acima de 80 % do orçamento. Uma rota acima do orçamento hoje só passa se estiver em `KNOWN_OVER`, com a issue que a corrige; a lista só diminui. Uma app nova entra no teste (`PREPARE` e `MIN_ROUTES`) na issue que a cria. Numa máquina de desenvolvimento lenta, confirme uma página acima do orçamento rodando de novo antes de tratá-la como lenta.
 
 ## O que o CI roda
 
@@ -121,7 +140,7 @@ O `build` do pacote precisa de um sistema de arquivos POSIX (`os.O_NOFOLLOW`); n
 | Job | O que faz |
 |---|---|
 | `lint` | `ruff check .` e `ruff format --check .` |
-| `test` (Python 3.12 e 3.14) | PostgreSQL 16 descartável, o núcleo pelos wheels da release, o Medvita Core pelo checkout da tag em `var/medvita-core`, os wheels de `python_dependencies` das apps (`tools/app_wheels.py`), os bancos por worker, `tools/system_checks.py`, `makemigrations --check` e a suíte com `pytest -n 4`, em três partes por versão do Python (`tools/test_shard.py` reparte os arquivos por tamanho e confere com `--check 3` que nenhum fica fora) |
+| `test` (Python 3.12 e 3.14) | PostgreSQL 16 descartável, o núcleo pelos wheels da release, o Medvita Core pelo checkout da tag em `var/medvita-core`, os wheels de `python_dependencies` das apps (`tools/app_wheels.py`), os bancos por worker, `tools/system_checks.py`, `makemigrations --check` e a suíte com `pytest -n 4`, em três partes por versão do Python (`tools/test_shard.py` reparte os arquivos por tamanho e confere com `--check 3` que nenhum fica fora). Depois da parte 2 do Python 3.14, o orçamento das telas (`tests/test_page_budget.py`), sozinho e sem `-n` |
 | `packages` | Para cada app daqui e a de referência, a partir da árvore commitada: `doctor`, `build` com uma chave descartável do job e os wheels de `python_dependencies` conferidos pelo SHA-256, `tools/check_package.py`, `validate`, `inspect` e `extract` |
 | `CI` | O agregador que o ruleset da `main` exige: falha se qualquer job acima falhar |
 
@@ -132,4 +151,5 @@ O CI nunca chama serviço externo real: as integrações usam um dublê do backe
 1. Crie `med_<nome>/` no formato da app de referência (`tests/apps/med_business_example/`): `manifest.json` com `app_id` `io.medvita.<nome>`, `publisher` `katua-tech` e as apps de que ela depende em `dependencies`; `LICENSE`; `.gitattributes` com `export-ignore` para os arquivos de desenvolvimento; `AGENTS.md`; `docs/spec.md` (com `## Contract` e `## Acceptance`), `docs/adr.md` e, com `service_api`, `docs/service-api.md`.
 2. Acrescente o manifesto em `[[versioning.files]]` de `.github/dev-workflow.toml`, no epic da app: todas andam num só trem de versão.
 3. Siga o checklist de [pontos de extensão](extension-points.md#checklist-de-uma-app-nova) e acrescente a linha da app em [conformidade](compliance.md).
-4. `tools/devenv.py`, os testes e o job `packages` passam a incluí-la sozinhos.
+4. Acrescente a app ao [orçamento das telas](#orçamento-das-telas): a montagem dela em `PREPARE` (o cenário dos testes dela e o mínimo de dados que faz as telas mostrarem algo) e o mínimo de rotas em `MIN_ROUTES`. Sem isso o teste reprova.
+5. `tools/devenv.py`, os testes e o job `packages` passam a incluí-la sozinhos.
