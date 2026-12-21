@@ -1,0 +1,95 @@
+# NFS-e
+
+A NFS-e nacional de cada pagamento do consultório (CNPJ), do pagamento no caixa à nota autorizada pelo emissor nacional. As decisões de desenho e de canal estão em [adr.md](adr.md); o contrato do serviço em [service-api.md](service-api.md).
+
+## Contract
+
+**Dependências.** Financeiro (pagamento, conta, caixa e dados fiscais), Agenda médica (o fuso do consultório), Pacientes (registries) e Assinatura digital (o A1 da clínica). Todas pelo `service_api`.
+
+**Tabelas.**
+
+- `NfseBook`: contêiner, um por organização.
+- `Emitter`: o cadastro do consultório como emitente, um por livro.
+- `PaymentNotice`: pagamento avisado pelo financeiro.
+- `Invoice`: a nota, com o retrato dos dados fiscais, a DPS assinada e a NFS-e autorizada.
+- As três últimas derivam do livro. O tomador e os XML estão em `personal_fields`.
+
+**Acesso.**
+
+- **Livro.** O passo "NFS-e" do assistente de configuração cria o livro e dá leitura e alteração aos grupos escolhidos; vem marcado o do perfil Financeiro, que o manifesto alcança pela tabela do livro.
+- **Ler uma nota.** Pede o livro e, além dele, ler o caixa do pagamento.
+- **Alterar.** Cadastrar o emitente pede alteração no livro (a tela fica em Configurações › NFS-e, do administrador). Conferir pagamentos pede alteração no livro; enviar, descartar ou pedir de novo o cancelamento pede também escrever o caixa da nota.
+
+**Cadastro do emitente (#11).**
+
+- CNPJ, inscrição municipal (quando o município tem), código IBGE do município e o regime: Simples Nacional (não optante, MEI ou ME/EPP, com o regime de apuração e a alíquota do Simples) e o regime especial.
+- O serviço: código de tributação nacional (padrão `040101`, medicina), código municipal, NBS (`123012200`), alíquota do ISS só quando o município não a calcula, e a discriminação padrão.
+- O IBS e a CBS: CST (`200`), classificação tributária (`200029`) e o indicador da operação (`030101`, serviço prestado sobre a pessoa).
+- A série da DPS, o próximo número (só lido), o ambiente (produção restrita ou produção), o modo ("Com revisão" ou "Automático"), a data de início e o A1 do cofre da Assinatura digital, por referência.
+- O modo automático confere os pagamentos de hora em hora como quem o ligou e envia as notas sem revisão.
+
+**Elegibilidade (#12).**
+
+- **Aviso.** O consumidor de `med_finance.payment_registered` guarda um aviso por pagamento.
+- **Conferência.** "Conferir pagamentos" (`review_payments`) lê os dados fiscais de cada aviso como o ator e cria a nota: "em revisão", ou "enviando" no modo automático. Quando não cria, registra o motivo em código:
+
+  | Código | Quando |
+  |---|---|
+  | `emission_off` | Sem cadastro ou com a emissão desligada |
+  | `payment_reversed` | O pagamento foi estornado |
+  | `issuer_not_cnpj` | O caixa emite pelo profissional (CPF): o documento é o Receita Saúde |
+  | `issuer_other_cnpj` | O CNPJ do consultório não é o do cadastro |
+  | `before_start` | O pagamento é anterior à data de início |
+  | `no_amount` | O pagamento não tem valor |
+
+- **Tomador.** Com CPF ou CNPJ válido, a nota leva o tomador; sem documento válido, sai sem ele.
+- **Caixa de outro.** Um pagamento de caixa que o ator não lê fica para quem o lê.
+- **Painel.** O painel "NFS-e" na página da conta (`med_finance.charge_panels`) mostra a situação da nota de cada pagamento.
+
+**Emissão (#13, ADR 1).**
+
+- **DPS.** Montada no leiaute nacional v1.02, já na forma canônica, e assinada em XMLDSig RSA-SHA1 pelo A1 da clínica (`SignatureService.sign_digests`, só do sistema). O número é reservado uma vez; a DPS assinada fica guardada e é a mesma em toda nova tentativa.
+- **Envio.** Um job envia a DPS ao emissor nacional com o A1 como certificado de cliente (`tls_identity`). Falha de rede ou do emissor é tentada de novo pelo núcleo; uma DPS já recebida (`E0014`) é recuperada pelo `Id`.
+- **Recusa.** Fica com o código do emissor; município fora do emissor nacional (`E0039`) vira `municipality_not_adhered`, com a explicação na tela. Corrigido o cadastro, "Enviar de novo" monta e assina outra DPS com o mesmo número.
+- **DANFSe.** A página da nota autorizada mostra os campos da NT 008 e o link da consulta pública, para imprimir ou salvar em PDF.
+
+**IBS e CBS (#15).** O grupo `IBSCBS` sai pela competência da nota: a partir de 01/10/2026 para quem não é do Simples, de 01/01/2027 para o Simples. O emitente informa só a classificação; o emissor calcula os valores.
+
+**Estorno (#14).** O consumidor de `med_finance.payment_reversed` age conforme o estado:
+
+- aviso não conferido: fica sem nota;
+- nota em revisão, recusada, ou na fila sem DPS assinada: vira "descartada";
+- nota na fila com DPS assinada: espera a resposta do emissor e é cancelada quando sai;
+- nota emitida: vira "cancelando" e um job registra o evento de cancelamento (`e101101`, motivo 9, "Pagamento estornado no caixa"). A recusa do evento fica com o código ("cancelamento recusado") e pode ser pedida de novo.
+
+A substituição de nota fica fora desta versão. O evento repetido não muda nada.
+
+**Relatório (#16).** Por mês da emissão, no fuso do consultório: a contagem e o total das notas emitidas e das canceladas, e um ZIP com o XML autorizado de cada nota e o `totais.csv`. O arquivo se chama `nfse-<CNPJ>-<ano>-<mês>.zip`, nunca com o nome de uma pessoa.
+
+**Retenção e titular.** A guarda de retenção veta anonimizar o paciente que tem NFS-e emitida ou cancelada ainda no prazo fiscal: 5 anos contados do primeiro dia do ano seguinte ao do pagamento (CTN, art. 173). O relatório do titular lista o número e a situação de cada nota.
+
+**Situações.**
+
+| Situação | Segue para |
+|---|---|
+| Em revisão | Enviando, Descartada |
+| Enviando | Emitida, Recusada, Descartada |
+| Recusada | Enviando, Descartada |
+| Emitida | Cancelando |
+| Cancelando | Cancelada, Cancelamento recusado |
+| Cancelamento recusado | Cancelando |
+
+Nada é apagado fisicamente.
+
+## Acceptance
+
+- A app ativa sobre o financeiro, a agenda, os pacientes e a Assinatura digital, e o assistente de configuração cria o livro.
+- O cadastro do emitente confere cada campo e o A1; a alteração usa revisão (CAS).
+- Uma segunda nota para o mesmo pagamento é recusada pelo banco.
+- **Quem lê.** Quem não lê o livro, ou é de outra organização, não lê nenhuma nota; quem lê o livro só vê as notas dos caixas que lê.
+- **Conferência.** Pagamento do CNPJ do cadastro vira nota; de caixa que emite pelo profissional, de outro CNPJ ou antes do início, fica sem nota com o motivo.
+- **Emissão.** A DPS segue o XSD oficial v1.02 e a assinatura confere com o certificado; a nota emitida guarda a chave e o número; uma resposta perdida é recuperada sem segunda nota.
+- **Recusa.** Município fora do emissor nacional é explicado; a nota pode ser enviada de novo ou descartada.
+- **Estorno.** Em revisão, descarta; emitida, cancela no emissor; enviando, cancela assim que sai; cancelamento recusado pode ser pedido de novo.
+- **Relatório.** Os totais do mês batem com as notas, e o ZIP traz o XML de cada uma.
+- **Credencial.** Ninguém além do sistema alcança o A1 para o TLS ou a assinatura SHA-1.

@@ -1,0 +1,102 @@
+{
+  "app_config": "applications.med_nfse.apps.MedNfseConfig",
+  "app_id": "io.medvita.nfse",
+  "app_label": "med_nfse",
+  "compatibility": {
+    "django": ">=6.1,<6.2",
+    "python": ">=3.12,<3.15",
+    "skeleton": ">=0.35.0,<0.36.0"
+  },
+  "conflicts": {},
+  "dependencies": {
+    "io.medvita.finance": ">=0.24.0,<0.25.0",
+    "io.medvita.patients": ">=0.24.0,<0.25.0",
+    "io.medvita.scheduling": ">=0.24.0,<0.25.0",
+    "io.medvita.signature": ">=0.3.0,<1.0.0"
+  },
+  "description": "NFS-e nacional de cada pagamento do consultório (CNPJ): conferência do pagamento, envio da DPS assinada ao emissor nacional, DANFSe, cancelamento no estorno e o relatório do mês para a contabilidade.",
+  "files": [],
+  "kind": "app",
+  "lifecycle": {
+    "backup": true,
+    "data_retention": "retain",
+    "maintenance": true
+  },
+  "manifest_version": 2,
+  "migrations": {
+    "from_versions": ">=0.0.0",
+    "labels": [
+      "med_nfse"
+    ],
+    "leaves": [
+      "0002_record_infrastructure"
+    ]
+  },
+  "name": "NFS-e",
+  "package_name": "med_nfse",
+  "publisher": "katua-tech",
+  "python_dependencies": [],
+  "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_finance.finance",
+        "table_permissions": [
+          {
+            "table_key": "med_nfse.nfsebook",
+            "actions": [
+              "read",
+              "update"
+            ]
+          }
+        ]
+      }
+    ],
+    "administration": {
+      "configuration_sections": [],
+      "screens": [
+        {
+          "id": "settings",
+          "kind": "custom",
+          "label": "NFS-e",
+          "order": 21,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_nfse:settings"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
+    },
+    "configuration_fields": [],
+    "default_enabled": false,
+    "documentation_root": "docs",
+    "model_ui": [],
+    "navigation": [
+      {
+        "action": "read",
+        "label": "NFS-e",
+        "subject": "Gestão",
+        "table_key": "med_nfse.nfsebook",
+        "url_name": "med_nfse:home"
+      }
+    ],
+    "outbound_hosts": [
+      "sefin.nfse.gov.br",
+      "sefin.producaorestrita.nfse.gov.br"
+    ],
+    "service_api": {
+      "classes": [
+        "NfseService"
+      ],
+      "module": "applications.med_nfse.service_api"
+    },
+    "urls": "applications.med_nfse.urls"
+  },
+  "version": "0.3.0"
+}

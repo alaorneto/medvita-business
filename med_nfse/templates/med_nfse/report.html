@@ -1,0 +1,8 @@
+{% extends "skeleton/web/base.html" %}{% load i18n med_nfse_format %}{% block title %}{% translate "Relatório do mês" %} · {% translate "NFS-e" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "NFS-e" %}</p><h1>{% translate "Relatório do mês" %}</h1><p class="page-description">{% translate "As notas emitidas no mês, para a contabilidade: o arquivo traz o XML de cada nota e o CSV com os totais." %}</p></div></div>
+{% with section="report" %}{% include "med_nfse/_nav.html" %}{% endwith %}
+<form method="get" class="filter-bar"><div class="field"><label for="id_month">{% translate "Mês" %}</label><input id="id_month" name="month" type="month" value="{{ month }}"></div><div class="filter-actions"><button type="submit" class="btn btn-secondary">{% translate "Ver" %}</button></div></form>
+<dl class="stats mb-6"><div><dt>{% translate "Notas emitidas" %}</dt><dd>{{ report.issued }}</dd></div><div><dt>{% translate "Valor emitido" %}</dt><dd>{{ report.issued_total|reais }}</dd></div><div><dt>{% translate "Notas canceladas" %}</dt><dd>{{ report.cancelled }}</dd></div><div><dt>{% translate "Valor cancelado" %}</dt><dd>{{ report.cancelled_total|reais }}</dd></div></dl>
+<p><a class="btn btn-secondary" href="{% url 'med_nfse:report' organization_id %}?month={{ month }}&amp;download=zip">{% translate "Baixar o arquivo do mês" %}</a></p>
+{% endblock %}

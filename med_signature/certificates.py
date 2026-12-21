@@ -233,23 +233,27 @@ def split_pem(text: str) -> tuple[str, ...]:
     return tuple(block.strip() + "\n" + marker + "\n" for block in text.split(marker) if block.strip())
 
 
-def sign_raw(private_key_pem: str, digest: bytes) -> str:
-    """The RAW signature (Base64) of a SHA-256 digest by the A1's RSA key: PKCS#1 v1.5, as the PSCs do."""
+# The digests an A1 signs (#9): SHA-256, and SHA-1 for the XMLDSig RSA-SHA1 of the national NFS-e.
+HASHES = {"sha256": hashes.SHA256, "sha1": hashes.SHA1}
+
+
+def sign_raw(private_key_pem: str, digest: bytes, algorithm: str = "sha256") -> str:
+    """The RAW signature (Base64) of a digest by the A1's RSA key: PKCS#1 v1.5, as the PSCs do."""
     key = serialization.load_pem_private_key(private_key_pem.encode("ascii"), password=None)
     if not isinstance(key, rsa.RSAPrivateKey):
         raise CertificateError("not_rsa")
-    signature = key.sign(digest, padding.PKCS1v15(), Prehashed(hashes.SHA256()))
+    signature = key.sign(digest, padding.PKCS1v15(), Prehashed(HASHES[algorithm]()))
     return base64.b64encode(signature).decode("ascii")
 
 
-def verify_raw(certificate_pem: str, digest: bytes, signature_b64: str) -> bool:
+def verify_raw(certificate_pem: str, digest: bytes, signature_b64: str, algorithm: str = "sha256") -> bool:
     """Whether ``signature_b64`` is the RAW RSA signature of ``digest`` by the certificate's key."""
     certificate = load_pem(certificate_pem)
     key = certificate.public_key()
     if not isinstance(key, rsa.RSAPublicKey):
         return False
     try:
-        key.verify(base64.b64decode(signature_b64), digest, padding.PKCS1v15(), Prehashed(hashes.SHA256()))
+        key.verify(base64.b64decode(signature_b64), digest, padding.PKCS1v15(), Prehashed(HASHES[algorithm]()))
     except (InvalidSignature, ValueError):
         return False
     return True

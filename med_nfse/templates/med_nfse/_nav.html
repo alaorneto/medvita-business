@@ -1,0 +1,4 @@
+{% load i18n %}<nav class="link-tabs" aria-label="{% translate "NFS-e" %}">
+<a href="{% url 'med_nfse:home' organization_id %}"{% if section == "home" %} aria-current="page"{% endif %}>{% translate "Notas" %}</a>
+<a href="{% url 'med_nfse:report' organization_id %}"{% if section == "report" %} aria-current="page"{% endif %}>{% translate "Relatório do mês" %}</a>
+</nav>

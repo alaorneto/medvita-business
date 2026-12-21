@@ -61,6 +61,8 @@ EXPIRY_NOTICE = timedelta(days=30)
 _KEY = re.compile(r"^[A-Za-z0-9:._-]{1,200}$")
 _PURPOSE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_.:-]{1,90}$")
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
+# SHA-1 only for the A1 (#9): the XMLDSig of the national NFS-e is RSA-SHA1 (its ``docs/adr.md``).
+_DIGESTS = {"sha256": _DIGEST, "sha1": re.compile(r"^[0-9a-f]{40}$")}
 
 __all__ = [
     "A1_APPS",
@@ -71,6 +73,7 @@ __all__ = [
     "RecordSigning",
     "SignatureService",
     "SignedDigest",
+    "TlsIdentity",
     "VaultInfo",
 ]
 
@@ -129,6 +132,21 @@ class SignedDigest:
 
     digest: str
     signature: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class TlsIdentity:
+    """The A1's chain (PEM, the certificate first) and its key (PEM), for mutual TLS (#9).
+
+    Only for a job of an app of ``A1_APPS``, to hand to ``OutboundService(client_certificate=...)``
+    in memory: never stored, logged or put in an event; its ``repr`` hides the key.
+    """
+
+    certificate_chain_pem: str
+    private_key_pem: str
+
+    def __repr__(self) -> str:
+        return "TlsIdentity(certificate_chain_pem=..., private_key_pem=<hidden>)"
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,12 +374,13 @@ def _return_path(value: object) -> str:
     return value
 
 
-def _digests(values: object) -> tuple[str, ...]:
+def _digests(values: object, algorithm: str = "sha256") -> tuple[str, ...]:
     if not isinstance(values, tuple) or not 1 <= len(values) <= MAX_DIGESTS:
         raise InvalidInput({"digests": [gettext("Informe de 1 a 50 resumos SHA-256.")]})
+    pattern = _DIGESTS[algorithm]
     result = []
     for value in values:
-        if not isinstance(value, str) or not _DIGEST.match(value):
+        if not isinstance(value, str) or not pattern.match(value):
             raise InvalidInput({"digests": [gettext("Cada resumo é um SHA-256 em hexadecimal minúsculo.")]})
         result.append(value)
     return tuple(result)
@@ -898,8 +917,12 @@ class SignatureService(ServiceAPI):
         digests: tuple[str, ...],
         purpose: str,
         idempotency_key: str,
+        algorithm: str = "sha256",
     ) -> tuple[SignedDigest, ...]:
         """Sign SHA-256 digests (1 to 50) with a certificate of the vault: the RAW signature of each one.
+
+        ``algorithm="sha1"`` (desde 0.4.0, #9) assina resumos SHA-1, só com o A1 e só para o
+        sistema numa app de ``A1_APPS``: a XMLDSig RSA-SHA1 da NFS-e nacional.
 
         ``purpose`` names what is signed, as ``<app>.<kind>`` (``med_records.encounter``); it goes to
         the audit and to the PSC's screen, never a patient's data. Call it from a job: the PSC is
@@ -914,7 +937,11 @@ class SignatureService(ServiceAPI):
         Efeitos: uma ``SignatureUse`` por resumo e o consumo do medidor ``med_signature.signature``.
         A mesma chave com os mesmos resumos devolve as mesmas assinaturas, sem nova chamada.
         """
-        values = _digests(digests)
+        if algorithm not in _DIGESTS:
+            raise InvalidInput({"algorithm": [gettext("Use sha256 ou sha1.")]})
+        if algorithm != "sha256" and actor is not None:
+            raise Forbidden()
+        values = _digests(digests, algorithm)
         key = _key(idempotency_key)
         if not isinstance(purpose, str) or not _PURPOSE.match(purpose):
             raise InvalidInput({"purpose": [gettext("Use a finalidade como <app>.<tipo>.")]})
@@ -944,14 +971,14 @@ class SignatureService(ServiceAPI):
             if not secret or isinstance(secret, str):
                 raise Conflict("certificate_inactive")
             pem = secret.reveal()
-            signatures = [certificates.sign_raw(pem, bytes.fromhex(value)) for value in values]
+            signatures = [certificates.sign_raw(pem, bytes.fromhex(value), algorithm) for value in values]
         else:
             authorization = _live_authorization(row, now)
             if authorization is None or not authorization.access_token:
                 raise Conflict("authorization_required")
             signatures = _sign_at_psc(row, authorization, values, purpose)
         for value, signature in zip(values, signatures, strict=True):
-            if not certificates.verify_raw(row.certificate_pem, bytes.fromhex(value), signature):
+            if not certificates.verify_raw(row.certificate_pem, bytes.fromhex(value), signature, algorithm):
                 raise Unavailable()
         _record_usage(actor, f"{row.sysid}:{key}", len(values))
         for position, (value, signature) in enumerate(zip(values, signatures, strict=True)):
@@ -969,6 +996,31 @@ class SignatureService(ServiceAPI):
                 signature=signature,
             ).save()
         return tuple(SignedDigest(value, signature) for value, signature in zip(values, signatures, strict=True))
+
+    @service_method(read_only=True, since="0.4.0", allow_system=True)
+    def tls_identity(self, *, actor: Any, certificate_id: UUID) -> TlsIdentity:
+        """The clinic's A1 for mutual TLS with a government service (#9): the chain and the key.
+
+        For the job of an app of ``A1_APPS`` that calls ``OutboundService`` with a client
+        certificate (the national NFS-e issuer); the caller keeps it only in memory, for the call.
+        Autorização: só o sistema (``actor=None``) numa app de ``A1_APPS``.
+        Erros: NotFound para certificado que não é o A1 do cofre; Forbidden para uma pessoa ou
+        outra app; Conflict ``certificate_inactive``, ``certificate_expired`` ou
+        ``certificate_not_yet_valid``.
+        Efeitos: nenhum gravado; a chave nunca vai a log, evento ou erro.
+        """
+        if actor is not None or calling_app() not in A1_APPS:
+            raise Forbidden()
+        identifier = as_uuid(certificate_id, field="certificate_id")
+        vault = _vault(None)
+        row = Certificate.objects.filter(pk=identifier, vault=vault).first()
+        if row is None or row.kind != Certificate.Kind.COMPANY:
+            raise NotFound()
+        _usable(row, _now())
+        secret = row.private_key
+        if not secret or isinstance(secret, str):
+            raise Conflict("certificate_inactive")
+        return TlsIdentity(row.certificate_pem + row.chain_pem, secret.reveal())
 
     @service_method(read_only=False, since="0.1.0")
     def sign_document(

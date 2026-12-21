@@ -185,6 +185,68 @@ def test_digests_are_one_to_fifty_lowercase_sha256(keyed, a1_apps, digests):
         )
 
 
+def test_the_a1_signs_sha1_digests_only_for_the_system(keyed, a1_apps):
+    """#9: the XMLDSig RSA-SHA1 of the national NFS-e signs SHA-1 digests, never for a person."""
+    info = register_a1(keyed)
+    digest = hashlib.sha1(b"infDPS").hexdigest()  # noqa: S324 - the layout's XMLDSig
+    with keyed.as_system() as system:
+        signed = SignatureService().sign_digests(
+            actor=system,
+            certificate_id=info.sysid,
+            digests=(digest,),
+            purpose="med_nfse.dps",
+            idempotency_key="s1",
+            algorithm="sha1",
+        )
+        pem = Certificate.objects.get(pk=info.sysid).certificate_pem
+        assert certificates.verify_raw(pem, bytes.fromhex(digest), signed[0].signature, "sha1")
+        assert not certificates.verify_raw(pem, bytes.fromhex(digest), signed[0].signature)
+        with pytest.raises(InvalidInput):
+            SignatureService().sign_digests(
+                actor=system,
+                certificate_id=info.sysid,
+                digests=DIGESTS,
+                purpose="med_nfse.dps",
+                idempotency_key="s2",
+                algorithm="sha1",
+            )
+        with pytest.raises(InvalidInput):
+            SignatureService().sign_digests(
+                actor=system,
+                certificate_id=info.sysid,
+                digests=(digest,),
+                purpose="med_nfse.dps",
+                idempotency_key="s3",
+                algorithm="md5",
+            )
+    with keyed.as_user(keyed.a.admin) as admin, pytest.raises(Forbidden):
+        SignatureService().sign_digests(
+            actor=admin,
+            certificate_id=info.sysid,
+            digests=(digest,),
+            purpose="med_nfse.dps",
+            idempotency_key="s4",
+            algorithm="sha1",
+        )
+
+
+def test_the_tls_identity_is_the_a1_chain_and_key_only_for_the_system_of_an_authorized_app(keyed, a1_apps):
+    info = register_a1(keyed)
+    with keyed.as_system() as system:
+        identity = SignatureService().tls_identity(actor=system, certificate_id=info.sysid)
+        row = Certificate.objects.get(pk=info.sysid)
+    assert identity.certificate_chain_pem.startswith(row.certificate_pem)
+    assert "PRIVATE KEY" in identity.private_key_pem and "PRIVATE" not in repr(identity)
+    with keyed.as_user(keyed.a.admin) as admin, pytest.raises(Forbidden):
+        SignatureService().tls_identity(actor=admin, certificate_id=info.sysid)
+
+
+def test_the_tls_identity_is_refused_to_an_app_outside_the_list(keyed):
+    info = register_a1(keyed)
+    with keyed.as_system() as system, pytest.raises(Forbidden):
+        SignatureService().tls_identity(actor=system, certificate_id=info.sysid)
+
+
 # ---------------------------------------------------------------- the professional's account at the PSC
 
 

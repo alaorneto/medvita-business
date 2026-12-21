@@ -1,0 +1,6 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "NFS-e" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "NFS-e" %}</h1></div></div>
+{% include "skeleton/web/components/empty-state.html" with message=_("A NFS-e ainda não foi configurada nesta organização, ou você não tem acesso a ela.") hint=_("A configuração cria o livro das notas; depois, o cadastro do emitente fica em Configurações › NFS-e.") icon="billing"|concept_icon %}
+<p><a class="btn btn-secondary" href="{% url 'med_nfse:setup' organization_id %}">{% translate "Configurar a NFS-e" %}</a></p>
+{% endblock %}

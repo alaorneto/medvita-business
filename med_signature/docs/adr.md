@@ -112,6 +112,7 @@ Pesquisa de 14/12/2026, nas fontes oficiais citadas. "Não confirmado" marca o q
 - **O que nunca é guardado nem devolvido:** o arquivo `.pfx` e a senha. Nenhuma tela, API ou exportação devolve a chave.
 - **Uso:** só no job da app dona, pelo `service_api` do cofre, com auditoria de cada assinatura (quem pediu, certificado, hash, finalidade). A chave decifrada vive só na memória do job.
 - **Validade:** certificado vencido ou revogado é recusado. O cofre avisa 30 dias antes do vencimento.
+- **O que a NFS-e pede (epic #9):** o leiaute nacional assina a DPS em XMLDSig **RSA-SHA1** e o emissor exige TLS mútuo com o mesmo A1. Por isso o A1, e só ele, assina também resumos SHA-1 (`sign_digests(algorithm="sha1")`) e entrega a cadeia e a chave em memória (`tls_identity`) ao certificado de cliente do núcleo (alaorneto/skeleton#1450). As duas coisas são só do sistema, numa app de `A1_APPS`, e o `repr` da identidade esconde a chave.
 
 ### Formato
 
