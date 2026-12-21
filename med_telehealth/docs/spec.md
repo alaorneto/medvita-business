@@ -54,6 +54,7 @@ A teleconsulta conforme a Resolução CFM 2.314/2022 (#17), no grupo **Atendimen
 - "Enviar ao paciente" manda o PDF (o assinado com ICP-Brasil, quando há):
   - a receita pela Prescrição;
   - os outros por um link de 30 dias desta app.
+- O documento emitido na teleconsulta diz no fim do texto, dentro do selo, "Documento emitido por telemedicina (Resolução CFM nº 2.314/2022)." (art. 13, #216). Isso vale para o documento do atendimento da sala, ou para o emitido enquanto a sala aberta recebe entradas, e só quando quem emite é o profissional da agenda. Quem põe a linha é a nota de documento do Prontuário (`register_document_note`, alaorneto/medvita-core#445). A receita da Prescrição também recebe a linha.
 
 **O portal (#133).**
 
@@ -67,11 +68,13 @@ A teleconsulta conforme a Resolução CFM 2.314/2022 (#17), no grupo **Atendimen
 - o job `med_telehealth.send_links`;
 - as ações da consulta "Entrar na teleconsulta" e "Sala da teleconsulta";
 - o quadro do portal;
-- o tipo de seção, a finalidade de consentimento, o domínio de situação `med_telehealth.room` e o passo do assistente.
+- o tipo de seção, a finalidade de consentimento, o domínio de situação `med_telehealth.room` e o passo do assistente;
+- a nota de documento `med_telehealth.issued_remotely`.
 
 ## Acceptance
 
 - Consulta marcada como teleconsulta tem sala; presencial não.
+- O documento emitido pelo profissional na teleconsulta traz a linha de telemedicina; o emitido depois da janela ou numa consulta presencial, não.
 - Link vencido, revogado ou de sala fechada recebe a página neutra ou "indisponível".
 - O paciente só entra depois de aceitar o termo naquela teleconsulta; o aceite fica na sala, no consentimento e no prontuário.
 - Só o profissional da agenda entra como responsável pela sala.

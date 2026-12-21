@@ -48,6 +48,8 @@ SECTION_TYPE = "med_telehealth.teleconsultation"
 SECRET_NAME = "jitsi_app_secret"  # noqa: S105 - the name of the app secret, not its value
 # The room opens this long before the appointment and takes entries this long after its end.
 EARLY = timedelta(minutes=15)
+# The line the records add to a document issued in a teleconsultation (CFM 2.314/2022, art. 13; #216).
+DOCUMENT_NOTE = gettext_lazy("Documento emitido por telemedicina (Resolução CFM nº 2.314/2022).")
 LATE = timedelta(minutes=60)
 # The professional's entry link lives this long: it only takes them to the room.
 ENTRY_MINUTES = 5
@@ -284,6 +286,36 @@ def _is_professional(actor: Any, row: Room) -> bool:
     except NotFound:
         return False
     return schedule.professional_id == mine.sysid
+
+
+def from_teleconsultation(
+    actor: Any, *, patient_id: object, encounter_id: object = None, issued_at: datetime | None = None
+) -> bool:
+    """Whether the actor issues a patient's document in a teleconsultation of theirs (#216).
+
+    The document is of the room's encounter, or is issued while the open room takes entries; in both
+    cases by the professional of the room's schedule. Without the teleconsultation set up (or read),
+    it is not.
+    """
+    try:
+        telehealth = _telehealth(actor)
+        patient = as_uuid(patient_id, field="patient_id")
+    except (NotFound, Forbidden, InvalidInput):
+        return False
+    rows = Room.objects.filter(telehealth=telehealth, patient_id=patient)
+    encounter = as_uuid(encounter_id, field="encounter_id") if encounter_id else None
+    moment = issued_at or timezone.now()
+    # A room takes entries from EARLY before its start to LATE after its end: its start is near the moment.
+    candidates = list(rows.filter(starts_at__lte=moment + EARLY, starts_at__gte=moment - timedelta(days=1)))
+    if encounter is not None:
+        candidates += list(rows.filter(encounter_id=encounter))
+    for row in candidates:
+        opens, closes = window(row.starts_at, row.ends_at)
+        of_room = encounter is not None and row.encounter_id == encounter
+        during = row.status == Room.Status.OPEN and opens <= moment <= closes
+        if (of_room or during) and _is_professional(actor, row):
+            return True
+    return False
 
 
 def _open_now(row: Room, now: datetime) -> None:

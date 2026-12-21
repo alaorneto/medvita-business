@@ -9,9 +9,9 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.27.0,<0.28.0",
-    "io.medvita.patients": ">=0.27.0,<0.28.0",
-    "io.medvita.scheduling": ">=0.27.0,<0.28.0"
+    "io.medvita.finance": ">=0.28.0,<0.29.0",
+    "io.medvita.patients": ">=0.28.0,<0.29.0",
+    "io.medvita.scheduling": ">=0.28.0,<0.29.0"
   },
   "description": "Recibo do Receita Saúde de cada consulta paga por pessoa física: conferência do pagamento, lote para o Carnê-Leão Web, registro da emissão e do cancelamento.",
   "files": [],

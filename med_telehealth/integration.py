@@ -274,6 +274,15 @@ def contributions() -> tuple[Any, ...]:
     )
 
 
+def document_note(*, actor: Any, patient_id: Any, kind: str, encounter_id: Any, issued_at: Any) -> str | None:
+    """The records' line on a document issued in a teleconsultation (CFM 2.314/2022, art. 13; #216)."""
+    from .service_api import DOCUMENT_NOTE, from_teleconsultation
+
+    if from_teleconsultation(actor, patient_id=patient_id, encounter_id=encounter_id, issued_at=issued_at):
+        return str(DOCUMENT_NOTE)
+    return None
+
+
 def setup_done(*, actor: Any) -> bool:
     from .service_api import TelehealthService
 
@@ -288,7 +297,12 @@ def register_all() -> None:
         register_consent_purpose,
         register_setup_step,
     )
-    from applications.med_records.service_api import SectionField, SectionType, register_section_type
+    from applications.med_records.service_api import (
+        SectionField,
+        SectionType,
+        register_document_note,
+        register_section_type,
+    )
     from skeleton.events.registry import register_consumer
     from skeleton.jobs.periodic import register_periodic
     from skeleton.jobs.registry import JobType, register_job_type
@@ -338,6 +352,7 @@ def register_all() -> None:
             ),
         )
     )
+    register_document_note(f"{APP_LABEL}.issued_remotely", document_note)
     register_setup_step(
         SetupStep("med_telehealth.rooms", gettext("Telemedicina"), "med_telehealth:setup", setup_done, 64)
     )

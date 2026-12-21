@@ -9,9 +9,9 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.27.0,<0.28.0",
-    "io.medvita.records": ">=0.27.0,<0.28.0",
-    "io.medvita.scheduling": ">=0.27.0,<0.28.0"
+    "io.medvita.patients": ">=0.28.0,<0.29.0",
+    "io.medvita.records": ">=0.28.0,<0.29.0",
+    "io.medvita.scheduling": ">=0.28.0,<0.29.0"
   },
   "description": "Formulários de pré-consulta da clínica, respondidos pelo paciente antes da consulta e revisados pela equipe antes de entrar no cadastro e no prontuário.",
   "files": [],
