@@ -14,6 +14,7 @@ from django.db.models import Q
 from django.utils.translation import gettext_lazy
 
 from skeleton.common.models import OrganizationRecord, SealableMixin, SecuredRecord
+from skeleton.service_api.app_secrets import AppSecretField
 
 from . import codes
 
@@ -201,3 +202,104 @@ class VaccineRecord(SealableMixin, OrganizationRecord):
             models.Index(fields=("organization", "status"), name="med_interop_record_status"),
         ]
         ordering = ("-applied_at", "sysid")
+
+
+class LabSource(OrganizationRecord):
+    """A laboratory that sends results to the clinic (#42): its key in the calls and its secret.
+
+    The secret signs each call (HMAC-SHA256) and is shown once, when made or rotated; it is
+    encrypted with the apps' keyring and never read back. A source turned off is refused.
+    """
+
+    book = models.ForeignKey(InteropBook, on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=120)
+    key = models.CharField(max_length=20)
+    secret = AppSecretField(blank=True, default="")
+    active = models.BooleanField(default=True)
+    rotated_at = models.DateTimeField(null=True, blank=True)
+    immutable_fields = ("book_id", "key")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "key"), condition=Q(deleted_at__isnull=True), name="med_interop_source_key"
+            ),
+        ]
+        ordering = ("name", "sysid")
+
+
+class LabOrderIndex(OrganizationRecord):
+    """An issued lab order of the Prontuário, from ``lab_order_issued``: the code a laboratory sends back.
+
+    Only references (the order, its chart and its patient) and the order's code: never a marker.
+    """
+
+    book = models.ForeignKey(InteropBook, on_delete=models.PROTECT, related_name="+")
+    order_id = models.UUIDField()
+    code = models.CharField(max_length=40)
+    chart_id = models.UUIDField()
+    patient_id = models.UUIDField()
+    immutable_fields = ("book_id", "order_id", "code", "chart_id", "patient_id")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "order_id"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_interop_order_index",
+            ),
+        ]
+        indexes = [models.Index(fields=("organization", "code"), name="med_interop_order_code")]
+        ordering = ("code", "sysid")
+
+
+class ReceivedResult(OrganizationRecord):
+    """A laboratory's result as received (#42), waiting for a person who writes the chart to confirm it.
+
+    The CPF, the birth date and the name the laboratory sent identify the person until the result
+    is confirmed, discarded or expired; then they, the values and the PDF are erased and the row
+    keeps only its references (never a physical delete). Health data: shown only to who may read it.
+    """
+
+    class Status(models.TextChoices):
+        REVIEW = "review", gettext_lazy("Revisar")
+        READY = "ready", gettext_lazy("Pronto para lançar")
+        CONFIRMED = "confirmed", gettext_lazy("Lançado")
+        DISMISSED = "dismissed", gettext_lazy("Descartado")
+        EXPIRED = "expired", gettext_lazy("Expirado")
+
+    book = models.ForeignKey(InteropBook, on_delete=models.PROTECT, related_name="+")
+    source = models.ForeignKey(LabSource, on_delete=models.PROTECT, related_name="+")
+    delivery_id = models.UUIDField()
+    received_at = models.DateTimeField()
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.REVIEW)
+    # Codes of what the system could not be certain of (``inbound.reasons``), comma separated.
+    reasons = models.CharField(max_length=120, blank=True)
+    cpf = models.CharField(max_length=11, blank=True)
+    birth_date = models.DateField(null=True, blank=True)
+    patient_name = models.CharField(max_length=160, blank=True)
+    patient_id = models.UUIDField(null=True, blank=True)
+    linked_by = models.UUIDField(null=True, blank=True)
+    order_code = models.CharField(max_length=40, blank=True)
+    order_id = models.UUIDField(null=True, blank=True)
+    chart_id = models.UUIDField(null=True, blank=True)
+    collected_on = models.DateField(null=True, blank=True)
+    results = models.JSONField(default=list, blank=True)
+    pdf = models.BinaryField(blank=True, default=b"")
+    attachment_id = models.UUIDField(null=True, blank=True)
+    result_set_id = models.UUIDField(null=True, blank=True)
+    decided_by = models.UUIDField(null=True, blank=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    erased_at = models.DateTimeField(null=True, blank=True)
+    immutable_fields = ("book_id", "source_id", "delivery_id", "received_at", "order_code")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "delivery_id"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_interop_one_result_per_delivery",
+            ),
+        ]
+        indexes = [models.Index(fields=("organization", "status"), name="med_interop_received_status")]
+        ordering = ("-received_at", "sysid")

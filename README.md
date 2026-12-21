@@ -6,7 +6,7 @@ Medvita Business é o pacote da suíte Medvita que reúne tudo o que vai além d
 
 ## Apps planejadas
 
-Receita Saúde, Mensagens, Assinatura digital, Prescrição, Pré-consulta, Pagamento online, Portal do paciente (a entrada por convite, #45), NFS-e, Equipamentos, Repasse e rateio, Pacotes, Estoque, Recepção, Indicadores, Telemedicina e Interoperabilidade (o envio das vacinas aplicadas à RNDS, #40) já existem; as demais nascem no epic de cada uma (veja as issues `epic`). A tabela segue a ordem do roteiro em `docs/roadmap.md`: fase 1 (consultório) até Portal do paciente, fase 2 (clínica) até Indicadores, fase 3 (ampliação) no fim.
+Receita Saúde, Mensagens, Assinatura digital, Prescrição, Pré-consulta, Pagamento online, Portal do paciente (a entrada por convite, #45), NFS-e, Equipamentos, Repasse e rateio, Pacotes, Estoque, Recepção, Indicadores, Telemedicina e Interoperabilidade (o envio das vacinas aplicadas à RNDS, #40; a exportação do prontuário em FHIR, #41; os resultados de exame recebidos dos laboratórios, #42) já existem; as demais nascem no epic de cada uma (veja as issues `epic`). A tabela segue a ordem do roteiro em `docs/roadmap.md`: fase 1 (consultório) até Portal do paciente, fase 2 (clínica) até Indicadores, fase 3 (ampliação) no fim.
 
 | Pacote e label | `app_id` | Nome exibido | Para quê |
 |---|---|---|---|

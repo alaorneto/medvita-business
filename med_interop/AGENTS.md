@@ -6,9 +6,9 @@ Regras do repositório: [`../AGENTS.md`](../AGENTS.md), e por ele as do núcleo 
 
 O registro de cada dose de vacina aplicada na clínica e o envio do RIA-R (Registro de Imunobiológico Administrado na Rotina) à RNDS, como pede a Portaria GM/MS 5.663/2024: a configuração do estabelecimento (CNES, identificador do solicitante, ambiente e o A1 do cofre da Assinatura digital), o cadastro de vacinas com os códigos das tabelas da RNDS, a aba "Vacinas" da página do paciente, a situação do envio e a correção (`relatesTo replaces`).
 
-Exporta também o prontuário do paciente em FHIR R4 (`Bundle` `collection`, ADR 2), para a portabilidade: só o que o ator lê, sem rascunhos, com a exportação na trilha.
+Exporta também o prontuário do paciente em FHIR R4 (`Bundle` `collection`, ADR 2), para a portabilidade: só o que o ator lê, sem rascunhos, com a exportação na trilha. Recebe resultados de exame dos laboratórios (ADR 3) pelo webhook de entrada do núcleo, assinados com o segredo de cada laboratório, e os deixa em "Resultados recebidos" até uma pessoa que escreve o prontuário lançar.
 
-**Não faz:** outros registros da RNDS (REL, RAC, Sumário de Alta), consulta do histórico do cidadão, o PDF na exportação e a baixa do lote no Estoque (ADR 1).
+**Não faz:** outros registros da RNDS (REL, RAC, Sumário de Alta), consulta do histórico do cidadão, o PDF na exportação, HL7 v2 e a baixa do lote no Estoque (ADR 1).
 
 ## Tabelas
 
@@ -24,7 +24,8 @@ Exporta também o prontuário do paciente em FHIR R4 (`Bundle` `collection`, ADR
 4. Da RNDS só se guarda o id do documento e o código da recusa (`EHR-ERRxxx`), nunca o texto, que pode ecoar um CPF ou um CNS.
 5. Nenhum CPF, CNS ou dado da dose em evento, log, erro, URL ou nome de arquivo; o que falta para enviar é uma lista de códigos.
 6. A exportação FHIR só lê pelos serviços do Medvita Core, como o ator, e nunca é guardada: é gerada no POST e entregue; o nome do arquivo é o `sysid` do prontuário.
-7. O CI nunca chama a RNDS: os testes usam o dublê de `backends.override` e o `outbound_double` do núcleo.
+7. O sistema nunca grava um resultado recebido no prontuário: o job só guarda e casa; lançar é da pessoa, pelo `RecordsService`, como ela. O corpo, os cabeçalhos e o segredo de um laboratório nunca vão para log, erro ou URL; o segredo só aparece na resposta que o cria ou troca.
+8. O CI nunca chama a RNDS: os testes usam o dublê de `backends.override` e o `outbound_double` do núcleo.
 
 ## Testes e especificação
 

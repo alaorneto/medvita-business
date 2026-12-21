@@ -23,7 +23,8 @@ from applications.med_patients.service_api import PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 
 from . import codes, forms
-from .integration import STATUS_DOMAIN, TAB_CODE
+from .inbound import WEBHOOK_CODE
+from .integration import RECEIVED_DOMAIN, SOURCE_DOMAIN, STATUS_DOMAIN, TAB_CODE
 from .service_api import InteropService
 
 TABS = (
@@ -536,6 +537,334 @@ def export_chart(request: HttpRequest, organization_id: UUID, chart_id: UUID) ->
     response["Cache-Control"] = "no-store"
     response["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+# ------------------------------------------------------------------- lab results received (#42)
+
+RESULT_TABS = (
+    ("waiting", gettext("A conferir")),
+    ("decided", gettext("Decididos")),
+)
+REASON_TEXTS = {
+    "patient_unknown": gettext("O CPF e a data de nascimento não acharam um paciente só no cadastro."),
+    "order_unknown": gettext("O pedido citado pelo laboratório não foi achado entre os pedidos emitidos."),
+    "order_other_patient": gettext("O pedido citado pelo laboratório é de outro paciente: ele não é usado."),
+}
+PROBLEM_TEXTS = {
+    "unknown_marker": gettext("Nenhum marcador do arquivo tem este LOINC."),
+    "unit_differs": gettext("O marcador com este LOINC tem outra unidade."),
+    "many_markers": gettext("Mais de um marcador tem este LOINC e esta unidade."),
+}
+RESULT_CONFLICTS = {
+    "not_waiting": gettext("Este resultado já foi decidido."),
+    "patient_unknown": gettext("Vincule o resultado a um paciente antes de lançar."),
+    "already_linked": gettext("O resultado já foi vinculado a um paciente."),
+    "stale_revision": gettext("O resultado mudou desde que a página abriu. Atualize a página e tente de novo."),
+    "source_exists": gettext("Já há um laboratório com este nome."),
+}
+
+
+def _result_conflict(error: Conflict) -> str:
+    return RESULT_CONFLICTS.get(error.code, conflict_text(error))
+
+
+@require_GET
+@clinic_page()
+def results(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Resultados recebidos: what the laboratories sent and the person may read, waiting or decided."""
+    service = _service()
+    try:
+        service.book(actor=request.user)
+    except NotFound:
+        return render(request, "med_interop/empty.html", {"organization_id": organization_id})
+    tab = request.GET.get("tab", "waiting")
+    if tab not in dict(RESULT_TABS):
+        tab = "waiting"
+    rows = service.received_results(actor=request.user, waiting=tab == "waiting")
+    names = {}
+    known = tuple({row.patient_id for row in rows if row.patient_id is not None})
+    if known:
+        names = {
+            item.sysid: item.display_name for item in PatientService().summaries(actor=request.user, patient_ids=known)
+        }
+    return render(
+        request,
+        "med_interop/results.html",
+        {
+            "organization_id": organization_id,
+            "tab": tab,
+            "tabs": RESULT_TABS,
+            "rows": [
+                {
+                    "result": row,
+                    "patient": names.get(row.patient_id, "") if row.patient_id else "",
+                    "reasons": [REASON_TEXTS[code] for code in row.reasons if code in REASON_TEXTS],
+                }
+                for row in rows
+            ],
+            "status_domain": RECEIVED_DOMAIN,
+            "section": "results",
+        },
+    )
+
+
+def _chart_choice(request: HttpRequest) -> UUID | None:
+    try:
+        return UUID(request.POST.get("chart") or request.GET.get("chart") or "")
+    except ValueError:
+        return None
+
+
+def _marker_choices(request: HttpRequest, count: int) -> tuple[tuple[int, str], ...]:
+    found = []
+    for index in range(count):
+        value = request.POST.get(f"marker_{index}", "")
+        if value == "skip":
+            found.append((index, ""))
+        elif value:
+            found.append((index, value))
+    return tuple(found)
+
+
+@clinic_page()
+def result(request: HttpRequest, organization_id: UUID, result_id: UUID) -> HttpResponse:
+    """Conferir o resultado: the patient, the order and the marker of each value; the POST confirms it."""
+    service = _service()
+    try:
+        review = service.received_result(actor=request.user, result_id=result_id, chart_id=_chart_choice(request))
+    except NotFound:
+        raise Http404 from None
+    except InvalidInput:
+        review = service.received_result(actor=request.user, result_id=result_id)
+    form = forms.ConfirmResultForm(request.POST or None)
+    chosen = {line.index: line.marker_ref for line in review.lines}
+    status = 200
+    if request.method == "POST":
+        status = 400
+        picked = _marker_choices(request, len(review.lines))
+        chosen.update({index: ref or "skip" for index, ref in picked})
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    service.confirm_received_result(
+                        actor=request.user,
+                        result_id=result_id,
+                        markers=picked,
+                        chart_id=_chart_choice(request),
+                        expected_revision=form.cleaned_data["expected_revision"],
+                    )
+            except NotFound:
+                raise Http404 from None
+            except Forbidden:
+                form.add_error(None, gettext("Só quem escreve o prontuário do paciente lança o resultado."))
+            except InvalidInput as error:
+                form.add_error(None, _errors(error))
+            except Conflict as error:
+                form.add_error(None, _result_conflict(error))
+            else:
+                messages.success(request, gettext("Resultado lançado no prontuário."))
+                return redirect("med_interop:results", organization_id)
+    patient = None
+    if review.result.patient_id is not None:
+        try:
+            patient = PatientService().get(actor=request.user, patient_id=review.result.patient_id)
+        except (NotFound, Forbidden):
+            patient = None
+    lines = [
+        {
+            "index": line.index,
+            "loinc": line.loinc,
+            "name": line.name,
+            "value": line.value,
+            "unit": line.unit,
+            "value_text": line.value_text,
+            "chosen": chosen.get(line.index, ""),
+            "problem_text": PROBLEM_TEXTS.get(line.problem, ""),
+        }
+        for line in review.lines
+    ]
+    return render(
+        request,
+        "med_interop/result.html",
+        {
+            "organization_id": organization_id,
+            "review": review,
+            "patient": patient,
+            "lines": lines,
+            "markers": review.markers,
+            "reasons": [REASON_TEXTS[code] for code in review.result.reasons if code in REASON_TEXTS],
+            "form": form,
+            "link_form": forms.LinkResultForm(),
+            "status_domain": RECEIVED_DOMAIN,
+        },
+        status=status,
+    )
+
+
+@require_GET
+@clinic_page()
+def result_pdf(request: HttpRequest, organization_id: UUID, result_id: UUID) -> HttpResponse:
+    """The laboratory's PDF of a waiting result, authorized on every request and never cached."""
+    try:
+        content = _service().received_pdf(actor=request.user, result_id=result_id)
+    except NotFound:
+        raise Http404 from None
+    response = HttpResponse(content, content_type="application/pdf")
+    response["Content-Disposition"] = 'inline; filename="laudo.pdf"'
+    response["Cache-Control"] = "no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@require_POST
+@clinic_page()
+def result_link(request: HttpRequest, organization_id: UUID, result_id: UUID) -> HttpResponse:
+    """Tie a result whose patient was not recognized to the patient whose code the person typed."""
+    form = forms.LinkResultForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, gettext("Informe o código do paciente, P e números."))
+        return redirect("med_interop:result", organization_id, result_id)
+    found = PatientService().search(actor=request.user, query=form.cleaned_data["patient_code"], page_size=2).items
+    if len(found) != 1:
+        messages.error(request, gettext("Nenhum paciente com este código."))
+        return redirect("med_interop:result", organization_id, result_id)
+    try:
+        with transaction.atomic():
+            _service().link_received_result(
+                actor=request.user,
+                result_id=result_id,
+                patient_id=found[0].sysid,
+                expected_revision=_revision(request),
+            )
+    except NotFound:
+        raise Http404 from None
+    except Forbidden:
+        messages.error(request, gettext("Só quem altera a Interoperabilidade vincula o resultado."))
+    except InvalidInput as error:
+        messages.error(request, _errors(error))
+    except Conflict as error:
+        messages.error(request, _result_conflict(error))
+    else:
+        messages.success(request, gettext("Resultado vinculado ao paciente."))
+    return redirect("med_interop:result", organization_id, result_id)
+
+
+@require_POST
+@clinic_page()
+def result_dismiss(request: HttpRequest, organization_id: UUID, result_id: UUID) -> HttpResponse:
+    """Discard a result that is not of this clinic: its data is erased and nothing goes to the chart."""
+    try:
+        with transaction.atomic():
+            _service().dismiss_received_result(
+                actor=request.user, result_id=result_id, expected_revision=_revision(request)
+            )
+    except NotFound:
+        raise Http404 from None
+    except Forbidden:
+        messages.error(request, gettext("Só quem altera a Interoperabilidade descarta o resultado."))
+        return redirect("med_interop:result", organization_id, result_id)
+    except (InvalidInput, Conflict) as error:
+        messages.error(request, _result_conflict(error) if isinstance(error, Conflict) else _errors(error))
+        return redirect("med_interop:result", organization_id, result_id)
+    messages.success(request, gettext("Resultado descartado."))
+    return redirect("med_interop:results", organization_id)
+
+
+def _labs_page(
+    request: HttpRequest, organization_id: UUID, *, form: Any, secret: Any = None, status: int = 200
+) -> HttpResponse:
+    sources = _service().lab_sources(actor=request.user)
+    hook = f"/hooks/{organization_id}/med_interop/{WEBHOOK_CODE}/"
+    response = render(
+        request,
+        "med_interop/labs.html",
+        {
+            "organization_id": organization_id,
+            "sources": sources,
+            "secret": secret,
+            "form": form,
+            "token": str(uuid.uuid4()),
+            "hook_url": request.build_absolute_uri(hook),
+            "source_domain": SOURCE_DOMAIN,
+        },
+        status=status,
+    )
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+def _source_admin(request: HttpRequest) -> None:
+    from skeleton.service_api.access import AccessService
+
+    if "access.manage" not in AccessService().capabilities(actor=request.user):
+        raise Http404
+
+
+@clinic_page()
+def labs(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Configurações › Interoperabilidade › Laboratórios: who sends results, and a new one (its secret shown once)."""
+    _source_admin(request)
+    form = forms.LabSourceForm(request.POST or None)
+    try:
+        if request.method == "POST":
+            if form.is_valid():
+                try:
+                    with transaction.atomic():
+                        made = _service().add_lab_source(
+                            actor=request.user, name=form.cleaned_data["name"], idempotency_key=_token(request)
+                        )
+                except InvalidInput as error:
+                    _apply_errors(form, error, {})
+                except Conflict as error:
+                    form.add_error(None, _result_conflict(error))
+                else:
+                    return _labs_page(
+                        request, organization_id, form=forms.LabSourceForm(), secret=made if made.secret else None
+                    )
+            return _labs_page(request, organization_id, form=form, status=400)
+        return _labs_page(request, organization_id, form=form)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+
+
+@require_POST
+@clinic_page()
+def lab_rotate(request: HttpRequest, organization_id: UUID, source_id: UUID) -> HttpResponse:
+    """A new secret for the laboratory, shown once in this answer."""
+    _source_admin(request)
+    try:
+        with transaction.atomic():
+            made = _service().rotate_lab_secret(
+                actor=request.user, source_id=source_id, expected_revision=_revision(request)
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except (InvalidInput, Conflict):
+        messages.error(request, RESULT_CONFLICTS["stale_revision"])
+        return redirect("med_interop:labs", organization_id)
+    return _labs_page(request, organization_id, form=forms.LabSourceForm(), secret=made)
+
+
+@require_POST
+@clinic_page()
+def lab_active(request: HttpRequest, organization_id: UUID, source_id: UUID) -> HttpResponse:
+    """Turn the laboratory off (its calls are refused) or on again."""
+    _source_admin(request)
+    try:
+        with transaction.atomic():
+            _service().set_lab_source_active(
+                actor=request.user,
+                source_id=source_id,
+                active=request.POST.get("active") == "1",
+                expected_revision=_revision(request),
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except (InvalidInput, Conflict):
+        messages.error(request, RESULT_CONFLICTS["stale_revision"])
+    else:
+        messages.success(request, gettext("Laboratório atualizado."))
+    return redirect("med_interop:labs", organization_id)
 
 
 # ------------------------------------------------------------------------------------ setup

@@ -14,7 +14,7 @@
     "io.medvita.scheduling": ">=0.28.0,<0.29.0",
     "io.medvita.signature": ">=0.3.0,<1.0.0"
   },
-  "description": "Registro de cada dose de vacina aplicada na clínica e envio do RIA-R à RNDS, com o certificado A1 do cofre da Assinatura digital, a situação e o identificador devolvido.",
+  "description": "Registro de cada dose de vacina aplicada na clínica e envio do RIA-R à RNDS, com o certificado A1 do cofre da Assinatura digital, a situação e o identificador devolvido; exportação do prontuário em FHIR e resultados de exame recebidos dos laboratórios.",
   "files": [],
   "kind": "app",
   "lifecycle": {
@@ -29,7 +29,7 @@
       "med_interop"
     ],
     "leaves": [
-      "0002_record_infrastructure"
+      "0004_record_infrastructure"
     ]
   },
   "name": "Interoperabilidade",
@@ -75,6 +75,16 @@
           "scope": "organization",
           "section_id": "settings",
           "url_name": "med_interop:settings"
+        },
+        {
+          "id": "labs",
+          "kind": "custom",
+          "label": "Laboratórios",
+          "order": 23,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_interop:labs"
         }
       ],
       "sections": [
@@ -87,6 +97,12 @@
     },
     "configuration_fields": [],
     "default_enabled": false,
+    "inbound_webhooks": [
+      {
+        "code": "lab_results",
+        "label": "Resultados de exame dos laboratórios"
+      }
+    ],
     "documentation_root": "docs",
     "model_ui": [],
     "navigation": [

@@ -14,6 +14,8 @@ from django.utils.translation import gettext, gettext_lazy
 
 APP_LABEL = "med_interop"
 STATUS_DOMAIN = "med_interop.record"
+RECEIVED_DOMAIN = "med_interop.received"
+SOURCE_DOMAIN = "med_interop.lab_source"
 TAB_CODE = "med_interop.vaccines"
 
 
@@ -96,6 +98,38 @@ def register_jobs() -> None:
             queue="default",
         )
     )
+    register_lab_results()
+
+
+def register_lab_results() -> None:
+    """#42: the webhook of the laboratories, its job, the order index and the daily retention."""
+    from datetime import timedelta
+
+    from skeleton.events.registry import register_consumer
+    from skeleton.jobs.periodic import register_periodic
+    from skeleton.jobs.registry import JobType, register_job_type
+    from skeleton.service_api.inbound_webhooks import register_inbound_webhook
+
+    from . import inbound
+
+    register_job_type(
+        JobType(
+            code=inbound.RECEIVE_JOB,
+            handler=inbound.receive_job,
+            payload_schema={"delivery_id": "uuid"},
+            run_as="system",
+            owner_app=APP_LABEL,
+            queue="default",
+        )
+    )
+    register_job_type(
+        JobType(code=inbound.EXPIRE_JOB, handler=inbound.expire_job, run_as="system", owner_app=APP_LABEL)
+    )
+    register_periodic(inbound.EXPIRE_JOB, inbound.EXPIRE_JOB, every=timedelta(hours=24))
+    register_inbound_webhook(f"{APP_LABEL}.{inbound.WEBHOOK_CODE}", inbound.LabVerifier(), inbound.RECEIVE_JOB)
+    register_consumer(
+        inbound.ORDER_EVENT, "med_interop.on_lab_order_issued", inbound.on_lab_order_issued, owner_app=APP_LABEL
+    )
 
 
 def register_all() -> None:
@@ -114,6 +148,20 @@ def register_all() -> None:
             "refused": (gettext_lazy("Recusado"), "danger"),
             "replaced": (gettext_lazy("Substituído"), "neutral"),
         },
+    )
+    register_status(
+        RECEIVED_DOMAIN,
+        {
+            "review": (gettext_lazy("Revisar"), "warning"),
+            "ready": (gettext_lazy("Pronto para lançar"), "brand"),
+            "confirmed": (gettext_lazy("Lançado"), "success"),
+            "dismissed": (gettext_lazy("Descartado"), "neutral"),
+            "expired": (gettext_lazy("Expirado"), "neutral"),
+        },
+    )
+    register_status(
+        SOURCE_DOMAIN,
+        {"active": (gettext_lazy("Ligado"), "success"), "inactive": (gettext_lazy("Desligado"), "neutral")},
     )
     register_patient_data_provider("med_interop.vaccines", patient_data)
     register_setup_step(

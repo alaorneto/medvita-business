@@ -20,6 +20,16 @@
 | `register_dose(*, actor, patient_id, professional_id, vaccine_id, lot, applied_at, dose, route, site, expiry, strategy, group, maternal, leprosy_contact, idempotency_key) -> RecordInfo` | Registra a dose e, completa, enfileira o envio |
 | `send(*, actor, record_id, expected_revision) -> RecordInfo` | Envia de novo uma dose a enviar, recusada ou perdida há um dia |
 | `export_chart(*, actor, chart_id) -> ChartExport` | O prontuário em FHIR R4 (`Bundle` `collection`), para a portabilidade; vai para a trilha (`export`) |
+| `lab_sources(*, actor) -> tuple[LabSourceInfo, ...]` | Os laboratórios que enviam resultados, sem o segredo; alteração do livro e `access.manage` |
+| `add_lab_source(*, actor, name, idempotency_key) -> LabSecret` | Cadastra o laboratório com um segredo novo, mostrado só nesta resposta |
+| `rotate_lab_secret(*, actor, source_id, expected_revision) -> LabSecret` | Troca o segredo; o anterior deixa de valer |
+| `set_lab_source_active(*, actor, source_id, active, expected_revision) -> LabSourceInfo` | Desliga ou religa o laboratório |
+| `received_results(*, actor, waiting=True, limit=100) -> tuple[ReceivedResultInfo, ...]` | Os resultados recebidos que o ator lê (ADR 3), a conferir ou decididos |
+| `received_result(*, actor, result_id, chart_id=None) -> ReceivedReview` | Um resultado com o prontuário e o marcador certo de cada valor |
+| `received_pdf(*, actor, result_id) -> bytes` | O PDF do laboratório, de um resultado a conferir |
+| `link_received_result(*, actor, result_id, patient_id, expected_revision) -> ReceivedResultInfo` | Vincula um resultado de paciente não reconhecido; alteração do livro e leitura do paciente |
+| `confirm_received_result(*, actor, result_id, markers, chart_id=None, expected_revision) -> ReceivedResultInfo` | Lança no prontuário, como o ator: PDF, rascunho, resultados e confirmação; idempotente |
+| `dismiss_received_result(*, actor, result_id, expected_revision) -> ReceivedResultInfo` | Descarta o resultado e apaga o que veio do laboratório |
 | `correct(*, actor, record_id, expected_revision, professional_id, vaccine_id, lot, applied_at, dose, route, site, ..., idempotency_key) -> RecordInfo` | Corrige uma dose enviada com um RIA-R que a substitui |
 
 ## DTOs
@@ -31,17 +41,24 @@
 
 - `ChartExport(chart_id, filename, content, resource_count)`: o JSON do `Bundle` e o nome do download (o `sysid` do prontuário). Dado de saúde: só para o ator que pediu, nunca guardado nem registrado.
 
+- `LabSourceInfo(sysid, name, key, active, rotated_at, revision)` e `LabSecret(source, secret)`: o segredo só na resposta que o cria ou troca, e vazio quando a mesma chave se repete.
+- `ReceivedResultInfo(sysid, source_name, received_at, status, reasons, patient_id, patient_name, birth_date, order_code, chart_id, collected_on, has_pdf, result_count, result_set_id, revision)`: dado de saúde; o CPF nunca sai da app.
+- `ReceivedReview(result, chart_id, charts, lines, markers, writable)`, com `ChartChoice(sysid, archive_name)`, `ReceivedLine(index, loinc, name, value, unit, value_text, marker_ref, problem)` e `MarkerChoice(ref, name, unit)`; `problem` é `unknown_marker`, `unit_differs` ou `many_markers`.
+
 ## Erros
 
-- `Conflict`: `stale_revision`, `invalid_transition`, `already_set_up`, `settings_exist`, `certificate_unusable`, `production_unavailable`, `vaccine_exists`, `not_sent`, `no_rnds_id`, `correction_pending`.
+- `Conflict`: `stale_revision`, `invalid_transition`, `already_set_up`, `settings_exist`, `certificate_unusable`, `production_unavailable`, `vaccine_exists`, `not_sent`, `no_rnds_id`, `correction_pending`, `source_exists`, `not_waiting`, `patient_unknown`, `already_linked`.
 - `InvalidInput` com o nome do campo, nunca com o valor.
 
 ## Job, eventos e encaixes
 
 - Job `med_interop.send` (sistema), com `{"record_id": "uuid"}`, idempotente pelo `sysid` e pela tentativa.
+- Job `med_interop.receive_lab_result` (sistema), com `{"delivery_id": "uuid"}`, do webhook de entrada `med_interop.lab_results`: um resultado por entrega.
+- Job periódico `med_interop.expire_lab_results` (diário): expira e apaga o que ninguém decidiu em 30 dias.
+- Consome `med_records.lab_order_issued` (`med_interop.on_lab_order_issued`) para o índice dos pedidos.
 - Não publica eventos nem oferece registries.
-- Encaixes que usa: aba `med_patients.tabs`, `register_patient_data_provider`, `register_setup_step`, `register_status("med_interop.record", ...)`.
+- Encaixes que usa: aba `med_patients.tabs`, `register_patient_data_provider`, `register_setup_step`, `register_status("med_interop.record", ...)`, `register_status("med_interop.received", ...)`, `register_status("med_interop.lab_source", ...)`, `register_inbound_webhook`.
 
 ## Histórico de versões
 
-- 0.4.0: primeira versão (#40), com o envio do RIA-R à RNDS na homologação, a correção (`correct`) e as situações `pending`, `sending`, `sent`, `refused` e `replaced`; a exportação do prontuário em FHIR (`export_chart`, #41).
+- 0.4.0: primeira versão (#40), com o envio do RIA-R à RNDS na homologação, a correção (`correct`) e as situações `pending`, `sending`, `sent`, `refused` e `replaced`; a exportação do prontuário em FHIR (`export_chart`, #41); os resultados de exame recebidos dos laboratórios (`lab_sources` a `dismiss_received_result`, #42).

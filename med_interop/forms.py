@@ -124,3 +124,27 @@ class DoseForm(forms.Form):
 
 def contact_value(value: bool | None) -> str:
     return {True: "yes", False: "no"}.get(value, "") if value is not None else ""
+
+
+class LabSourceForm(forms.Form):
+    """A laboratory that will send results (#42); its key and secret are made by the service."""
+
+    name = forms.CharField(label=gettext_lazy("Nome do laboratório"), max_length=120)
+
+
+class ConfirmResultForm(forms.Form):
+    """The confirmation of a received result; the marker of each value goes in ``marker_<n>``."""
+
+    expected_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+
+
+class LinkResultForm(forms.Form):
+    patient_code = forms.RegexField(
+        label=gettext_lazy("Código do paciente"),
+        regex=r"^[Pp][0-9]{1,12}$",
+        max_length=13,
+        help_text=gettext_lazy("Como aparece no cadastro, por exemplo P00000123."),
+    )
+
+    def clean_patient_code(self) -> str:
+        return self.cleaned_data["patient_code"].upper()

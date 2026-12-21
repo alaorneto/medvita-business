@@ -14,6 +14,7 @@ log, an error or a URL. A refusal keeps the RNDS's code, never its text.
 from __future__ import annotations
 
 import re
+import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -36,7 +37,7 @@ from skeleton.service_api import (
 )
 
 from . import codes, jobs, services
-from .models import InteropBook, RndsSettings, Vaccine, VaccineRecord
+from .models import InteropBook, LabOrderIndex, LabSource, ReceivedResult, RndsSettings, Vaccine, VaccineRecord
 
 APP_LABEL = "med_interop"
 BOOK_TABLE = "med_interop.interopbook"
@@ -47,8 +48,15 @@ LIST_LIMIT = 100
 
 __all__ = [
     "BookInfo",
+    "ChartChoice",
     "ChartExport",
     "InteropService",
+    "LabSecret",
+    "LabSourceInfo",
+    "MarkerChoice",
+    "ReceivedLine",
+    "ReceivedResultInfo",
+    "ReceivedReview",
     "RecordInfo",
     "SettingsInfo",
     "VaccineInfo",
@@ -138,6 +146,91 @@ class ChartExport:
     filename: str
     content: bytes
     resource_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class LabSourceInfo:
+    """A laboratory that sends results (#42): its name, its key in the calls and whether it is on; never the secret."""
+
+    sysid: UUID
+    name: str
+    key: str
+    active: bool
+    rotated_at: datetime | None
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class LabSecret:
+    """The secret of a laboratory, in the answer that made or rotated it and never again."""
+
+    source: LabSourceInfo
+    secret: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReceivedResultInfo:
+    """A result a laboratory sent (#42): health data, for who reads it (``received_results``).
+
+    ``patient_name`` and ``birth_date`` are what the laboratory sent, kept until the result is
+    decided; the CPF never leaves the app. ``reasons`` are why it waits for review
+    (``patient_unknown``, ``order_unknown``, ``order_other_patient``).
+    """
+
+    sysid: UUID
+    source_name: str
+    received_at: datetime
+    status: str
+    reasons: tuple[str, ...]
+    patient_id: UUID | None
+    patient_name: str
+    birth_date: date | None
+    order_code: str
+    chart_id: UUID | None
+    collected_on: date | None
+    has_pdf: bool
+    result_count: int
+    result_set_id: UUID | None
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class ReceivedLine:
+    """One value of a received result and the marker of the chart's archive it certainly goes to."""
+
+    index: int
+    loinc: str
+    name: str
+    value: str
+    unit: str
+    value_text: str
+    marker_ref: str
+    problem: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChartChoice:
+    sysid: UUID
+    archive_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class MarkerChoice:
+    ref: str
+    name: str
+    unit: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReceivedReview:
+    """What confirming a received result would do, for the actor (``received_result``)."""
+
+    result: ReceivedResultInfo
+    chart_id: UUID | None
+    charts: tuple[ChartChoice, ...]
+    lines: tuple[ReceivedLine, ...]
+    markers: tuple[MarkerChoice, ...]
+    writable: bool
 
 
 def _settings_info(row: RndsSettings) -> SettingsInfo:
@@ -411,6 +504,252 @@ def _take(actor: Any, row: VaccineRecord, book: InteropBook, vaccine: Vaccine, p
 
 
 # ------------------------------------------------------------------------------------ service
+
+
+# ------------------------------------------------------------------- lab results received (#42)
+
+RECEIVED_WAITING = ("review", "ready")
+RECEIVED_DECIDED = ("confirmed", "dismissed", "expired")
+
+
+def _new_secret() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def _source_info(row: LabSource) -> LabSourceInfo:
+    return LabSourceInfo(row.pk, row.name, row.key, row.active, row.rotated_at, row.revision)
+
+
+def _source_admin(actor: Any) -> InteropBook:
+    """The book, for who changes it and administers the organization: the laboratories' credentials."""
+    from skeleton.service_api.access import AccessService
+
+    book = _book(actor, write=True)
+    if "access.manage" not in AccessService().capabilities(actor=actor):
+        raise Forbidden()
+    return book
+
+
+def _source(actor: Any, source_id: object) -> LabSource:
+    book = _source_admin(actor)
+    row = LabSource.objects.select_for_update().filter(book=book, pk=as_uuid(source_id, field="source_id")).first()
+    if row is None:
+        raise NotFound()
+    return row
+
+
+def _received_info(row: ReceivedResult) -> ReceivedResultInfo:
+    return ReceivedResultInfo(
+        sysid=row.pk,
+        source_name=row.source.name,
+        received_at=row.received_at,
+        status=row.status,
+        reasons=tuple(code for code in row.reasons.split(",") if code),
+        patient_id=row.patient_id,
+        patient_name=row.patient_name,
+        birth_date=row.birth_date,
+        order_code=row.order_code,
+        chart_id=row.chart_id,
+        collected_on=row.collected_on,
+        has_pdf=bool(row.pdf),
+        result_count=len(row.results or ()),
+        result_set_id=row.result_set_id,
+        revision=row.revision,
+    )
+
+
+class _ReceivedGate:
+    """Who reads a received result (ADR 3): the readers of the patient's chart, or the book's writers.
+
+    A recognized patient's result shows to who reads the order's chart, or, without an order, a
+    chart of the patient; when the patient has no chart the actor reads, to who writes the book and
+    an archive and reads the patient (the chart is opened on confirm). A result whose patient was not
+    recognized shows only to who writes the book: somebody must find who the person is.
+    """
+
+    def __init__(self, actor: Any, book: InteropBook) -> None:
+        self.actor = actor
+        self.writes = _writes(actor, book)
+        self._charts: dict[UUID, bool] = {}
+        self._patients: dict[UUID, bool] = {}
+        self._archive: bool | None = None
+
+    def reads(self, row: ReceivedResult) -> bool:
+        if row.patient_id is None:
+            return self.writes
+        if row.chart_id is not None:
+            return self._chart(row.chart_id)
+        return self._patient(row.patient_id)
+
+    def _chart(self, chart_id: UUID) -> bool:
+        if chart_id not in self._charts:
+            try:
+                _records().chart(actor=self.actor, chart_id=chart_id)
+            except NotFound:
+                self._charts[chart_id] = False
+            else:
+                self._charts[chart_id] = True
+        return self._charts[chart_id]
+
+    def _patient(self, patient_id: UUID) -> bool:
+        if patient_id not in self._patients:
+            seen = bool(_records().charts_for_patient(actor=self.actor, patient_id=patient_id))
+            if not seen and self.writes and self._writes_archive():
+                seen = _reads_patient(self.actor, patient_id)
+            self._patients[patient_id] = seen
+        return self._patients[patient_id]
+
+    def _writes_archive(self) -> bool:
+        if self._archive is None:
+            self._archive = any(_archives(self.actor).values())
+        return self._archive
+
+
+def _reads_patient(actor: Any, patient_id: UUID) -> bool:
+    from applications.med_patients.service_api import PatientService
+
+    try:
+        PatientService().get(actor=actor, patient_id=patient_id)
+    except (NotFound, Forbidden):
+        return False
+    return True
+
+
+def _received(actor: Any, result_id: object, *, write: bool = False) -> ReceivedResult:
+    """One received result the actor reads (``NotFound`` otherwise), locked with ``write``."""
+    book = _book(actor)
+    rows = ReceivedResult.objects.filter(book=book).select_related("source")
+    if write:
+        rows = rows.select_for_update(of=("self",))
+    row = rows.filter(pk=as_uuid(result_id, field="result_id")).first()
+    if row is None or not _ReceivedGate(actor, book).reads(row):
+        raise NotFound()
+    return row
+
+
+def _target_chart(actor: Any, row: ReceivedResult, chart_id: object, *, open_missing: bool = False) -> Any:
+    """The chart the result goes to: the order's, the chosen one, the only one written, or (``open_missing``) a new one.
+
+    ``None`` without ``open_missing`` when the patient has no chart the actor writes (opened on confirm).
+    """
+    records = _records()
+    if row.chart_id is not None:
+        return records.chart(actor=actor, chart_id=row.chart_id)
+    charts = [chart for chart in records.charts_for_patient(actor=actor, patient_id=row.patient_id) if chart.writable]
+    if chart_id is not None:
+        wanted = as_uuid(chart_id, field="chart_id")
+        found = next((chart for chart in charts if chart.sysid == wanted), None)
+        if found is None:
+            raise InvalidInput({"chart_id": [gettext("Escolha um prontuário do paciente que você escreve.")]})
+        return found
+    if len(charts) == 1:
+        return charts[0]
+    if charts:
+        raise InvalidInput({"chart_id": [gettext("Escolha em qual prontuário do paciente o resultado entra.")]})
+    if not open_missing:
+        return None
+    return records.open_chart(actor=actor, patient_id=row.patient_id, idempotency_key=f"med_interop:received:{row.pk}")
+
+
+def _default_archive(actor: Any) -> UUID | None:
+    written = [archive for archive in _records().archives(actor=actor) if archive.writable]
+    preferred = next((archive for archive in written if archive.is_default), None)
+    if preferred is not None:
+        return preferred.sysid
+    return written[0].sysid if len(written) == 1 else None
+
+
+def _markers(actor: Any, archive_id: UUID | None) -> dict[str, Any]:
+    if archive_id is None:
+        return {}
+    return {item.ref: item for item in _records().lab_markers(actor=actor, archive_id=archive_id) if item.is_active}
+
+
+def _unit(value: str) -> str:
+    return " ".join(value.split()).casefold()
+
+
+def _line(index: int, item: dict[str, Any], catalog: dict[str, Any]) -> ReceivedLine:
+    """One received value and the marker it certainly goes to, or why there is none."""
+    candidates = [marker for marker in catalog.values() if item["loinc"] and marker.loinc == item["loinc"]]
+    same = [marker for marker in candidates if not item["value"] or _unit(marker.unit) == _unit(item["unit"])]
+    if len(same) == 1:
+        ref, problem = same[0].ref, ""
+    elif same:
+        ref, problem = "", "many_markers"
+    elif candidates:
+        ref, problem = "", "unit_differs"
+    else:
+        ref, problem = "", "unknown_marker"
+    return ReceivedLine(
+        index, item["loinc"], item["name"], item["value"], item["unit"], item["value_text"], ref, problem
+    )
+
+
+def _review(actor: Any, row: ReceivedResult, chart_id: object) -> ReceivedReview:
+    writes = _writes(actor, row.book)
+    charts: tuple[Any, ...] = ()
+    chart = None
+    archive_id = None
+    if row.patient_id is not None and row.status in RECEIVED_WAITING:
+        if row.chart_id is None:
+            charts = tuple(
+                item for item in _records().charts_for_patient(actor=actor, patient_id=row.patient_id) if item.writable
+            )
+        try:
+            chart = _target_chart(actor, row, chart_id)
+        except InvalidInput:
+            if chart_id is not None:
+                raise
+            chart = charts[0] if charts else None
+        archive_id = chart.archive_id if chart is not None else _default_archive(actor)
+    catalog = _markers(actor, archive_id)
+    names = {archive.sysid: archive.name for archive in _records().archives(actor=actor)} if charts else {}
+    return ReceivedReview(
+        result=_received_info(row),
+        chart_id=chart.sysid if chart is not None else None,
+        charts=tuple(ChartChoice(item.sysid, names.get(item.archive_id, "")) for item in charts),
+        lines=tuple(_line(index, item, catalog) for index, item in enumerate(row.results or ())),
+        markers=tuple(
+            MarkerChoice(item.ref, item.name, item.unit) for item in sorted(catalog.values(), key=lambda m: m.name)
+        ),
+        writable=writes
+        and row.status in RECEIVED_WAITING
+        and (chart is None or chart.writable)
+        and (chart is not None or row.patient_id is None or archive_id is not None),
+    )
+
+
+def _chosen(results: list[dict[str, Any]], markers: object, catalog: dict[str, Any]) -> tuple[tuple[int, str], ...]:
+    """The (position, marker) pairs to write: every value chosen, the marker known and of the same unit."""
+    if not isinstance(markers, tuple):
+        raise InvalidInput({"markers": [gettext("Escolha o marcador de cada resultado.")]})
+    choices: dict[int, str] = {}
+    for pair in markers:
+        if not (isinstance(pair, tuple) and len(pair) == 2 and type(pair[0]) is int and isinstance(pair[1], str)):
+            raise InvalidInput({"markers": [gettext("Escolha o marcador de cada resultado.")]})
+        choices[pair[0]] = pair[1]
+    errors: dict[str, list[str]] = {}
+    found = []
+    for index, item in enumerate(results):
+        if index not in choices:
+            errors[f"marker_{index}"] = [gettext("Escolha o marcador ou deixe o resultado de fora.")]
+            continue
+        ref = choices[index]
+        if not ref:
+            continue
+        marker = catalog.get(ref)
+        if marker is None:
+            errors[f"marker_{index}"] = [gettext("Marcador desconhecido neste arquivo.")]
+        elif item["value"] and _unit(marker.unit) != _unit(item["unit"]):
+            errors[f"marker_{index}"] = [gettext("A unidade do marcador é outra: escolha um na mesma unidade.")]
+        else:
+            found.append((index, ref))
+    if not errors and not found:
+        errors["markers"] = [gettext("Escolha o marcador de ao menos um resultado.")]
+    if errors:
+        raise InvalidInput(errors)
+    return tuple(found)
 
 
 class InteropService(ServiceAPI):
@@ -978,3 +1317,284 @@ class InteropService(ServiceAPI):
         )
         content = json.dumps(bundle, ensure_ascii=False, separators=(",", ":")).encode()
         return ChartExport(chart.sysid, export.filename(chart.sysid), content, len(bundle["entry"]))
+
+    # ---------------------------------------------------------------- lab results received (#42)
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_sources(self, *, actor: Any) -> tuple[LabSourceInfo, ...]:
+        """The laboratories that send results to the clinic, without their secrets.
+
+        Autorização: alteração do livro e a capacidade ``access.manage``.
+        Erros: NotFound sem livro legível; Forbidden sem alteração do livro ou sem ``access.manage``.
+        Efeitos: nenhum.
+        """
+        book = _source_admin(actor)
+        return tuple(_source_info(row) for row in LabSource.objects.filter(book=book))
+
+    @service_method(read_only=False, since="0.4.0")
+    def add_lab_source(self, *, actor: Any, name: str, idempotency_key: str) -> LabSecret:
+        """Register a laboratory: its key and a new secret, shown only in this answer.
+
+        Autorização: alteração do livro e a capacidade ``access.manage``.
+        Erros: NotFound sem livro legível; Forbidden; InvalidInput para nome vazio ou acima de 120
+        caracteres e chave inválida; Conflict("source_exists") para um nome já cadastrado.
+        Efeitos: cria o laboratório com o segredo cifrado. A mesma chave devolve o já criado, com o
+        segredo vazio (ele não é lido de volta: gere outro).
+        """
+        _key(idempotency_key)
+        book = _source_admin(actor)
+        text = " ".join(name.split()) if isinstance(name, str) else ""
+        if not 1 <= len(text) <= 120:
+            raise InvalidInput({"name": [gettext("Informe o nome do laboratório, até 120 caracteres.")]})
+        sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-interop:source:{book.pk}:{idempotency_key}")
+        existing = LabSource.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return LabSecret(_source_info(existing), "")
+        if LabSource.objects.filter(book=book, name__iexact=text).exists():
+            raise Conflict("source_exists")
+        secret = _new_secret()
+        row = LabSource(
+            sysid=sysid,
+            organization_id=book.organization_id,
+            book=book,
+            name=text,
+            key=f"lab_{secrets.token_hex(8)}",
+            secret=secret,
+        )
+        row.save()
+        return LabSecret(_source_info(row), secret)
+
+    @service_method(read_only=False, since="0.4.0")
+    def rotate_lab_secret(self, *, actor: Any, source_id: UUID, expected_revision: int) -> LabSecret:
+        """Give the laboratory a new secret, shown only in this answer; the old one stops at once.
+
+        Autorização: alteração do livro e a capacidade ``access.manage``.
+        Erros: NotFound; Forbidden; InvalidInput para revisão inválida; Conflict("stale_revision").
+        Efeitos: troca o segredo cifrado e grava a hora da troca.
+        """
+        row = _source(actor, source_id)
+        _check_revision(row, expected_revision)
+        secret = _new_secret()
+        row.secret = secret
+        row.rotated_at = timezone.now()
+        row.save()
+        return LabSecret(_source_info(row), secret)
+
+    @service_method(read_only=False, since="0.4.0")
+    def set_lab_source_active(
+        self, *, actor: Any, source_id: UUID, active: bool, expected_revision: int
+    ) -> LabSourceInfo:
+        """Turn a laboratory off (its calls are refused) or on again.
+
+        Autorização: alteração do livro e a capacidade ``access.manage``.
+        Erros: NotFound; Forbidden; InvalidInput para valor ou revisão inválidos; Conflict("stale_revision").
+        Efeitos: grava a situação; os resultados já recebidos ficam.
+        """
+        if not isinstance(active, bool):
+            raise InvalidInput({"active": [gettext("Informe se o laboratório fica ligado.")]})
+        row = _source(actor, source_id)
+        _check_revision(row, expected_revision)
+        if row.active != active:
+            row.active = active
+            row.save()
+        return _source_info(row)
+
+    @service_method(read_only=True, since="0.4.0")
+    def received_results(
+        self, *, actor: Any, waiting: bool = True, limit: int = LIST_LIMIT
+    ) -> tuple[ReceivedResultInfo, ...]:
+        """The results the laboratories sent, newest first: the waiting ones or the decided ones.
+
+        Só aparece o que o ator lê: o resultado de um paciente reconhecido, a quem lê o prontuário
+        dele (o do pedido, quando há); o de paciente não reconhecido, só a quem altera o livro
+        (ADR 3).
+        Autorização: leitura do livro; o resto como acima.
+        Erros: NotFound sem livro legível; InvalidInput para limite fora de 1 a 100.
+        Efeitos: nenhum.
+        """
+        if type(limit) is not int or not 1 <= limit <= LIST_LIMIT:
+            raise InvalidInput({"limit": [gettext("Use um limite de 1 a 100.")]})
+        book = _book(actor)
+        statuses = RECEIVED_WAITING if waiting else RECEIVED_DECIDED
+        rows = ReceivedResult.objects.filter(book=book, status__in=statuses).select_related("source")
+        seen = _ReceivedGate(actor, book)
+        found = []
+        for row in rows.order_by("-received_at", "sysid")[: LIST_LIMIT * 3]:
+            if seen.reads(row):
+                found.append(_received_info(row))
+            if len(found) >= limit:
+                break
+        return tuple(found)
+
+    @service_method(read_only=True, since="0.4.0")
+    def received_result(self, *, actor: Any, result_id: UUID, chart_id: UUID | None = None) -> ReceivedReview:
+        """One received result with what confirming it would do: the chart and the marker of each value.
+
+        The chart is the order's; without an order, ``chart_id`` (one of ``charts``), the only chart
+        of the patient the actor writes, or none (the default archive's chart is opened on confirm).
+        Each value gets the marker of the chart's archive with its LOINC and the same unit; without
+        one, its problem says why (``unknown_marker``, ``unit_differs``, ``many_markers``).
+        Autorização: como ``received_results``.
+        Erros: NotFound para resultado inexistente, de outra organização ou ilegível; InvalidInput
+        para prontuário que não é do paciente.
+        Efeitos: nenhum.
+        """
+        row = _received(actor, result_id)
+        return _review(actor, row, chart_id)
+
+    @service_method(read_only=True, since="0.4.0")
+    def received_pdf(self, *, actor: Any, result_id: UUID) -> bytes:
+        """The laboratory's PDF of a waiting result, for who checks it.
+
+        Autorização: como ``received_results``.
+        Erros: NotFound para resultado ilegível ou sem PDF.
+        Efeitos: nenhum.
+        """
+        row = _received(actor, result_id)
+        content = bytes(row.pdf or b"")
+        if not content:
+            raise NotFound()
+        return content
+
+    @service_method(read_only=False, since="0.4.0")
+    def link_received_result(
+        self, *, actor: Any, result_id: UUID, patient_id: UUID, expected_revision: int
+    ) -> ReceivedResultInfo:
+        """Tie a result whose patient was not recognized to a patient the actor found in the registry.
+
+        Autorização: alteração do livro e leitura do paciente.
+        Erros: NotFound para resultado ou paciente ilegíveis; Forbidden sem alteração do livro;
+        Conflict("not_waiting"), Conflict("already_linked") ou Conflict("stale_revision").
+        Efeitos: grava o paciente e quem vinculou; o pedido citado é conferido de novo com ele.
+        """
+        from applications.med_patients.service_api import PatientService
+
+        from . import inbound
+
+        row = _received(actor, result_id, write=True)
+        _check_revision(row, expected_revision)
+        if row.status not in RECEIVED_WAITING:
+            raise Conflict("not_waiting")
+        if row.patient_id is not None:
+            raise Conflict("already_linked")
+        patient = PatientService().get(actor=actor, patient_id=as_uuid(patient_id, field="patient_id"))
+        order = LabOrderIndex.objects.filter(code=row.order_code).first() if row.order_code else None
+        why = inbound.reasons(patient.sysid, row.order_code, order)
+        row.patient_id = patient.sysid
+        row.linked_by = actor.pk
+        row.reasons = ",".join(why)
+        usable = order is not None and "order_other_patient" not in why
+        row.order_id = order.order_id if usable else None
+        row.chart_id = order.chart_id if usable else None
+        row.status = ReceivedResult.Status.REVIEW if why else ReceivedResult.Status.READY
+        row.save()
+        return _received_info(row)
+
+    @service_method(read_only=False, since="0.4.0")
+    def confirm_received_result(
+        self,
+        *,
+        actor: Any,
+        result_id: UUID,
+        markers: tuple[tuple[int, str], ...],
+        chart_id: UUID | None = None,
+        expected_revision: int,
+    ) -> ReceivedResultInfo:
+        """Put a received result in the chart, as the actor: the PDF attached and the values confirmed.
+
+        ``markers`` pairs each value's position with the marker of the chart's archive it goes to,
+        or ``""`` to leave it out; every value needs a choice and at least one a marker, and a
+        number goes only to a marker with the same unit. As the actor, through ``RecordsService``:
+        ``attach_to_chart`` (the PDF), ``draft_lab_results`` (with the order, when it is this
+        chart's), ``set_lab_result`` per marker and ``confirm_lab_results``, which publishes
+        ``lab_results_confirmed``. Repeating it after an interruption finishes the same set.
+        Autorização: leitura do resultado (como ``received_results``), alteração do livro e do
+        arquivo do prontuário.
+        Erros: NotFound; Forbidden sem alteração do livro ou do arquivo; InvalidInput para escolha
+        ausente, marcador desconhecido, unidade diferente ou prontuário que não é do paciente, e os
+        do ``RecordsService``; Conflict("not_waiting"), Conflict("patient_unknown") ou
+        Conflict("stale_revision").
+        Efeitos: grava no prontuário como acima; o resultado fica lançado, com o conjunto, e os
+        dados recebidos (CPF, nome, nascimento, valores e PDF) são apagados.
+        """
+        import io
+
+        from . import inbound
+
+        row = _received(actor, result_id, write=True)
+        _check_revision(row, expected_revision)
+        if row.status not in RECEIVED_WAITING:
+            raise Conflict("not_waiting")
+        if row.patient_id is None:
+            raise Conflict("patient_unknown")
+        if not _writes(actor, row.book):
+            raise Forbidden()
+        records = _records()
+        chart = _target_chart(actor, row, chart_id, open_missing=True)
+        if not chart.writable:
+            raise Forbidden()
+        catalog = _markers(actor, chart.archive_id)
+        chosen = _chosen(row.results, markers, catalog)
+        if row.pdf and row.attachment_id is None:
+            attached = records.attach_to_chart(
+                actor=actor,
+                chart_id=chart.sysid,
+                filename=f"laudo-{row.collected_on:%Y-%m-%d}.pdf",
+                stream=io.BytesIO(bytes(row.pdf)),
+                content_type="application/pdf",
+            )
+            row.attachment_id = attached.sysid
+        found = records.draft_lab_results(
+            actor=actor,
+            chart_id=chart.sysid,
+            collected_on=row.collected_on,
+            lab_name=row.source.name,
+            order_id=row.order_id if row.chart_id == chart.sysid else None,
+            attachment_id=row.attachment_id,
+            idempotency_key=f"med_interop:received:{row.pk}",
+        )
+        if found.header.status != "confirmed":
+            for index, marker_ref in chosen:
+                item = row.results[index]
+                found = records.set_lab_result(
+                    actor=actor,
+                    result_set_id=found.header.sysid,
+                    marker_ref=marker_ref,
+                    value=item["value"] or None,
+                    value_text=item["value_text"],
+                    expected_revision=found.header.revision,
+                )
+            found = records.confirm_lab_results(
+                actor=actor, result_set_id=found.header.sysid, expected_revision=found.header.revision
+            )
+        row.status = ReceivedResult.Status.CONFIRMED
+        row.chart_id = chart.sysid
+        row.result_set_id = found.header.sysid
+        row.decided_by = actor.pk
+        row.decided_at = timezone.now()
+        inbound.erase(row)
+        row.save()
+        return _received_info(row)
+
+    @service_method(read_only=False, since="0.4.0")
+    def dismiss_received_result(self, *, actor: Any, result_id: UUID, expected_revision: int) -> ReceivedResultInfo:
+        """Discard a received result that is not of this clinic: nothing goes to the chart.
+
+        Autorização: leitura do resultado (como ``received_results``) e alteração do livro.
+        Erros: NotFound; Forbidden; Conflict("not_waiting") ou Conflict("stale_revision").
+        Efeitos: o resultado fica descartado, com quem descartou, e os dados recebidos são apagados.
+        """
+        from . import inbound
+
+        row = _received(actor, result_id, write=True)
+        _check_revision(row, expected_revision)
+        if row.status not in RECEIVED_WAITING:
+            raise Conflict("not_waiting")
+        if not _writes(actor, row.book):
+            raise Forbidden()
+        row.status = ReceivedResult.Status.DISMISSED
+        row.decided_by = actor.pk
+        row.decided_at = timezone.now()
+        inbound.erase(row)
+        row.save()
+        return _received_info(row)
