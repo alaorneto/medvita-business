@@ -154,7 +154,7 @@ def test_a_refused_login_is_final(ready):
         retry_later()
     latest = ready.eligibility(appointment).latest
     assert (latest.status, latest.reason) == ("failed", "refused:LoginInvalido")
-    assert latest.reason_label == "A operadora recusou a consulta: login ou senha do prestador recusados."
+    assert latest.reason_label == "A operadora recusou o pedido: login ou senha do prestador recusados."
     assert len(double.messages) == 1
 
 

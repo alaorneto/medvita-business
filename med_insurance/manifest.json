@@ -28,7 +28,7 @@
       "med_insurance"
     ],
     "leaves": [
-      "0002_record_infrastructure"
+      "0004_record_infrastructure"
     ]
   },
   "name": "Convênios",
@@ -57,6 +57,30 @@
               "update"
             ],
             "table_key": "med_insurance.insurancebook"
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.health_professional",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "create"
+            ],
+            "table_key": "med_insurance.clinicalindication"
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.physician",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "create"
+            ],
+            "table_key": "med_insurance.clinicalindication"
           }
         ]
       }

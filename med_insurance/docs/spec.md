@@ -13,13 +13,15 @@ A app fatura as consultas pagas por convênio no padrão TISS da ANS. Nesta etap
 
 - **Recebimento e conciliação (#110):** o faturista confirma, por guia de um demonstrativo, o que a operadora depositou; cada valor entra como pagamento da conta da guia no Financeiro. O relatório de conciliação mostra, por operadora e período, o faturado, o recebido, o glosado e o pendente.
 
-- **Elegibilidade (#111):** onde a operadora tem webservice TISS configurado, a recepção consulta, no painel da consulta, se a carteirinha está elegível (ADR 6 e 10). A solicitação de procedimento e a situação da autorização ficam para uma issue própria.
+- **Elegibilidade (#111):** onde a operadora tem webservice TISS configurado, a recepção consulta, no painel da consulta, se a carteirinha está elegível (ADR 6 e 10).
+- **Autorização prévia (#241):** no mesmo painel da consulta, a recepção pede à operadora a autorização do procedimento e consulta a situação; a senha e o número da guia na operadora chegam à guia e ao lote. A indicação clínica, dado de saúde, só vai se o profissional da consulta a escrever (ADR 11).
 
 ## Contract
 
 - **Serviço:** `InsuranceService` em `service_api.py`, descrito em [service-api.md](service-api.md).
 - **Contêiner:** `InsuranceBook`, um por organização. O Financeiro lê e altera; a recepção só lê. Outros grupos são escolhidos no passo de configuração.
-- **Tabelas derivadas do livro:** operadoras, tabelas de preço, preços, guias, CBO-S dos profissionais, lotes e as guias de cada lote, demonstrativos, as guias e as glosas de cada um, os recebimentos das guias e as consultas de elegibilidade; derivado da operadora, o webservice dela.
+- **Tabelas derivadas do livro:** operadoras, tabelas de preço, preços, guias, CBO-S dos profissionais, lotes e as guias de cada lote, demonstrativos, as guias e as glosas de cada um, os recebimentos das guias, as consultas de elegibilidade e as autorizações prévias; derivado da operadora, o webservice dela.
+- **Tabela à parte do livro:** a indicação clínica (`ClinicalIndication`), privada do profissional que a escreveu.
 - **Tabela global:** `TussProcedure` (código de 8 dígitos, termo, versão `AAAAMM`, `listed`).
 - **Autorização:** os métodos pedem a leitura ou a alteração do livro. As carteirinhas pedem a leitura do paciente (`PatientService.coverages`). A emissão por uma pessoa (`issue_guides`) pede também a leitura da consulta e do paciente e a alteração no caixa padrão, porque faz a conta pelo `FinanceService.create_charge`; a do evento roda sem ator, pelos métodos de sistema do Core.
 - **Operadora:**
@@ -75,23 +77,31 @@ A app fatura as consultas pagas por convênio no padrão TISS da ANS. Nesta etap
   - **A parte glosada continua em aberto na conta do Financeiro:** o Core não tem a baixa parcial de uma conta por origem. A conta de uma guia glosada em parte fica parcialmente paga, e a glosada fica em aberto; o relatório de conciliação mostra a glosa à parte.
   - O pagamento da operadora chega à NFS-e e à Receita Saúde como qualquer outro: a NFS-e, quando a clínica emite, vai à operadora (pagadora da conta, pelo CNPJ); a Receita Saúde, que é do paciente, recusa o pagador com CNPJ.
 - **Conciliação (`reconciliation`):** por operadora, as guias emitidas de consultas no período (até um ano): faturado (o valor da guia), recebido, glosado (pelo demonstrativo mais recente) e pendente (`max(faturado - recebido - glosado, 0)` por guia). Os totais somam as guias. O CSV (`;`, CRLF, UTF-8 com BOM) protege a célula que começaria uma fórmula com um apóstrofo; o nome é `convenios-conciliacao-<início>-<fim>.csv`, sem dado pessoal, com `Cache-Control: no-store`.
-- **Webservice da operadora (`configure_webservice`, ADR 6 e 10):** quem altera o livro informa, por operadora, o endereço `https://` do pedido de elegibilidade (sem usuário nem senha no endereço), o login do prestador (até 20 caracteres) e a senha (cifrada, nunca mostrada; em branco mantém a atual). O host também precisa estar em `runtime.outbound_hosts` do manifesto, por uma issue depois da homologação da operadora. Nenhum está declarado ainda, e até lá a consulta fica "Sem resposta".
+- **Webservice da operadora (`configure_webservice`, ADR 6 e 10):** quem altera o livro informa, por operadora, o endereço `https://` do pedido de elegibilidade e, se ela os oferece, os do pedido e da situação da autorização (sem usuário nem senha no endereço), o login do prestador (até 20 caracteres) e a senha (cifrada, nunca mostrada; em branco mantém a atual). O host também precisa estar em `runtime.outbound_hosts` do manifesto, por uma issue depois da homologação da operadora. Nenhum está declarado ainda, e até lá a consulta fica "Sem resposta".
 - **Elegibilidade (`request_eligibility`, `appointment_eligibility`):**
   - O painel **Elegibilidade do convênio** da consulta aparece a quem lê o livro e a consulta, nas consultas de convênio. Com a carteirinha do paciente, de operadora cadastrada e com webservice ativo, ele tem o botão **Consultar elegibilidade**; sem webservice, manda conferir no portal da operadora.
   - O pedido é autorizado como a pessoa e enfileira o job `med_insurance.check_eligibility`, que grava a consulta (a recepção só lê o livro) e enfileira a chamada à operadora, `med_insurance.call_eligibility`. A mesma chave pede uma vez.
   - **Situações:** consultando (`neutral`), elegível (`success`), não elegível (`danger`) e sem resposta (`warning`), por `register_status`.
   - A falha de rede e o erro da própria operadora são tentados de novo pelo núcleo, até 5 vezes (cerca de 8 minutos); a consulta ainda sem resposta depois de 30 minutos aparece como "Sem resposta". A recusa da mensagem (login, versão, esquema) é final, com o motivo.
   - Guarda a situação, a validade da carteirinha e os códigos da negativa ou da recusa, nunca o XML nem o nome do beneficiário.
+- **Autorização prévia (`request_authorization`, `refresh_authorization`, `appointment_authorization`, ADR 11):**
+  - O painel **Autorização prévia** da consulta aparece quando a operadora tem o endereço do pedido, a quem lê o livro e a consulta e ao profissional da consulta (que não precisa ler o livro). Ele diz o que falta quando o pedido não pode ser feito: o código TUSS do tipo da consulta, o nome da clínica, o conselho ou o CBO-S do profissional.
+  - A recepção pede sem dado clínico. Só o profissional da consulta vê o campo **Indicação clínica** (opcional, até 500 caracteres); o que ele escreve vai à operadora e, na clínica, só ele lê. Aos outros, o painel diz apenas que o pedido foi com indicação.
+  - O pedido leva um número de guia da numeração das guias, e a guia da consulta é emitida com ele. Há uma autorização em aberto por consulta; negada, cancelada ou sem resposta, outra pode ser pedida.
+  - **Situações:** pedida e em análise (`neutral`), aguarda justificativa e aguarda documentos (`warning`), autorizada (`success`), negada (`danger`), cancelada (`neutral`) e sem resposta (`warning`), por `register_status`. **Consultar a situação** aparece enquanto a operadora não decidiu e se ela tem o endereço da situação.
+  - A autorizada mostra a senha, a validade e o número da guia na operadora. A guia emitida os leva se a autorização valia no dia da consulta; a aprovação que chega depois atualiza a guia que nunca entrou num lote.
+  - A consulta remarcada para outra agenda leva a autorização em aberto.
+  - As falhas seguem as da elegibilidade. Uma consulta de situação que falha mantém a situação conhecida.
 - **Eventos:** `med_insurance.guide_issued` e `med_insurance.guide_reconciled`, com o estado da guia depois da mudança e sem dado pessoal ([service-api.md](service-api.md#eventos)).
 - **Retenção:** a guia emitida nos últimos 5 anos impede anonimizar o paciente (faturamento e demonstrativos, [conformidade](../../docs/compliance.md)).
-- **Dados do titular:** o relatório lista cada guia que quem pede lê, com o dia, o número, a situação e a operadora.
+- **Dados do titular:** o relatório lista cada guia que quem pede lê, com o dia, o número, a situação e a operadora, as consultas de elegibilidade e as autorizações prévias; a indicação clínica só aparece no relatório de quem a escreveu.
 - **Exclusão:** nada é excluído. A operadora e a tabela saem por `is_active`, o preço por exclusão lógica, a guia pela situação.
 
 ## Checklist de app nova
 
 | Item | Aqui |
 |---|---|
-| Perfis de acesso | Financeiro lê e altera o livro; Recepção só lê |
+| Perfis de acesso | Financeiro lê e altera o livro; Recepção só lê; Médico e Profissional de saúde leem e criam a própria indicação clínica |
 | Passo de configuração | "Convênios", ordem 62 |
 | Tela de administração | Não se aplica: as operadoras e tabelas ficam na página da app |
 | Finalidade de consentimento | Não se aplica: o faturamento é execução de contrato |
@@ -99,10 +109,10 @@ A app fatura as consultas pagas por convênio no padrão TISS da ANS. Nesta etap
 | Dados do titular | `med_insurance.guides` |
 | Leitura na trilha | Não se aplica nesta etapa: a guia ainda não leva CID nem conteúdo do prontuário (ADR 1) |
 | Origem de conta | `register_charge_origin` (Convênios), de terceiro (`third_party`): fora do saldo do paciente |
-| Encaixes | O painel `med_insurance.cards` em `med_patients.summary` e `med_insurance.eligibility` em `med_scheduling.appointment_panels` |
-| Consumidores de evento | `med_scheduling.appointment_completed` e `med_finance.payment_reversed` |
+| Encaixes | O painel `med_insurance.cards` em `med_patients.summary` e `med_insurance.eligibility` e `med_insurance.authorization` em `med_scheduling.appointment_panels` |
+| Consumidores de evento | `med_scheduling.appointment_completed`, `med_scheduling.appointment_cancelled` e `med_finance.payment_reversed` |
 | Eventos publicados | `med_insurance.guide_issued` e `med_insurance.guide_reconciled` (sem dado pessoal) |
-| Integração externa | O webservice TISS de cada operadora (ADR 6 e 10): `backends/`, job de sistema, senha cifrada, hosts por issue |
+| Integração externa | O webservice TISS de cada operadora (ADR 6, 10 e 11): `backends/`, job de sistema, senha cifrada, hosts por issue |
 | Conformidade | Linha em `docs/compliance.md` |
 
 ## Acceptance
@@ -117,3 +127,4 @@ A app fatura as consultas pagas por convênio no padrão TISS da ANS. Nesta etap
 - Registrar o recebimento de um demonstrativo baixa as contas no Financeiro; o relatório soma as guias por operadora e período; o valor maior que o saldo recusa o recebimento inteiro; o estorno no Financeiro volta à guia.
 - O pagamento da operadora não vira Receita Saúde nem NFS-e do paciente.
 - Com o dublê, a elegibilidade aparece na consulta; a operadora fora do ar fica "Consultando" e, depois das tentativas, "Sem resposta"; a recusa do login é final; o cliente real só chama host declarado.
+- Com o dublê, a autorização pedida pela recepção vai sem indicação clínica e, aprovada, chega à guia e ao lote válido pelo XSD; a indicação do profissional vai à operadora e ninguém mais a lê; quem não é o profissional da consulta não a manda; a guia já num lote não muda.
