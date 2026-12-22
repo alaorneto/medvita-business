@@ -57,12 +57,12 @@ def test_the_person_sees_and_opens_only_the_receipts_of_the_linked_patient(paid)
     listed = client.get(base)
     page = listed.content.decode()
     mine, theirs = receipts["adult"], receipts["child"]
-    assert listed.status_code == 200 and mine.number in page and "R$ 250,00" in page
+    assert listed.status_code == 200 and mine.number in page and "R$ 250,00" in page and "Anulado" not in page
     assert theirs.number not in page and "Pedro Souza Lima" not in page
     opened = client.get(f"{base}{mine.sysid}/")
     text = opened.content.decode()
     assert opened.status_code == 200 and "2ª via" in text and mine.seal_digest in text
-    assert "Maria Aparecida da Silva" in text and "Pix" in text
+    assert "Maria Aparecida da Silva" in text and "Pix" in text and "Salvar ou imprimir" in text
     assert client.get(f"{base}{theirs.sysid}/").status_code == 404
 
 
@@ -73,6 +73,7 @@ def test_a_voided_receipt_comes_marked(paid):
         FinanceService().void_receipt(
             actor=actor, receipt_id=mine.sysid, reason="Emitido por engano", idempotency_key="void"
         )
+    assert "Anulado" in client.get(base).content.decode()
     text = client.get(f"{base}{mine.sysid}/").content.decode()
     assert "Anulado" in text and "Este recibo foi anulado" in text
 

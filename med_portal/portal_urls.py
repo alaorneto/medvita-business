@@ -6,6 +6,8 @@ from . import portal_views
 
 urlpatterns = [
     path("", portal_views.home, name="home"),
+    path("consultas/<uuid:appointment_id>/", portal_views.appointment, name="appointment"),
+    path("consultas/<uuid:appointment_id>/mudar/", portal_views.change_appointment, name="change"),
     path("marcar/", portal_views.booking, name="booking"),
     path("marcar/<uuid:schedule_id>/<uuid:type_id>/", portal_views.slots, name="slots"),
     path("recibos/", portal_views.receipts, name="receipts"),
