@@ -97,6 +97,7 @@
       {
         "action": "read",
         "label": "Equipamentos",
+        "order": 530,
         "subject": "Gestão",
         "table_key": "med_equipment.equipmentbook",
         "url_name": "med_equipment:home"

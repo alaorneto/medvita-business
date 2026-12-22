@@ -1,0 +1,8 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Fechar a ordem" %} · {{ order.code }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{% blocktranslate with code=order.code %}Fechar a ordem {{ code }}{% endblocktranslate %}</h1><p class="page-description">{{ order.equipment_name }} · {% translate "Confira antes de selar." %}</p></div></div>
+<form method="post" action="{% url 'med_equipment:order' organization_id order.sysid %}" class="card">{% csrf_token %}<input type="hidden" name="action" value="close"><input type="hidden" name="expected_revision" value="{{ revision }}">{% for name, value in sent %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+{% include "skeleton/web/components/value-grid.html" %}
+<div class="mt-4">{% include "skeleton/web/components/consequences.html" %}</div>
+<div class="form-actions"><button type="submit" name="back" value="1" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar" %}</button><button type="submit" name="confirmed" value="1" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Fechar e selar ordem" %}</button></div></form>
+{% endblock %}

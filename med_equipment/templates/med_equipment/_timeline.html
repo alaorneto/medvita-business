@@ -1,0 +1,1 @@
+{% load i18n skeleton_format %}{% comment %}The steps of the lifecycle, the newest first: `events`.{% endcomment %}<ul class="space-y-2">{% for event in events %}<li>{{ event.occurred_on|date:"d/m/Y" }} · {{ event.to_status|status_badge:status_domain }}{% if event.reason %} · {{ event.reason }}{% endif %}</li>{% endfor %}</ul>
