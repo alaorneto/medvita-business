@@ -4,7 +4,7 @@
 {% include "med_insurance/_nav.html" %}
 <section class="card max-w-3xl mb-6" aria-labelledby="provider-heading"><h2 id="provider-heading">{% translate "A clínica" %}</h2>
 {% if book.writable %}<form method="post" class="mt-4">{% csrf_token %}<input type="hidden" name="action" value="provider"><input type="hidden" name="expected_revision" value="{{ book.revision }}">{% include "med_insurance/_form_grid.html" with form=provider_form %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar" %}</button></div></form>
-{% else %}<dl class="grid gap-x-6 gap-y-2 md:grid-cols-3 mt-4"><div><dt>{% translate "Nome" %}</dt><dd>{{ book.provider_name|default:"—" }}</dd></div><div><dt>{% translate "CNES" %}</dt><dd translate="no">{{ book.cnes|default:"—" }}</dd></div></dl>{% endif %}</section>
+{% else %}<dl class="meta-list"><div><dt>{% translate "Nome" %}</dt><dd>{{ book.provider_name|default:"—" }}</dd></div><div><dt>{% translate "CNES" %}</dt><dd translate="no">{{ book.cnes|default:"—" }}</dd></div></dl>{% endif %}</section>
 <section class="mb-6" aria-labelledby="cbos-heading"><h2 id="cbos-heading">{% translate "CBO-S dos profissionais" %}</h2>
 <div class="table-scroll table-stack"><table><caption class="sr-only">{% translate "CBO-S dos profissionais" %}</caption>
 <thead><tr><th scope="col">{% translate "Profissional" %}</th><th scope="col">{% translate "CBO-S" %}</th>{% if book.writable %}<th scope="col" class="col-actions">{% translate "Ação" %}</th>{% endif %}</tr></thead>

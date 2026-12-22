@@ -2,7 +2,12 @@
 {% block content %}{% with item=detail.statement %}
 <div class="page-header"><div class="min-w-0"><h1>{% translate "Demonstrativo" %} <span translate="no">{{ item.number }}</span></h1><p class="page-description">{{ item.operator_name }} · {% translate "emitido em" %} {{ item.issued_on|moment:"date" }}</p></div><div class="flex gap-2"><a class="btn btn-secondary" href="{% url 'med_insurance:statements' organization_id %}">{% translate "Voltar aos demonstrativos" %}</a></div></div>
 {% include "med_insurance/_nav.html" %}
-<dl class="grid gap-x-6 gap-y-2 md:grid-cols-4 mb-6"><div><dt>{% translate "Informado" %}</dt><dd class="amount">{{ item.informed|reais }}</dd></div><div><dt>{% translate "Liberado" %}</dt><dd class="amount">{{ item.released|reais }}</dd></div><div><dt>{% translate "Glosado" %}</dt><dd class="amount">{{ item.glossed|reais }}</dd></div><div><dt>{% translate "Guias" %}</dt><dd>{{ item.guide_count }}{% if item.unmatched_count %} · {% blocktranslate count count=item.unmatched_count %}{{ count }} não encontrada{% plural %}{{ count }} não encontradas{% endblocktranslate %}{% endif %}</dd></div></dl>
+<dl class="stat-grid mb-6">
+{% translate "Informado" as label %}{% include "skeleton/web/components/stat.html" with label=label value=item.informed|reais %}
+{% translate "Liberado" as label %}{% include "skeleton/web/components/stat.html" with label=label value=item.released|reais %}
+{% translate "Glosado" as label %}{% include "skeleton/web/components/stat.html" with label=label value=item.glossed|reais %}
+{% translate "Guias" as label %}{% if item.unmatched_count %}{% blocktranslate count count=item.unmatched_count asvar hint %}{{ count }} não encontrada{% plural %}{{ count }} não encontradas{% endblocktranslate %}{% endif %}{% include "skeleton/web/components/stat.html" with label=label value=item.guide_count hint=hint %}
+</dl>
 <div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Guias do demonstrativo" %}</caption>
 <thead><tr><th scope="col">{% translate "Guia" %}</th><th scope="col">{% translate "Paciente" %}</th><th scope="col">{% translate "Situação na operadora" %}</th><th scope="col" class="amount col-num">{% translate "Informado" %}</th><th scope="col" class="amount col-num">{% translate "Liberado" %}</th><th scope="col" class="amount col-num">{% translate "Glosado" %}</th></tr></thead>
 <tbody>{% for row, patient in rows %}<tr>
