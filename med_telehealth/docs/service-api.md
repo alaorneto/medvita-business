@@ -24,7 +24,7 @@ A autorização de cada método está na docstring dele.
 | `record(*, actor, appointment_id) -> RoomInfo` | Escreve a seção da teleconsulta no rascunho do profissional |
 | `documents(*, actor, appointment_id) -> tuple[DocumentOption, ...]` | Os documentos do paciente emitidos desde a abertura da sala |
 | `send_document(*, actor, appointment_id, document_id) -> SentDocumentInfo` | Envia um deles ao paciente |
-| `portal_rooms(*, actor) -> tuple[PortalRoom, ...]` | No portal: as teleconsultas não terminadas dos pacientes da pessoa |
+| `portal_rooms(*, actor) -> tuple[PortalRoom, ...]` | No portal: as teleconsultas não terminadas dos pacientes por quem a pessoa age (escopo `act`, #227) |
 | `portal_enter(*, actor, appointment_id) -> IssuedRoomLink` | No portal: o link de 30 minutos para a página da sala |
 
 ## DTOs
@@ -46,7 +46,7 @@ Os DTOs são congelados, com as datas em UTC:
   - `RecordsService.appointment_drafts`, `charts_for_patient`, `start_encounter`, `encounter`, `save_section`, `documents`, `document_pdfs` e `issue_document_pdf`;
   - `PatientService.header`, `contact_for`, `send_notice`, `grant_consent_by_patient` e `setup_flow`;
   - `register_consent_purpose`, `register_section_type`, `register_document_note` (alaorneto/medvita-core#445), `register_setup_step`;
-  - os encaixes `med_scheduling.appointment_actions` e `med_portal.home_panels`.
+  - os encaixes `med_scheduling.appointment_actions` e `med_portal.home_tasks`.
 - **Núcleo:** `PublicLinkService` (inclusive no portal, alaorneto/skeleton#1457), `AppSecretService`, `register_consumer`, os jobs periódicos e `AccessService`.
 - **Prescrição**, pelo registro de serviços: `prescription_for_document` e `share_prescription`.
 
@@ -55,3 +55,4 @@ A app não publica eventos nem oferece registries.
 ## Histórico de versões
 
 - 0.4.0: primeira versão (epic #17).
+- 0.6.0: `portal_rooms` só para quem age pelo paciente (escopo `act`), nunca o acompanhante (#227).

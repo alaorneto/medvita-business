@@ -45,8 +45,9 @@ def test_the_patient_enters_by_the_invitation_and_sees_only_themself(ready):
     page = ready.home(client)
     assert page.status_code == 200
     text = page.content.decode()
-    assert "Maria Aparecida da Silva" in text and "02/05/1980" in text
-    assert "Pedro Souza Lima" not in text and ADULT not in text
+    assert "Olá, Maria" in text and "Nenhuma consulta marcada" in text
+    # The account's own email is only in the core's header, never in what the page says of the patient.
+    assert "Pedro Souza Lima" not in text and ADULT not in text.split("<main", 1)[1]
     # The token works once.
     again = ready.person("outra.pessoa@paciente.example.test")
     assert ready.accept(again, path)[1].status_code == 400
@@ -138,7 +139,7 @@ def test_revoking_takes_the_patient_out_of_the_portal(ready):
     revoked = ready.revoke(link)
     assert revoked.status == "revoked" and revoked.revoked_at is not None
     assert ready.home(client).status_code == 404  # The core's access went with the last link.
-    assert "Maria Aparecida" in ready.home(adult_client).content.decode()
+    assert "Olá, Maria" in ready.home(adult_client).content.decode()
     with pytest.raises(Conflict) as refused:
         ready.revoke(revoked)
     assert refused.value.code == "not_live"

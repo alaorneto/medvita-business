@@ -67,7 +67,7 @@ Só os jobs e o verificador do webhook os leem, em `system_context`. Nenhum apar
    - agenda o job do prazo.
 
    Sem código de cobrança, sem preço ou com o prazo já vencido, o pagamento antecipado fica "não gerado" com o motivo, e a consulta segue como as outras.
-3. **No portal**, o painel "Pagamento antecipado" (encaixe `med_portal.home_panels`) mostra a consulta, o valor, o prazo e o botão para a página do Mercado Pago, a quem age pelo paciente (escopo `act`).
+3. **No portal**, a página inicial (encaixe `med_portal.home_tasks`) diz "Falta pagar para confirmar", com o valor, o prazo, o que acontece sem o pagamento e "Pagar agora" para a página do Mercado Pago (enquanto ela não existe, diz que está sendo preparada), a quem age pelo paciente (escopo `act`).
 4. **Pago:** registrado o pagamento (Recebimento, passo 3), a app confirma a consulta pelo paciente (`SchedulingService.confirm_by_patient`, com o horário marcado). Consulta remarcada ou cancelada nesse meio tempo fica paga com o motivo, e a clínica decide com o paciente.
 5. **Prazo vencido sem pagamento:** o job cancela a consulta pelo paciente (`cancel_by_patient`), a conta a receber (`cancel_charge_by_origin`) e o link; o horário volta para a agenda. Um pagamento que o Mercado Pago confirme depois fica no link com `charge_not_open`, para a clínica devolver.
 6. **Consulta cancelada antes do pagamento:** o consumidor de `appointment_cancelled` cancela a conta a receber e o link.
@@ -83,7 +83,7 @@ Só os jobs e o verificador do webhook os leem, em `system_context`. Nenhum apar
 
 1. Um job diário (9h no fuso da clínica) roda como quem salvou a régua e lê as contas em aberto que essa pessoa lê. Cada conta vencida com paciente recebe o passo mais recente que alcançou, se ele e nenhum posterior já foi enviado: nunca dois avisos no mesmo dia nem o mesmo passo de novo.
 2. O aviso usa o link vivo da conta ou pede um novo, do saldo; com a página do Mercado Pago pronta, o Mensagens envia o link (`send_link`, tipos `med_online_payments.dunning_1` a `_3`, um modelo por passo, que a clínica edita em Mensagens › Modelos) pelo canal e pelo consentimento de contato do paciente.
-3. Um pagamento, a conta paga ou cancelada param o aviso que ainda espera o link; como só a conta em aberto é lida, os passos seguintes também param. Link recusado pelo Mercado Pago, sem o Mensagens ou sem a central configurada, o aviso fica como não enviado, com o motivo.
+3. Um pagamento, a conta paga ou cancelada e o saldo baixado no Financeiro param o aviso que ainda espera o link; como só a conta em aberto é lida, os passos seguintes também param. Link recusado pelo Mercado Pago, sem o Mensagens ou sem a central configurada, o aviso fica como não enviado, com o motivo.
 4. O texto não leva valor nem procedimento: só que há uma conta em aberto e o link.
 
 **Maquininha (#115).** A Point do Mercado Pago, no modo PDV, pela Orders API (ADR 1, "Maquininha"):

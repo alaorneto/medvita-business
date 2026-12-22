@@ -64,7 +64,7 @@
 - **Pacientes:** `contact_for` com `med_patients.contact` e `clinic_timezone` (#104).
 - **Núcleo (#104):** `PublicLinkService` (`issue`, `attach_document`, `revoke`) e `register_public_link("med_prescription.download")`; `DocumentService().get` para achar o PDF derivado (assinado); `MailService().send`.
 
-- **Portal do paciente (#131):** o encaixe `med_portal.home_panels` (`med_prescription.renewals`, ordem 30), por nome, sem dependência; `PatientService.portal_patients` e `ExternalAccessService.me`; as páginas em `runtime.portal_urls`.
+- **Portal do paciente (#131):** o encaixe `med_portal.home_links` (`med_prescription.renewals`, ordem 30), por nome, sem dependência; `PatientService.portal_patients` e `ExternalAccessService.me`; as páginas em `runtime.portal_urls`.
 - **Eventos e avisos (#131):** publica `med_prescription.renewal_requested` (campo `source`), consumido pela própria app (`med_prescription.notify_renewal`) para o aviso `med_prescription.renewal_requested` ao autor.
 
 A app não oferece registries.
@@ -73,3 +73,4 @@ A app não oferece registries.
 
 - 0.1.0: primeira versão (epic #99).
 - 0.4.0: a renovação pelo portal do paciente (#131): `portal_renewables`, `request_renewal`, `renewal_requests`, `approve_renewal`, `refuse_renewal`, `RenewableInfo` e `RenewalInfo`, e o evento `med_prescription.renewal_requested`.
+- 0.6.0: o cartão "Renovar receita" na página inicial do portal (#227).

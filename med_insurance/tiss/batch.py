@@ -41,6 +41,11 @@ class GuideData:
     council_number: str
     council_uf: str  # IBGE code (dm_UF)
     cbos: str
+    # The operator's authorization (#241); empty, the guide writes nothing of it.
+    operator_guide_number: str = ""
+    authorized_on: date | None = None
+    authorization_code: str = ""
+    authorization_valid_until: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +114,9 @@ def _consultation(parent: etree._Element, batch: BatchData, guide: GuideData) ->
     header = _add(node, "cabecalhoConsulta")
     _add(header, "registroANS", batch.operator_ans)
     _add(header, "numeroGuiaPrestador", guide.number)
+    # The consultation guide has the operator's number and no place for the password.
+    if guide.operator_guide_number:
+        _add(node, "numeroGuiaOperadora", guide.operator_guide_number)
     _beneficiary(node, guide)
     executor = _add(node, "contratadoExecutante")
     _provider(executor, batch, code="codigoPrestadorNaOperadora", cnpj="cnpjContratado")
@@ -130,6 +138,15 @@ def _sadt(parent: etree._Element, batch: BatchData, guide: GuideData) -> None:
     header = _add(node, "cabecalhoGuia")
     _add(header, "registroANS", batch.operator_ans)
     _add(header, "numeroGuiaPrestador", guide.number)
+    if guide.authorized_on is not None:
+        approval = _add(node, "dadosAutorizacao")
+        if guide.operator_guide_number:
+            _add(approval, "numeroGuiaOperadora", guide.operator_guide_number)
+        _add(approval, "dataAutorizacao", guide.authorized_on.isoformat())
+        if guide.authorization_code:
+            _add(approval, "senha", guide.authorization_code)
+        if guide.authorization_valid_until is not None:
+            _add(approval, "dataValidadeSenha", guide.authorization_valid_until.isoformat())
     _beneficiary(node, guide)
     requester = _add(node, "dadosSolicitante")
     contracted = _add(requester, "contratadoSolicitante")

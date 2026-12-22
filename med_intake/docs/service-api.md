@@ -60,7 +60,7 @@ Os erros de campo vêm em `InvalidInput` com o nome do campo da tela: `name`, `d
   - `PublicLinkService` (escopo `answer`, `register_public_link("med_intake.answer")`), `EventService` e `JobService` (o job `med_intake.revoke_link`, que desativa o link depois de uma resposta ou de um bloqueio: a página não desativa o próprio link enquanto o núcleo conta o uso dele);
   - `register_status("med_intake.request")`;
   - `runtime.portal_urls` (a página da resposta no portal, `/portal/<organização>/apps/med_intake/<pedido>/`).
-- **Encaixe do Portal do paciente:** `med_portal.home_panels` ("Pré-consultas pendentes", `med_intake.pending`), pelo nome, sem depender do Portal.
+- **Encaixe do Portal do paciente:** `med_portal.home_tasks` ("Responder a pré-consulta", `med_intake.pending`), pelo nome, sem depender do Portal.
 - **Registries de `med_patients`:** `register_setup_step("med_intake.center", order 70)`, `register_timeline_provider("med_intake.requests")` e `register_patient_data_provider("med_intake.requests")`.
 
 **Evento publicado:** `med_intake.form_answered` (tabela `med_intake.intakerequest`, campos `appointment` e `patient`, os `sysid`).
@@ -69,6 +69,7 @@ Os erros de campo vêm em `InvalidInput` com o nome do campo da tela: `name`, `d
 
 - 0.1.0: primeira versão (epic #170).
 - 0.4.0: a pré-consulta no portal do paciente (#47): `portal_requests`, `submit_in_portal`, `PortalIntake` e `PortalSubmission`, a página da resposta no portal e o consumidor `med_intake.revoke_on_answered`.
+- 0.6.0: `PortalIntake.appointment_id`, e a pendência em "O que falta fazer" da página inicial do portal (#227).
 
 ## Revisão das respostas
 

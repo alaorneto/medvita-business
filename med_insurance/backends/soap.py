@@ -16,12 +16,21 @@ from skeleton.service_api import Unavailable
 
 from .base import Answer
 
-# An eligibility answer is a few kilobytes; the cap only stops a wrong address from filling memory.
+# An answer of any of the operations is a few kilobytes; the cap only stops a wrong address from filling memory.
 MAX_RESPONSE = 256 * 1024
 
 
 class SoapBackend:
     def eligibility(self, *, url: str, message: bytes) -> Answer:
+        return self._post(url, message)
+
+    def authorization(self, *, url: str, message: bytes) -> Answer:
+        return self._post(url, message)
+
+    def authorization_status(self, *, url: str, message: bytes) -> Answer:
+        return self._post(url, message)
+
+    def _post(self, url: str, message: bytes) -> Answer:
         from skeleton.service_api.outbound import OutboundService
 
         response = OutboundService().request(

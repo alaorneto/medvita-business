@@ -23,6 +23,8 @@ BATCH_DOMAIN = "med_insurance.batch"
 ANALYSIS_DOMAIN = "med_insurance.analysis"
 ELIGIBILITY_DOMAIN = "med_insurance.eligibility"
 ELIGIBILITY_PANEL = "med_insurance.eligibility"
+AUTHORIZATION_DOMAIN = "med_insurance.authorization"
+AUTHORIZATION_PANEL = "med_insurance.authorization"
 PANEL_CODE = "med_insurance.cards"
 # The years an issued guide keeps the patient from being anonymized: the billing to the operator
 # and its statements (docs/compliance.md).
@@ -126,6 +128,27 @@ def on_payment_reversed(envelope: Any) -> None:
         publish_guide(None, guide, RECONCILED_EVENT)
 
 
+def on_appointment_cancelled(envelope: Any) -> None:
+    """``med_scheduling.appointment_cancelled``: an authorization follows the appointment moved to another schedule (#241).
+
+    Moving to another schedule cancels the appointment and books a new one, which the event names
+    (``rescheduled_to``). A cancellation for good changes nothing: the authorization stays as history.
+    """
+    from .jobs import OPEN
+    from .models import Authorization
+
+    moved_to = _uuid(dict(envelope.data).get("rescheduled_to"))
+    if moved_to is None:
+        return
+    row = (
+        Authorization.objects.select_for_update().filter(appointment_id=envelope.record_sysid, status__in=OPEN).first()
+    )
+    if row is None or Authorization.objects.filter(appointment_id=moved_to, status__in=OPEN).exists():
+        return
+    row.appointment_id = moved_to
+    row.save(update_fields={"appointment_id"})
+
+
 def keeps_patient(*, patient_id: UUID) -> str | None:
     """Retention guard: a guide issued in the last five years keeps the patient (billing to the operator)."""
     from datetime import date
@@ -145,16 +168,26 @@ def keeps_patient(*, patient_id: UUID) -> str | None:
 
 
 def patient_data(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...]:
-    """Section of the data subject's report: each guide (number, operator, situation) and eligibility check the actor reads."""
+    """Section of the data subject's report: each guide, eligibility check and authorization the actor reads.
+
+    The clinical indications come only to who wrote them (#241, ADR 11), even without the book.
+    """
     from skeleton.service_api import NotFound
 
-    from .models import EligibilityCheck, Guide, InsuranceBook, Operator
+    from .models import Authorization, ClinicalIndication, EligibilityCheck, Guide, InsuranceBook, Operator
     from .service_api import _queryset
 
+    written = tuple(
+        (gettext("Indicação clínica enviada à operadora"), text)
+        for text in _queryset(ClinicalIndication, actor)
+        .filter(patient_id=patient_id)
+        .order_by("created_at", "sysid")
+        .values_list("text", flat=True)[:100]
+    )
     try:
         book = _queryset(InsuranceBook, actor).get()
     except (InsuranceBook.DoesNotExist, InsuranceBook.MultipleObjectsReturned, NotFound):
-        return ()
+        return written
     rows = _queryset(Guide, actor).filter(book=book, patient_id=patient_id).order_by("performed_on", "sysid")
     names = dict(Operator.objects.filter(book=book).values_list("sysid", "name"))
     labels = dict(Guide.Status.choices)
@@ -172,7 +205,25 @@ def patient_data(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...]
     zone = ZoneInfo(clinic_timezone(actor=actor).name)
     states = dict(EligibilityCheck.Status.choices)
     checks = _queryset(EligibilityCheck, actor).filter(book=book, patient_id=patient_id).order_by("created_at", "sysid")
-    return guides + tuple(
+    situations = dict(Authorization.Status.choices)
+    asked = _queryset(Authorization, actor).filter(book=book, patient_id=patient_id).order_by("created_at", "sysid")
+    authorizations = tuple(
+        (
+            gettext("Autorização prévia de %(day)s") % {"day": row.created_at.astimezone(zone).strftime("%d/%m/%Y")},
+            " · ".join(
+                part
+                for part in (
+                    str(situations[row.status]),
+                    row.guide_number,
+                    row.procedure_term,
+                    names.get(row.operator_id, ""),
+                )
+                if part
+            ),
+        )
+        for row in asked[:100]
+    )
+    checked = tuple(
         (
             gettext("Consulta de elegibilidade de %(day)s")
             % {"day": row.created_at.astimezone(zone).strftime("%d/%m/%Y")},
@@ -182,6 +233,7 @@ def patient_data(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...]
         )
         for row in checks[:100]
     )
+    return guides + checked + authorizations + written
 
 
 def cards_panel(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any] | None:
@@ -241,6 +293,61 @@ def reads_insurance_appointment(*, actor: Any, appointment_id: UUID) -> bool:
     return panel.blocked != "not_insurance"
 
 
+def _authorization(actor: Any, appointment_id: UUID) -> Any:
+    """The panel's data, or ``None`` when there is nothing to say: no authorization and none to ask by webservice."""
+    from skeleton.service_api import NotFound
+
+    from .service_api import InsuranceService
+
+    try:
+        panel = InsuranceService().appointment_authorization(actor=actor, appointment_id=appointment_id)
+    except NotFound:
+        return None
+    # The eligibility panel already says what a card, an operator or a webservice lacks.
+    if panel.latest is None and panel.blocked in ("not_insurance", "no_card", "no_operator", "no_webservice"):
+        return None
+    return panel
+
+
+def authorization_panel(*, actor: Any, appointment_id: UUID, request: Any = None) -> dict[str, Any] | None:
+    """Panel "Autorização prévia" of the appointment (#241): its situation, the button to ask it and to ask again.
+
+    For who reads the book and for the professional of the appointment, who alone sees the field of
+    the clinical indication and what was sent in it (ADR 11).
+    """
+    import uuid
+
+    from django.template.context_processors import csrf
+
+    panel = _authorization(actor, appointment_id)
+    if panel is None:
+        return None
+    return {
+        "panel": panel,
+        "appointment_id": appointment_id,
+        "status_domain": AUTHORIZATION_DOMAIN,
+        "blocked_text": AUTHORIZATION_BLOCKED_TEXTS.get(panel.blocked, ""),
+        "idempotency_key": uuid.uuid4().hex,
+        # The core draws the panel without the request's values (alaorneto/skeleton#1498).
+        **(csrf(request) if request is not None else {}),
+    }
+
+
+def sees_authorization(*, actor: Any, appointment_id: UUID) -> bool:
+    return _authorization(actor, appointment_id) is not None
+
+
+AUTHORIZATION_BLOCKED_TEXTS = {
+    "no_webservice": gettext_lazy("Peça outra autorização no portal da operadora."),
+    "no_card": gettext_lazy("A consulta não tem carteirinha válida do paciente."),
+    "no_operator": gettext_lazy("A operadora da carteirinha não está cadastrada nos Convênios."),
+    "no_procedure": gettext_lazy("O tipo desta consulta não tem um código TUSS para pedir a autorização."),
+    "no_billing_data": gettext_lazy(
+        "Faltam dados do faturamento: o nome da clínica, o conselho ou o CBO-S do profissional."
+    ),
+    "guide_issued": gettext_lazy("A guia desta consulta já foi emitida."),
+}
+
 BLOCKED_TEXTS = {
     "no_card": gettext_lazy("A consulta não tem carteirinha válida do paciente."),
     "no_operator": gettext_lazy("A operadora da carteirinha não está cadastrada nos Convênios."),
@@ -279,6 +386,16 @@ def contributions() -> tuple[Any, ...]:
             visible=reads_insurance_appointment,
             template="med_insurance/_eligibility_panel.html",
         ),
+        SlotContribution(
+            slot="med_scheduling.appointment_panels",
+            name=AUTHORIZATION_PANEL,
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Autorização prévia"),
+            order=46,
+            context=authorization_panel,
+            visible=sees_authorization,
+            template="med_insurance/_authorization_panel.html",
+        ),
     )
 
 
@@ -310,6 +427,12 @@ def register_all() -> None:
         "med_finance.payment_reversed",
         "med_insurance.receipt_on_reversed",
         on_payment_reversed,
+        owner_app=APP_LABEL,
+    )
+    register_consumer(
+        "med_scheduling.appointment_cancelled",
+        "med_insurance.authorization_on_moved",
+        on_appointment_cancelled,
         owner_app=APP_LABEL,
     )
     # The guide's state for other apps (Indicadores, #28): never the patient, card, professional,
@@ -361,6 +484,60 @@ def register_all() -> None:
             "failed": (gettext_lazy("Sem resposta"), "warning"),
         },
     )
+    # The prior authorization (#241): waiting on the operator is neutral, waiting on the clinic is a warning.
+    register_status(
+        AUTHORIZATION_DOMAIN,
+        {
+            "queued": (gettext_lazy("Pedida"), "neutral"),
+            "analysis": (gettext_lazy("Em análise"), "neutral"),
+            "justification": (gettext_lazy("Aguarda justificativa"), "warning"),
+            "documents": (gettext_lazy("Aguarda documentos"), "warning"),
+            "approved": (gettext_lazy("Autorizada"), "success"),
+            "denied": (gettext_lazy("Negada"), "danger"),
+            "cancelled": (gettext_lazy("Cancelada"), "neutral"),
+            "failed": (gettext_lazy("Sem resposta"), "warning"),
+        },
+    )
+    for code, handler, schema, attempts in (
+        (
+            jobs.AUTHORIZATION_JOB,
+            jobs.request_authorization,
+            {
+                "appointment_id": "uuid",
+                "patient_id": "uuid",
+                "coverage_id": "uuid",
+                "operator_id": "uuid",
+                "procedure_code": "str",
+                "council_code": "str",
+                "council_number": "str",
+                "council_state": "str",
+                "cbos": "str",
+                # The record's id or empty: the indication itself is health data and never goes in a payload.
+                "indication_id": "str",
+                "requested_by": "uuid",
+                "request": "str",
+            },
+            5,
+        ),
+        (jobs.REFRESH_JOB, jobs.refresh_authorization, {"authorization_id": "uuid", "request": "str"}, 5),
+        (
+            jobs.AUTHORIZATION_CALL_JOB,
+            jobs.call_authorization,
+            {"authorization_id": "uuid", "operation": "str", "request": "str"},
+            jobs.MAX_ATTEMPTS,
+        ),
+    ):
+        register_job_type(
+            JobType(
+                code=code,
+                handler=handler,
+                payload_schema=schema,
+                run_as="system",
+                max_attempts=attempts,
+                owner_app=APP_LABEL,
+                queue="default",
+            )
+        )
     register_job_type(
         JobType(
             code=jobs.CALL_JOB,

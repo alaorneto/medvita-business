@@ -81,7 +81,7 @@ def test_a_new_receipt_reaches_the_patient_with_access_only(told):
     (notice,) = told.sent
     organization = told.clinic.org_a.pk
     assert notice["patient_id"] == told.adult.sysid and notice["purpose"] == "med_patients.contact"
-    assert f"https://app.example.test/portal/{organization}/apps/med_portal/" in notice["text"]
+    assert f"https://app.example.test/portal/{organization}/apps/med_portal/recibos/" in notice["text"]
     assert "recibo novo" in notice["text"] and "cardiologia" not in notice["text"] and "250" not in notice["text"]
     pay(told, told.child, "child")  # The child has no access to the portal.
     assert len(told.sent) == 1
@@ -94,6 +94,8 @@ def test_a_new_document_and_a_revoked_access(told):
         notices.on_document_issued(envelope)
     (notice,) = told.sent
     assert "documento novo" in notice["text"] and "certificate" not in notice["text"]
+    # The page that lists it (#227), and nothing of which document it is.
+    assert notice["text"].endswith("/apps/med_portal/documentos/") and str(envelope.record_sysid) not in notice["text"]
     assert notice["idempotency_key"] == f"med_portal:document:{envelope.record_sysid}"
     told.revoke(told.links(told.adult)[0])
     with told.clinic.as_system(told.clinic.org_a):

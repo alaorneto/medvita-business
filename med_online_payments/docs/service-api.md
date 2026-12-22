@@ -34,7 +34,7 @@
 
 ## DTOs
 
-`AccountInfo`, `LinkInfo` e `PortalPrepayment`, congelados, com datas em UTC. `AccountInfo.prepaid_schedules` e `prepay_hours` são do pagamento antecipado; `PortalPrepayment` traz o nome de exibição do paciente, o horário, o valor, o prazo e a página. `LinkInfo.expired` diz se um link aberto passou da validade; `url` é a página do Mercado Pago. `TerminalInfo` e `TerminalChargeInfo` são da maquininha (#115), sem dado do cartão. `StatementInfo`, `BankLineInfo`, `Suggestion` e `LedgerAccountChoice` são da conciliação (#116); `StatementInfo.again` diz que o arquivo já tinha sido importado. `ConnectionInfo.state` é `untested`, `connected` ou `refused`. Nenhum traz credencial; o texto do banco de `BankLineInfo.description` pode nomear o pagador.
+`AccountInfo`, `LinkInfo` e `PortalPrepayment`, congelados, com datas em UTC. `AccountInfo.prepaid_schedules` e `prepay_hours` são do pagamento antecipado; `PortalPrepayment` traz o nome de exibição do paciente, o horário, o valor, o prazo, a página (vazia enquanto o Mercado Pago a prepara) e a consulta (#227). `LinkInfo.expired` diz se um link aberto passou da validade; `url` é a página do Mercado Pago. `TerminalInfo` e `TerminalChargeInfo` são da maquininha (#115), sem dado do cartão. `StatementInfo`, `BankLineInfo`, `Suggestion` e `LedgerAccountChoice` são da conciliação (#116); `StatementInfo.again` diz que o arquivo já tinha sido importado. `ConnectionInfo.state` é `untested`, `connected` ou `refused`. Nenhum traz credencial; o texto do banco de `BankLineInfo.description` pode nomear o pagador.
 
 ## Pontos de extensão usados
 
@@ -44,11 +44,12 @@
 - **Pagamento antecipado (#49, Medvita Core 0.24):** `register_charge_origin("med_online_payments")`, `create_charge_by_origin` e `cancel_charge_by_origin`; `SchedulingService.appointment_notice`, `confirm_by_patient` e `cancel_by_patient` nos consumidores de `med_scheduling.appointment_booked` e `appointment_cancelled` e no job `med_online_payments.prepayment_deadline`; `PatientService.portal_patients(scope="act")`.
 - **Livro (núcleo 0.35, `org.skeleton.ledger`):** `LedgerService.account_keys`, `accounts` e `account_statement`, com o ator, na conciliação (#116).
 - **Financeiro, na versão que os oferece:** o encaixe `med_finance.tabs` (`med_online_payments.reconciliation`, a aba Conciliação) e `register_payment_link("med_online_payments.link")`, o link no texto de "Cobrar".
-- **Encaixes:** `med_finance.charge_panels` (`med_online_payments.link`) e `med_portal.home_panels` (`med_online_payments.prepayments`), por nome.
+- **Encaixes:** `med_finance.charge_panels` (`med_online_payments.link`) e `med_portal.home_tasks` (`med_online_payments.prepayments`), por nome.
 
 A app não publica eventos nem oferece registries.
 
 ## Histórico de versões
 
+- 0.6.0: `PortalPrepayment.appointment_id`, e `url` vazia enquanto a página do pagamento é preparada (#227).
 - 0.6.0: a situação da conexão, o link vivo de uma conta, a aba Conciliação e a configuração em um só formulário (#231).
 - 0.4.0: primeira versão (epic #112), com o pagamento antecipado do agendamento online (#49).

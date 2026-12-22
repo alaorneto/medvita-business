@@ -1,14 +1,16 @@
-{% extends "skeleton/portal/base.html" %}{% load i18n med_portal_format skeleton_format %}
+{% extends "skeleton/portal/base.html" %}{% load i18n static med_portal_format skeleton_format tz %}
 {% block title %}{% translate "Recibo" %} {{ receipt.number }} · {% firstof organization_brand.display_name site_name %}{% endblock %}
-{% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Recibos" %}</p><h1>{% translate "Recibo" %} {{ receipt.number }} · {% translate "2ª via" %}</h1><p class="page-description">{% translate "Use a impressão do navegador para imprimir ou salvar em PDF." %}</p></div><div class="flex shrink-0 gap-2"><a class="btn btn-secondary" href="{% url 'med_portal_portal:receipts' organization_id %}">{% translate "Voltar" %}</a></div></div>
+{% block content %}{% timezone zone %}
+<nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'med_portal_portal:receipts' organization_id %}">{% translate "Recibos" %}</a></li><li><span aria-current="page">{% translate "Recibo" %} {{ receipt.number }}</span></li></ol></nav>
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Recibo" %} {{ receipt.number }}</h1><p class="page-description">{% translate "Para guardar no celular, abra a impressão e escolha Salvar como PDF." %}</p></div><div class="flex shrink-0 gap-2"><button type="button" class="btn btn-primary" data-portal-print hidden>{% include "skeleton/web/components/icon.html" with name="printer" class="size-4" only %}{% translate "Salvar ou imprimir" %}</button></div></div>
+{% if receipt.voided %}<div class="alert alert-danger mb-4 max-w-2xl" role="status">{% blocktranslate with when=receipt.voided_at|date:"d/m/Y" %}Este recibo foi anulado em {{ when }} e não vale mais.{% endblocktranslate %}</div>{% endif %}
 <article class="card print-page max-w-2xl">
-<header><p class="cell-primary">{{ receipt.issuer_name }}</p>{% if receipt.issuer_address or receipt.issuer_phone %}<p class="cell-secondary">{{ receipt.issuer_address }}{% if receipt.issuer_address and receipt.issuer_phone %} · {% endif %}{{ receipt.issuer_phone }}</p>{% endif %}</header>
-{% if receipt.voided %}<p class="mt-3">{{ "cancelled"|status_badge:_("Anulado") }} {% blocktranslate with when=receipt.voided_at|date:"d/m/Y" %}Este recibo foi anulado em {{ when }}.{% endblocktranslate %}</p>{% endif %}
+<header><p class="cell-primary">{% translate "Recibo" %} {{ receipt.number }} · {% translate "2ª via" %}{% if receipt.voided %} {{ "cancelled"|status_badge:_("Anulado") }}{% endif %}</p><p class="cell-secondary">{{ receipt.issuer_name }}{% if receipt.issuer_address %} · {{ receipt.issuer_address }}{% endif %}{% if receipt.issuer_phone %} · {{ receipt.issuer_phone }}{% endif %}</p></header>
 <p class="mt-4 text-sm/6 text-body">{% blocktranslate with payer=receipt.payer_name amount=receipt.amount|reais patient=receipt.patient_name description=receipt.description %}Recebi de {{ payer }} a importância de {{ amount }}, referente a {{ description }} de {{ patient }}, pago em {{ method }}.{% endblocktranslate %}</p>
 {% if receipt.balance %}<p class="mt-3 text-sm/6 text-body">{% blocktranslate with total=receipt.charge_total|reais balance=receipt.balance|reais code=receipt.charge_code %}Pagamento parcial da conta {{ code }}, de {{ total }}; saldo {{ balance }}.{% endblocktranslate %}</p>{% endif %}
 {% if receipt.professional_name or receipt.service_at %}<p class="mt-3 text-sm/6 text-body">{% if receipt.professional_name %}{% translate "Profissional:" %} {{ receipt.professional_name }}{% if receipt.professional_council %} · {{ receipt.professional_council }}{% endif %}{% endif %}{% if receipt.service_at %}{% if receipt.professional_name %} · {% endif %}{% translate "Atendimento em" %} {{ receipt.service_at|date:"d/m/Y" }}{% endif %}</p>{% endif %}
 <p class="mt-3 text-sm/6 text-body">{% translate "Emitido em" %} {{ receipt.issued_at|date:"d/m/Y" }}</p>
-<footer class="mt-6 helptext"><p>{% translate "Código de verificação:" %} <span translate="no">{{ receipt.seal_digest }}</span></p><p>{% translate "Este recibo não substitui documento fiscal." %}</p></footer>
+<footer class="mt-6 helptext"><p>{% translate "Código de verificação:" %} <span translate="no" class="break-all">{{ receipt.seal_digest }}</span></p><p>{% translate "Mostra que este recibo é o original." %} {% translate "Este recibo não substitui documento fiscal." %}</p></footer>
 </article>
+<script src="{% static 'med_portal/med_portal.js' %}" defer></script>{% endtimezone %}
 {% endblock %}

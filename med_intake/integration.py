@@ -127,12 +127,38 @@ def clinical_visible(*, actor, patient_id, **kwargs):
     return any(row.answered_at for row in IntakeService().patient_requests(actor=actor, patient_id=patient_id))
 
 
-def portal_panel(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
-    """Panel "Pré-consultas pendentes" of the portal's home (#47): the forms the person has to answer."""
+def portal_tasks(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
+    """The forms the person has to answer, on the portal's home (#47, #227)."""
+    from zoneinfo import ZoneInfo
+
+    from django.urls import reverse
+
+    from applications.med_patients.service_api import clinic_timezone
+
     from .service_api import IntakeService
 
-    rows = IntakeService().portal_requests(actor=actor)
-    return {"requests": rows} if rows else None
+    found = IntakeService().portal_requests(actor=actor)
+    if not found:
+        return None
+    zone = ZoneInfo(clinic_timezone(actor=actor).name)
+    return {
+        "rows": [
+            {
+                "title": gettext("Responder a pré-consulta: %(form)s") % {"form": item.form_name},
+                "detail": gettext("Algumas perguntas antes da consulta de %(day)s")
+                % {"day": item.appointment_starts_at.astimezone(zone).strftime("%d/%m")},
+                "icon": "tasks",
+                "appointment_id": item.appointment_id,
+                "patient_id": item.patient_id,
+                "action": {
+                    "label": gettext("Continuar") if item.started else gettext("Responder"),
+                    "url": reverse("med_intake_portal:answer", args=(organization_id, item.sysid)),
+                    "subject": item.form_name,
+                },
+            }
+            for item in found
+        ]
+    }
 
 
 def contributions() -> tuple[Any, ...]:
@@ -140,12 +166,12 @@ def contributions() -> tuple[Any, ...]:
 
     return (
         SlotContribution(
-            slot="med_portal.home_panels",
+            slot="med_portal.home_tasks",
             name="med_intake.pending",
             owner_app=APP_LABEL,
             label=gettext_lazy("Pré-consultas pendentes"),
-            context=portal_panel,
-            template="med_intake/portal_panel.html",
+            context=portal_tasks,
+            template="skeleton/web/components/action-list.html",
             order=20,
         ),
         SlotContribution(

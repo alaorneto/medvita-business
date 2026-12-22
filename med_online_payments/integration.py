@@ -148,13 +148,13 @@ def contributions() -> tuple[Any, ...]:
             template="med_online_payments/_charge_panel.html",
         ),
         SlotContribution(
-            slot="med_portal.home_panels",
+            slot="med_portal.home_tasks",
             name="med_online_payments.prepayments",
             owner_app=APP_LABEL,
             label=gettext_lazy("Pagamento antecipado"),
             order=5,
-            context=portal_panel,
-            template="med_online_payments/portal_panel.html",
+            context=portal_tasks,
+            template="skeleton/web/components/action-list.html",
         ),
     )
 
@@ -214,6 +214,7 @@ def register_jobs() -> None:
     for event, name in (
         ("med_finance.charge_paid", "dunning_on_paid"),
         ("med_finance.charge_cancelled", "dunning_on_cancelled"),
+        ("med_finance.charge_written_off", "dunning_on_written_off"),
     ):
         register_consumer(event, f"{APP_LABEL}.{name}", dunning.on_charge_closed, owner_app=APP_LABEL)
     register_consumer(
@@ -268,12 +269,67 @@ def register_prepayments() -> None:
     )
 
 
-def portal_panel(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
-    """Panel "Pagamento antecipado" of the portal's home (#49): the appointments waiting for the payment."""
-    from .service_api import OnlinePaymentsService
+def portal_tasks(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
+    """The prepayments on the portal's home (#49, #227): what to pay, until when, and the provider's page.
 
-    rows = OnlinePaymentsService().portal_prepayments(actor=actor)
-    return {"prepayments": rows} if rows else None
+    ``lead`` is what the home says on top of the appointment. While the provider's page is being made
+    the row has no action, and the sentence says so.
+    """
+    from zoneinfo import ZoneInfo
+
+    from applications.med_patients.service_api import clinic_timezone
+
+    from .service_api import OnlinePaymentsService
+    from .templatetags.med_online_payments_format import reais
+
+    found = OnlinePaymentsService().portal_prepayments(actor=actor)
+    if not found:
+        return None
+    zone = ZoneInfo(clinic_timezone(actor=actor).name)
+    rows: list[dict[str, Any]] = []
+    for item in found:
+        until, day = _deadline_text(item.deadline, zone), item.starts_at.astimezone(zone).strftime("%d/%m")
+        words = {"amount": reais(item.amount), "until": until, "day": day}
+        row: dict[str, Any] = {
+            "title": gettext("Pagar a consulta de %(day)s") % words,
+            "detail": gettext("%(amount)s · pague até %(until)s, para não perder o horário") % words,
+            "icon": "billing",
+            "tone": "warning",
+            "appointment_id": item.appointment_id,
+            "patient_id": item.patient_id,
+            "lead": {
+                "holds": True,
+                "eyebrow": gettext("Falta pagar para confirmar"),
+                "detail": gettext(
+                    "%(amount)s, até %(until)s. Sem o pagamento, o horário volta para a agenda. "
+                    "O pagamento abre no Mercado Pago."
+                )
+                % words,
+                "notice": gettext("Horário reservado. Pague até %(until)s, para confirmar.") % words,
+            },
+        }
+        if item.url:
+            row["action"] = {"label": gettext("Pagar agora"), "url": item.url, "subject": row["title"]}
+        else:
+            row["lead"]["detail"] = (
+                gettext(
+                    "%(amount)s, até %(until)s. Estamos preparando a página do pagamento: "
+                    "atualize esta página em alguns segundos."
+                )
+                % words
+            )
+        rows.append(row)
+    return {"rows": rows}
+
+
+def _deadline_text(deadline: Any, zone: Any) -> str:
+    """ "hoje, às 18:00" or "22/12, às 18:00", on the clinic's clock."""
+    from django.utils import timezone
+
+    local = deadline.astimezone(zone)
+    today = timezone.now().astimezone(zone).date()
+    day = gettext("hoje") if local.date() == today else local.strftime("%d/%m")
+    return gettext("%(day)s, às %(hour)s") % {"day": day, "hour": local.strftime("%H:%M")}
 
 
 def register_all() -> None:
