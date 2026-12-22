@@ -1,6 +1,6 @@
 """The renewal of a prescription asked in the patient portal (#131): the author approves or refuses it.
 
-The Prescrição fills the portal's slot ``med_portal.home_panels`` by name and keeps its own portal
+The Prescrição fills the portal's slot ``med_portal.home_links`` by name and keeps its own portal
 page (``/portal/<org>/apps/med_prescription/renovar/``), authorized by the portal's link of the
 patient; neither app imports the other. Approving opens a draft of the same chart with the items of
 the source prescription, which the doctor reviews and issues as usual.
@@ -71,7 +71,7 @@ def portal(clinic):
 
 def test_the_person_asks_and_the_author_approves_into_a_new_draft(portal):
     home = portal.people.home(portal.client).content.decode()
-    assert "Renovação de receita" in home and "Amoxicilina" in home and "Creme de ureia" not in home
+    assert "Renovar receita" in home and portal.url in home and "Amoxicilina" not in home
     page = portal.client.get(portal.url)
     assert page.status_code == 200 and "Amoxicilina" in page.content.decode()
     source_id = str(portal.source.header.sysid)

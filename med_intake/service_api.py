@@ -191,6 +191,7 @@ class PortalIntake:
     professional_name: str
     deadline: datetime
     started: bool
+    appointment_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1331,6 +1332,7 @@ class IntakeService(ServiceAPI):
                 appointment.professional_name,
                 row.deadline,
                 bool(row.draft),
+                row.appointment_id,
             )
             for row, appointment, patients in rows
         )

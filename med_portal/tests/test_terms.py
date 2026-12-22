@@ -54,7 +54,7 @@ def test_the_person_reads_and_accepts_and_the_registry_records_the_consent(ready
     client = enter(ready)
     home = ready.home(client).content.decode()
     url = term_url(ready, term, ready.adult)
-    assert "Termos para aceitar" in home and "Termo de contato" in home and url in home
+    assert "O que falta fazer" in home and "Ler e aceitar: Termo de contato" in home and url in home
     page = client.get(url)
     assert page.status_code == 200 and "Autorizo a clínica a me contatar." in page.content.decode()
     refused = client.post(url, {"version": "1"})
@@ -67,7 +67,7 @@ def test_the_person_reads_and_accepts_and_the_registry_records_the_consent(ready
         evidence = PortalTermAcceptance.objects.get(patient_id=ready.adult.sysid)
     assert evidence.consent_id == consent.sysid and len(evidence.digest) == 64 and evidence.access_id
     assert str(evidence.sysid) in consent.evidence_note
-    assert "Termos para aceitar" not in ready.home(client).content.decode()
+    assert "O que falta fazer" not in ready.home(client).content.decode()
     assert client.get(url).status_code == 404
 
 
@@ -117,24 +117,68 @@ def test_an_inactive_term_is_not_asked_and_the_clinic_rules_hold(ready):
             actor=actor, term_id=term.sysid, is_active=False, expected_revision=term.revision
         )
     client = enter(ready)
-    assert "Termos para aceitar" not in ready.home(client).content.decode()
+    assert "O que falta fazer" not in ready.home(client).content.decode()
     assert client.get(term_url(ready, term, ready.adult)).status_code == 404
 
 
 def test_the_clinic_pages(ready):
     admin = Client()
     admin.force_login(ready.side.admin)
-    base = reverse("med_portal:terms", args=(ready.clinic.org_a.pk,))
+    organization = ready.clinic.org_a.pk
+    base = reverse("med_portal:settings_terms", args=(organization,))
     listing = admin.get(base)
+    new_url = reverse("med_portal:settings_term_new", args=(organization,))
     assert listing.status_code == 200 and "Novo termo" in listing.content.decode()
-    created = admin.post(base, {"purpose": PURPOSE, "title": "Termo", "body": "Texto.", "nonce": "n1"})
+    assert new_url in listing.content.decode() and "Nenhum termo." in listing.content.decode()
+    assert "Publicar no portal" in admin.get(new_url).content.decode()
+    created = admin.post(new_url, {"purpose": PURPOSE, "title": "Termo", "body": "Texto.", "nonce": "n1"})
     assert created.status_code == 302
     with ready.clinic.as_user(ready.side.admin) as actor:
         (term,) = PortalService().terms(actor=actor)
-    one = reverse("med_portal:term", args=(ready.clinic.org_a.pk, term.sysid))
+    one = reverse("med_portal:settings_term", args=(organization, term.sysid))
     page = admin.get(one)
-    assert page.status_code == 200 and "Publicar versão nova" in page.content.decode()
+    text = page.content.decode()
+    assert page.status_code == 200 and "Publicar versão nova" in text and "Desativar termo" in text
+    assert "Quem já aceitou precisará aceitar a versão nova." in text
+    stale = admin.post(one, {"toggle": "1", "expected_revision": term.revision + 5})
+    assert stale.status_code == 302
+    with ready.clinic.as_user(ready.side.admin) as actor:
+        assert PortalService().terms(actor=actor)[0].is_active
     new = admin.post(one, {"title": "Termo", "body": "Texto 2.", "expected_revision": term.revision})
     assert new.status_code == 302
     with ready.clinic.as_user(ready.side.admin) as actor:
         assert PortalService().terms(actor=actor)[0].version == 2
+    # The only purpose of the clinic has its term now: no button that leads nowhere, and why.
+    listing = admin.get(base).content.decode()
+    assert "Novo termo" not in listing and "todas já têm o seu" in listing
+    # Who only reads the portal sees the terms and writes none; the other clinic sees neither.
+    doctor = Client()
+    doctor.force_login(ready.side.doctor)
+    assert "Novo termo" not in doctor.get(base).content.decode()
+    assert doctor.get(new_url).status_code == 404 and doctor.post(one, {"toggle": "1"}).status_code == 404
+    other = Client()
+    other.force_login(ready.clinic.b.admin)
+    assert other.get(one).status_code == 404
+
+
+def test_the_portal_is_a_tab_of_the_settings_and_no_step_of_the_setup(clinic):
+    """Configurações › Mensagens e portal › Portal (#227): "Salvar" or "Agora não"; the old address leads there."""
+    clinic.activate("med_portal")
+    admin = Client()
+    admin.force_login(clinic.a.admin)
+    organization = clinic.org_a.pk
+    url = reverse("med_portal:settings_portal", args=(organization,))
+    assert admin.get(reverse("med_portal:setup", args=(organization,))).url == url
+    assert admin.get(reverse("med_portal:settings", args=(organization,))).url == url
+    page = admin.get(url).content.decode()
+    assert "Salvar" in page and "Agora não" in page and "Salvar e continuar" not in page
+    assert reverse("web:external", args=(organization,)) in page
+    with clinic.as_user(clinic.a.admin) as actor:
+        flow = PatientService().setup_flow(actor=actor)
+        assert "med_portal.portal" not in {step.code for step in flow.steps}
+    group = clinic.a.groups["reception"]
+    assert admin.post(url, {"writer_groups": [str(group)]}).url == url
+    assert "O portal está configurado" in admin.get(url).content.decode()
+    member = Client()
+    member.force_login(clinic.a.reception)
+    assert member.get(url).status_code in (200, 404)

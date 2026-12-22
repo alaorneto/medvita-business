@@ -1,0 +1,2 @@
+{% load i18n skeleton_format %}<a href="{% url 'med_portal:settings_portal' organization_id %}"{% if settings_section == "portal" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="external_people"|concept_icon class="size-4" only %}{% translate "Portal" %}</a>
+<a href="{% url 'med_portal:settings_terms' organization_id %}"{% if settings_section == "terms" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="documentation"|concept_icon class="size-4" only %}{% translate "Termos" %}</a>

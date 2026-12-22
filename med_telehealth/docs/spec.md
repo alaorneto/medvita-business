@@ -58,7 +58,7 @@ A teleconsulta conforme a Resolução CFM 2.314/2022 (#17), no grupo **Atendimen
 
 **O portal (#133).**
 
-- O quadro "Teleconsultas" da página inicial do portal lista as teleconsultas não terminadas dos pacientes da pessoa.
+- A página inicial do portal diz quando a sala abre e, com ela aberta, mostra "Entrar na sala" no topo (`med_portal.home_tasks`), só a quem age pelo paciente: o acompanhante vê a consulta e não entra, porque o termo da sala é do paciente (#227).
 - "Entrar na sala" abre a mesma página do link, por um link de 30 minutos.
 
 **Registros:**

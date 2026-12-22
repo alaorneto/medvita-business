@@ -211,34 +211,54 @@ def has_room(*, actor: Any, appointment_id: UUID) -> bool:
     return True
 
 
-def portal_panel(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
-    """Panel "Teleconsultas" of the portal's home (#133): the rooms the person enters, or will."""
+def portal_tasks(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
+    """The teleconsultations on the portal's home (#133, #227): "Entrar na sala" once it is open, or when it opens.
+
+    ``lead`` is what the home says on top of the appointment; a room not open yet has no action, so
+    it is only that sentence.
+    """
     from zoneinfo import ZoneInfo
 
-    from django.template.context_processors import csrf
+    from django.urls import reverse
 
     from applications.med_patients.service_api import clinic_timezone
 
     from .service_api import TelehealthService
 
-    rows = TelehealthService().portal_rooms(actor=actor)
-    if not rows:
+    rooms = TelehealthService().portal_rooms(actor=actor)
+    if not rooms:
         return None
     # The hours are the clinic's, whatever the person's zone.
     zone = ZoneInfo(clinic_timezone(actor=actor).name)
-    items = [
-        {
-            "appointment_id": row.appointment_id,
-            "day": row.starts_at.astimezone(zone).strftime("%d/%m/%Y"),
-            "hour": row.starts_at.astimezone(zone).strftime("%H:%M"),
-            "opens": row.opens_at.astimezone(zone).strftime("%H:%M"),
-            "professional_name": row.professional_name,
-            "can_enter": row.can_enter,
+    rows: list[dict[str, Any]] = []
+    for room in rooms:
+        starts, opens = room.starts_at.astimezone(zone), room.opens_at.astimezone(zone)
+        row: dict[str, Any] = {
+            "title": gettext("Teleconsulta de %(day)s, às %(hour)s")
+            % {"day": starts.strftime("%d/%m"), "hour": starts.strftime("%H:%M")},
+            "detail": room.professional_name,
+            "icon": "connected_devices",
+            "appointment_id": room.appointment_id,
+            "patient_id": room.patient_id,
         }
-        for row in rows
-    ]
-    # The core draws the panel without the request's values (alaorneto/skeleton#1498).
-    return {"rooms": items, "organization_id": organization_id, **csrf(request)}
+        if room.can_enter:
+            row["action"] = {
+                "label": gettext("Entrar na sala"),
+                "url": reverse("med_telehealth_portal:enter", args=(organization_id, room.appointment_id)),
+                "method": "post",
+            }
+            row["lead"] = {
+                "now": True,
+                "eyebrow": gettext("Sua consulta é agora"),
+                "detail": gettext("A chamada é no navegador, sem instalar nada."),
+            }
+        else:
+            row["lead"] = {
+                "detail": gettext("A sala abre às %(hour)s, 15 minutos antes, aqui no portal.")
+                % {"hour": opens.strftime("%H:%M")}
+            }
+        rows.append(row)
+    return {"rows": rows}
 
 
 def contributions() -> tuple[Any, ...]:
@@ -266,13 +286,13 @@ def contributions() -> tuple[Any, ...]:
             method="get",
         ),
         SlotContribution(
-            slot="med_portal.home_panels",
+            slot="med_portal.home_tasks",
             name="med_telehealth.rooms",
             owner_app=APP_LABEL,
             label=gettext_lazy("Teleconsultas"),
-            order=5,
-            context=portal_panel,
-            template="med_telehealth/portal_panel.html",
+            order=10,
+            context=portal_tasks,
+            template="skeleton/web/components/action-list.html",
         ),
     )
 

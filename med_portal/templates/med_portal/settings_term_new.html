@@ -1,0 +1,5 @@
+{% extends "med_portal/settings_page.html" %}{% load i18n %}{% block title %}{% translate "Novo termo" %} · {% translate "Termos do portal" %} · {{ site_name }}{% endblock %}
+{% block eyebrow %} · <a href="{% url 'med_portal:settings_terms' organization_id %}">{% translate "Termos" %}</a>{% endblock %}
+{% block heading %}{% translate "Novo termo" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "O portal passa a pedir o aceite deste termo a cada paciente com acesso." %}</p>{% endblock %}
+{% block body %}<form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="nonce" value="{{ nonce }}">{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" with hide_marks=True %}<div class="form-actions"><a class="btn btn-secondary" href="{% url 'med_portal:settings_terms' organization_id %}">{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% translate "Publicar no portal" %}</button></div></form>{% endblock %}

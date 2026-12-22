@@ -12,7 +12,7 @@ O acesso do paciente, ou do representante legal, ao portal da clínica: o convit
 - acompanhante que não é representante legal (#193);
 - aviso fora do e-mail do núcleo (#194).
 
-As páginas de pagamento, receita, documentos e acompanhante vêm nas issues do epic #44; as outras apps entram na página inicial pelo encaixe `med_portal.home_panels`.
+As outras apps entram na página inicial só pelos encaixes, sem que o Portal as conheça: o que falta fazer por `med_portal.home_tasks`, uma página própria por `med_portal.home_links` e um quadro por `med_portal.home_panels`. A regra de remarcar e cancelar é da Agenda: aqui só o link e a página.
 
 ## Tabelas
 

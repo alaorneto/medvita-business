@@ -42,6 +42,7 @@
     "documentation_root": "docs",
     "model_ui": [],
     "navigation": [],
+    "portal_urls": "applications.med_business_example.portal_urls",
     "service_api": {
       "classes": [
         "ReferenceService"

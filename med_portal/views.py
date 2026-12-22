@@ -8,14 +8,14 @@ email is the registry's, read by the service.
 from __future__ import annotations
 
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from django.contrib import messages
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.utils.translation import gettext
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_POST, require_safe
 
 from applications.med_patients.service_api import PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
@@ -52,17 +52,38 @@ def _revision(request: HttpRequest) -> int:
         return 0
 
 
+@require_safe
+@clinic_page()
+def settings_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The app's one screen in Configurações › Mensagens e portal: it only leads to the first tab.
+
+    The core guards this route with ``apps.manage`` (the screen of the manifest); each tab keeps its
+    own authorization.
+    """
+    return redirect("med_portal:settings_portal", organization_id)
+
+
+@require_safe
 @clinic_page()
 def setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The step "Portal do paciente" of the clinic setup assistant: the portal, shared with the groups chosen."""
+    """The old address of the setup step (before #227): the portal is a tab of the settings now."""
+    return redirect("med_portal:settings_portal", organization_id)
+
+
+@clinic_page()
+def settings_portal(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Configurações › Mensagens e portal › Portal: the portal, shared with the groups chosen."""
     from skeleton.service_api.access import AccessService
     from skeleton.service_api.organizations import OrganizationService
 
-    flow = PatientService().setup_flow(actor=request.user, current="med_portal.portal")
     service = PortalService()
-    context: dict[str, Any] = {"organization_id": organization_id, "setup_flow": flow}
+    context: dict[str, Any] = {
+        "organization_id": organization_id,
+        "settings_section": "portal",
+        "can_open_external": "external.manage" in AccessService().capabilities(actor=request.user),
+    }
     if service.is_set_up(actor=request.user):
-        return render(request, "med_portal/setup.html", {**context, "done": True})
+        return render(request, "med_portal/settings_portal.html", {**context, "done": True})
     try:
         groups = OrganizationService().groups(actor=request.user, page_size=100).items
     except Forbidden:
@@ -96,8 +117,8 @@ def setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 form.add_error(None, conflict_text(error))
             else:
                 messages.success(request, gettext("Portal do paciente configurado."))
-                return redirect("med_patients:clinic_setup", organization_id)
-    return render(request, "med_portal/setup.html", {**context, "form": form, "done": False}, status=status)
+                return redirect("med_portal:settings_portal", organization_id)
+    return render(request, "med_portal/settings_portal.html", {**context, "form": form, "done": False}, status=status)
 
 
 @require_POST
@@ -146,22 +167,42 @@ def revoke(request: HttpRequest, organization_id: UUID, link_id: UUID) -> HttpRe
     return redirect("med_patients:detail", organization_id, link.patient_id)
 
 
+def _free_purposes(request: HttpRequest, rows: tuple[Any, ...]) -> list[Any]:
+    """The consent purposes without a term yet: each one takes only one."""
+    taken = {row.purpose for row in rows}
+    return [item for item in PatientService().consent_purposes(actor=request.user) if item.code not in taken]
+
+
+@require_safe
 @clinic_page()
-def terms(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """Configuração › Termos do portal (#132): the terms and a new one."""
+def settings_terms(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Configurações › Mensagens e portal › Termos (#132): the terms, and "Novo termo"."""
     service = PortalService()
+    context: dict[str, Any] = {"organization_id": organization_id, "settings_section": "terms"}
     try:
         portal = service.portal(actor=request.user)
         rows = service.terms(actor=request.user)
     except NotFound:
-        return render(request, "med_portal/terms.html", {"organization_id": organization_id, "not_set_up": True})
-    taken = {row.purpose for row in rows}
-    purposes = [item for item in PatientService().consent_purposes(actor=request.user) if item.code not in taken]
-    form = forms.TermForm(request.POST or None, purposes=purposes) if portal.writable else None
+        return render(request, "med_portal/settings_terms.html", {**context, "not_set_up": True})
+    can_add = portal.writable and bool(_free_purposes(request, rows))
+    context |= {"terms": rows, "writable": portal.writable, "can_add": can_add}
+    return render(request, "med_portal/settings_terms.html", context)
+
+
+@clinic_page()
+def settings_term_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """A new term, for a purpose that has none."""
+    service = PortalService()
+    try:
+        portal = service.portal(actor=request.user)
+        purposes = _free_purposes(request, service.terms(actor=request.user))
+    except NotFound:
+        raise Http404 from None
+    if not portal.writable:
+        raise Http404
+    form = forms.TermForm(request.POST or None, purposes=purposes)
     status = 200
     if request.method == "POST":
-        if form is None:
-            raise Http404
         status = 400
         if form.is_valid():
             try:
@@ -181,21 +222,18 @@ def terms(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 form.add_error(None, conflict_text(error))
             else:
                 messages.success(request, gettext("Termo publicado no portal."))
-                return redirect("med_portal:terms", organization_id)
-    from uuid import uuid4
-
+                return redirect("med_portal:settings_terms", organization_id)
     context = {
         "organization_id": organization_id,
-        "terms": rows,
+        "settings_section": "terms",
         "form": form,
-        "has_purposes": bool(purposes),
         "nonce": request.POST.get("nonce") or uuid4().hex,
     }
-    return render(request, "med_portal/terms.html", context, status=status)
+    return render(request, "med_portal/settings_term_new.html", context, status=status)
 
 
 @clinic_page()
-def term(request: HttpRequest, organization_id: UUID, term_id: UUID) -> HttpResponse:
+def settings_term(request: HttpRequest, organization_id: UUID, term_id: UUID) -> HttpResponse:
     """A term: a new version of the text, or turn it off and on."""
     service = PortalService()
     try:
@@ -225,7 +263,7 @@ def term(request: HttpRequest, organization_id: UUID, term_id: UUID) -> HttpResp
                         expected_revision=_revision(request),
                     )
                     messages.success(request, gettext("Situação do termo alterada."))
-                    return redirect("med_portal:term", organization_id, term_id)
+                    return redirect("med_portal:settings_term", organization_id, term_id)
                 if form.is_valid():
                     changed = service.publish_term_version(
                         actor=request.user,
@@ -238,12 +276,21 @@ def term(request: HttpRequest, organization_id: UUID, term_id: UUID) -> HttpResp
                         messages.info(request, gettext("O texto não mudou; a versão continua a mesma."))
                     else:
                         messages.success(request, gettext("Versão nova publicada; o portal pede o aceite de novo."))
-                    return redirect("med_portal:term", organization_id, term_id)
+                    return redirect("med_portal:settings_term", organization_id, term_id)
         except (NotFound, Forbidden):
             raise Http404 from None
-        except InvalidInput as error:
-            form.add_error(None, _errors(error))
-        except Conflict as error:
-            form.add_error(None, conflict_text(error))
-    context = {"organization_id": organization_id, "term": found, "form": form, "writable": portal.writable}
-    return render(request, "med_portal/term.html", context, status=status)
+        except (InvalidInput, Conflict) as error:
+            text = conflict_text(error) if isinstance(error, Conflict) else _errors(error)
+            if "toggle" in request.POST:
+                # The button has no form to show the refusal in: the page comes back as the term is now.
+                messages.error(request, text)
+                return redirect("med_portal:settings_term", organization_id, term_id)
+            form.add_error(None, text)
+    context = {
+        "organization_id": organization_id,
+        "settings_section": "terms",
+        "term": found,
+        "form": form,
+        "writable": portal.writable,
+    }
+    return render(request, "med_portal/settings_term.html", context, status=status)

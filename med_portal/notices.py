@@ -1,8 +1,8 @@
 """The notices of what is new in the portal (#194), on the patient's preferred channel.
 
 The consumers of the owner apps' events (a document issued by the chart, a receipt issued by the
-desk) tell the patient that there is something new in the portal, with its address and never the
-content: no kind of document, no amount, no name. Only a patient with a live access to the portal (a
+desk) tell the patient that there is something new in the portal, with the address of the page that
+lists it and never the content: no kind of document, no amount, no name. Only a patient with a live access to the portal (a
 link of theirs, of the legal representative or of a companion) is told, through
 ``PatientService.send_notice``, which rechecks the contact and the consent of the registry on
 every call. They run in ``system_context`` (``actor=None``); a failure of the provider is left for
@@ -20,6 +20,10 @@ APP_LABEL = "med_portal"
 PURPOSE = "med_patients.contact"
 
 
+# The page of the portal with what is new (#227): the address names the kind the text already says, nothing else.
+PATHS = {"document": "documentos/", "receipt": "recibos/"}
+
+
 def text(kind: str, url: str) -> str:
     """The notice: what kind of thing is new and the portal's address; nothing of its content."""
     texts = {
@@ -30,7 +34,7 @@ def text(kind: str, url: str) -> str:
 
 
 def tell(patient_id: UUID, kind: str, key: str) -> str:
-    """Tell the patient something is new in the portal; returns what happened, as a code."""
+    """Tell the patient something is new in the portal, on the page that has it; returns what happened, as a code."""
     from applications.med_patients.service_api import PatientService
     from skeleton.service_api import Conflict, InvalidInput, NotFound, Unavailable
     from skeleton.service_api.external import ExternalAccessService
@@ -40,7 +44,7 @@ def tell(patient_id: UUID, kind: str, key: str) -> str:
     if not PortalLink.objects.filter(patient_id=patient_id, status=PortalLink.Status.ACTIVE).exists():
         return "no_access"
     try:
-        url = ExternalAccessService().portal_url(actor=None, path=f"apps/{APP_LABEL}/")
+        url = ExternalAccessService().portal_url(actor=None, path=f"apps/{APP_LABEL}/{PATHS[kind]}")
         result = PatientService().send_notice(
             actor=None,
             patient_id=patient_id,

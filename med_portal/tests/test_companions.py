@@ -111,7 +111,7 @@ def test_the_companion_follows_without_acting_and_the_patient_takes_them_out(rea
         )
     home = ready.home(companion).content.decode()
     assert "Maria Aparecida da Silva" in home and "Você acompanha este paciente." in home
-    assert "Termos para aceitar" not in home and "Marcar consulta" not in home and "Recibos" not in home
+    assert "Ler e aceitar: Contato" not in home and "Marcar consulta" not in home and "Recibos" not in home
     with acting_external(companion_user, ready.clinic.org_a) as actor:
         patients = PatientService()
         assert [item.sysid for item in patients.portal_patients(actor=actor, scope="appointments")] == [
@@ -125,7 +125,7 @@ def test_the_companion_follows_without_acting_and_the_patient_takes_them_out(rea
     assert mine.scopes == ("appointments",)
     patient = enter(ready, ready.adult, "patient", scenario.ADULT)
     home = ready.home(patient).content.decode()
-    assert "Acompanhantes" in home and "Termos para aceitar" in home
+    assert "Acompanhantes" in home and "Ler e aceitar: Contato" in home
     base = f"/portal/{ready.clinic.org_a.pk}/apps/med_portal/acompanhantes/"
     listing = patient.get(base).content.decode()
     assert "Carlos Lima" in listing and "agenda" in listing
