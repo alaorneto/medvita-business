@@ -191,7 +191,7 @@ def test_unsubscribe_in_one_tap_holds_at_once(ready, whatsapp):
     with ready.clinic.as_user(ready.side.reception) as actor:
         assert PatientService().has_consent(actor=actor, patient_id=patient.sysid, purpose=MARKETING)
     done = client.post(path)
-    assert done.status_code == 200 and "não vai mais receber campanhas" in done.content.decode()
+    assert done.status_code == 200 and "não vai mais receber divulgação" in done.content.decode()
     with ready.clinic.as_user(ready.side.reception) as actor:
         assert not PatientService().has_consent(actor=actor, patient_id=patient.sysid, purpose=MARKETING)
         # The reminders' consent stays: the unsubscribe is from the campaigns only.
@@ -330,7 +330,7 @@ def test_the_page_schedules_and_only_the_manager_sees_it(ready):
     assert page.status_code == 200 and "Nenhuma campanha ainda." in page.content.decode()
     tomorrow = today_sp() + timedelta(days=1)
     created = admin.post(
-        reverse("med_messages:campaigns", args=(org,)),
+        reverse("med_messages:campaign_new", args=(org,)),
         {
             "request_key": "6f1c1a52-1e4b-4c7c-9f9e-2a1d3c4b5a69",
             "name": "Aniversariantes de amanhã",
@@ -344,7 +344,7 @@ def test_the_page_schedules_and_only_the_manager_sees_it(ready):
     listed = admin.get(reverse("med_messages:campaigns", args=(org,))).content.decode()
     assert "Aniversariantes de amanhã" in listed and "Agendada" in listed
     missing = admin.post(
-        reverse("med_messages:campaigns", args=(org,)),
+        reverse("med_messages:campaign_new", args=(org,)),
         {
             "request_key": "0b7f3e1c-8d2a-4f5e-9c1b-7a6d5e4f3c2b",
             "name": "Inativos",
@@ -355,8 +355,25 @@ def test_the_page_schedules_and_only_the_manager_sees_it(ready):
         },
     )
     assert missing.status_code == 400 and "Informe quantos meses sem consulta." in missing.content.decode()
+    # Cancelling says what it does first; a stale revision changes nothing.
+    with ready.clinic.as_user(ready.side.admin) as actor:
+        (campaign,) = MessagesService().campaigns(actor=actor)
+    cancel = reverse("med_messages:campaign_cancel", args=(org, campaign.sysid))
+    assert cancel in listed and "Cancelar envio" in listed
+    question = admin.get(cancel).content.decode()
+    assert "As mensagens que ainda não saíram não serão enviadas." in question
+    stale = admin.post(cancel, {"expected_revision": campaign.revision + 1}, follow=True)
+    assert "O registro mudou" in stale.content.decode() and "Agendada" in stale.content.decode()
+    done = admin.post(cancel, {"expected_revision": campaign.revision}, follow=True).content.decode()
+    assert "Campanha cancelada." in done and "Cancelar envio" not in done
+    assert admin.get(cancel).status_code == 302  # Already closed.
     reception = Client()
     reception.force_login(ready.side.reception)
-    assert reception.get(reverse("med_messages:campaigns", args=(org,))).status_code in (403, 404)
+    for url in (
+        reverse("med_messages:campaigns", args=(org,)),
+        reverse("med_messages:campaign_new", args=(org,)),
+        cancel,
+    ):
+        assert reception.get(url).status_code in (403, 404)
     with ready.clinic.as_user(ready.side.reception) as actor, pytest.raises((Forbidden,)):
         MessagesService().campaigns(actor=actor)

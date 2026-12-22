@@ -201,12 +201,15 @@ def test_only_the_admin_sees_the_usage_page(ready, whatsapp):
     month = {"month": timezone.localtime(ready.messages(patient)[0].sent_at).strftime("%Y-%m")}
     admin = Client()
     admin.force_login(ready.side.admin)
-    page = admin.get(reverse("med_messages:usage", args=(org,)), month)
-    assert page.status_code == 200 and "Utilidade" in page.content.decode()
-    assert admin.get(reverse("med_messages:usage", args=(org,)), {"month": "2026-13"}).status_code == 400
+    page = admin.get(reverse("med_messages:settings_usage", args=(org,)), month)
+    html = page.content.decode()
+    assert page.status_code == 200 and "Utilidade" in html and "Enviadas" in html and "Custo estimado" in html
+    assert admin.get(reverse("med_messages:settings_usage", args=(org,)), {"month": "2026-13"}).status_code == 400
+    old = admin.get(reverse("med_messages:usage", args=(org,)), month)  # The address before #228.
+    assert old.url == reverse("med_messages:settings_usage", args=(org,)) + f"?month={month['month']}"
     reception = Client()
     reception.force_login(ready.side.reception)
-    assert reception.get(reverse("med_messages:usage", args=(org,))).status_code in (403, 404)
+    assert reception.get(reverse("med_messages:settings_usage", args=(org,))).status_code in (403, 404)
 
 
 VERIFY_TOKEN = "token-de-verificacao"  # noqa: S105 - a test value
