@@ -9,9 +9,9 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.31.0,<0.32.0",
-    "io.medvita.patients": ">=0.31.0,<0.32.0",
-    "io.medvita.scheduling": ">=0.31.0,<0.32.0",
+    "io.medvita.finance": ">=0.31.1,<0.32.0",
+    "io.medvita.patients": ">=0.31.1,<0.32.0",
+    "io.medvita.scheduling": ">=0.31.1,<0.32.0",
     "org.skeleton.ledger": ">=0.41.0,<0.42.0"
   },
   "description": "Link de pagamento da conta por Pix ou cartão na conta da própria clínica no Mercado Pago, registrado no caixa quando o provedor confirma.",

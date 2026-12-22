@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime
 from unittest import mock
 
@@ -17,7 +18,7 @@ from skeleton.testing.jobs import run_pending_jobs
 
 from .. import services
 from ..service_api import HealthReceiptService
-from .scenario import DOCTOR_CPF, PATIENT_CPF, PAYER_CPF, build
+from .scenario import DOCTOR_CPF, PATIENT_CPF, PAYER_CPF, SP, build
 
 
 @pytest.fixture
@@ -254,6 +255,38 @@ def test_the_batch_file_follows_the_manual_and_marks_the_receipts_sent(scenario)
             == 1
         )
     assert _receipts(scenario)[0].status == "pending"
+
+
+def _received_at(moment):
+    """The finance's fiscal data with the payment received at ``moment``."""
+    read = FinanceService.fiscal_data
+    return mock.patch.object(
+        FinanceService, "fiscal_data", lambda self, **values: replace(read(self, **values), received_at=moment)
+    )
+
+
+def test_outside_a_page_the_day_of_the_payment_is_the_clinics(scenario):
+    """The REST API runs in the server's zone, UTC, where 22:00 in Brasília is already the next day (#257)."""
+    scenario.configure()
+    scenario.pay(scenario.patient())
+    with timezone.override("UTC"):
+        with _received_at(datetime(2026, 12, 31, 22, 0, tzinfo=SP)):
+            scenario.review()
+        assert len(_receipts(scenario, start=date(2026, 12, 1), end=date(2027, 1, 1))) == 1
+        with scenario.clinic.as_user(scenario.side.doctor) as doctor:
+            values = {"actor": doctor, "professional_id": scenario.professional.sysid}
+            with pytest.raises(Conflict):
+                HealthReceiptService().export_batch(**values, year=2027)
+            made = HealthReceiptService().export_batch(**values, year=2026)
+    assert made.content.split(";")[0] == "31/12/2026"
+
+
+def test_outside_a_page_the_evening_before_the_start_gets_no_receipt(scenario):
+    scenario.configure(starts_on=date(2027, 1, 1))
+    scenario.pay(scenario.patient())
+    with timezone.override("UTC"), _received_at(datetime(2026, 12, 31, 22, 0, tzinfo=SP)):
+        scenario.review()
+    assert _receipts(scenario) == ()
 
 
 def test_registering_the_number_issues_the_receipt_with_cas(scenario):

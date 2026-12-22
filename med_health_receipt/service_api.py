@@ -279,8 +279,13 @@ def _professional(actor: Any, professional_id: object) -> Any:
     )
 
 
-def _local_day(moment: datetime) -> date:
-    return timezone.localtime(moment).date()
+def _zone(actor: Any) -> Any:
+    """The clinic's zone: outside a page (the REST API) the active one is the server's (#257)."""
+    from zoneinfo import ZoneInfo
+
+    from applications.med_patients.service_api import clinic_timezone
+
+    return ZoneInfo(clinic_timezone(actor=actor).name)
 
 
 # ------------------------------------------------------------------------------------ service
@@ -500,7 +505,7 @@ class HealthReceiptService(ServiceAPI):
 
         if type(limit) is not int or not 1 <= limit <= REVIEW_LIMIT:
             raise InvalidInput({"limit": [gettext("Use de 1 a 200.")]})
-        book = _book(actor, write=True)
+        book, zone = _book(actor, write=True), _zone(actor)
         finance, scheduling = FinanceService(), SchedulingService()
         settings = {row.professional_id: row for row in IssuerSettings.objects.filter(book=book)}
         created = skipped = unreadable = 0
@@ -520,7 +525,9 @@ class HealthReceiptService(ServiceAPI):
                 except (NotFound, Forbidden):
                     professional = None
             setting = settings.get(professional.sysid) if professional is not None else None
-            reason = services.ineligibility(data, professional, setting, _local_day(data.received_at))
+            reason = services.ineligibility(
+                data, professional, setting, timezone.localtime(data.received_at, zone).date()
+            )
             with transaction.atomic():
                 if reason:
                     notice.status, notice.reason = PaymentNotice.Status.SKIPPED, reason
@@ -588,9 +595,9 @@ class HealthReceiptService(ServiceAPI):
         if professional_id is not None:
             rows = rows.filter(professional_id=as_uuid(professional_id, field="professional_id"))
         if start is not None:
-            rows = rows.filter(paid_at__gte=timezone.make_aware(datetime.combine(start, datetime.min.time())))
+            rows = rows.filter(paid_at__gte=datetime.combine(start, datetime.min.time(), tzinfo=_zone(actor)))
         if end is not None:
-            rows = rows.filter(paid_at__lt=timezone.make_aware(datetime.combine(end, datetime.min.time())))
+            rows = rows.filter(paid_at__lt=datetime.combine(end, datetime.min.time(), tzinfo=_zone(actor)))
         return tuple(receipt_info(row) for row in rows.order_by("paid_at", "sysid")[:limit])
 
     @service_method(read_only=True, since="0.1.0")
@@ -692,8 +699,8 @@ class HealthReceiptService(ServiceAPI):
         book = _book(actor, write=True)
         if not _manages(actor, professional):
             raise Forbidden()
-        start = datetime(year, 1, 1, tzinfo=timezone.get_current_timezone())
-        end = datetime(year + 1, 1, 1, tzinfo=timezone.get_current_timezone())
+        zone = _zone(actor)
+        start, end = datetime(year, 1, 1, tzinfo=zone), datetime(year + 1, 1, 1, tzinfo=zone)
         rows = list(
             _visible(actor)
             .select_for_update()
@@ -710,10 +717,10 @@ class HealthReceiptService(ServiceAPI):
             .first()
         )
         occupation = setting.occupation if setting is not None else "225"
-        key = f"L{timezone.localtime().strftime('%Y%m%d%H%M%S')}{uuid.uuid4().hex[:4]}"
+        key = f"L{timezone.localtime(timezone=zone).strftime('%Y%m%d%H%M%S')}{uuid.uuid4().hex[:4]}"
         lines = [
             services.BatchLine(
-                paid_on=_local_day(row.paid_at),
+                paid_on=timezone.localtime(row.paid_at, zone).date(),
                 occupation=occupation,
                 amount=row.amount,
                 description=row.description,

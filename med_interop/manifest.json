@@ -9,9 +9,9 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.31.0,<0.32.0",
-    "io.medvita.records": ">=0.31.0,<0.32.0",
-    "io.medvita.scheduling": ">=0.31.0,<0.32.0",
+    "io.medvita.patients": ">=0.31.1,<0.32.0",
+    "io.medvita.records": ">=0.31.1,<0.32.0",
+    "io.medvita.scheduling": ">=0.31.1,<0.32.0",
     "io.medvita.signature": ">=0.3.0,<1.0.0"
   },
   "description": "Registro de cada dose de vacina aplicada na clínica e envio do RIA-R à RNDS, com o certificado A1 do cofre da Assinatura digital, a situação e o identificador devolvido; exportação do prontuário em FHIR e resultados de exame recebidos dos laboratórios.",

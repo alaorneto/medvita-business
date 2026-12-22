@@ -78,26 +78,20 @@ def patient_data(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...]
     from skeleton.service_api import NotFound
 
     from .models import HealthReceipt
-    from .service_api import _visible
+    from .service_api import _visible, _zone
 
     try:
         rows = _visible(actor).filter(patient_id=patient_id).order_by("paid_at", "sysid")
     except NotFound:
         return ()
-    labels = dict(HealthReceipt.Status.choices)
+    labels, zone = dict(HealthReceipt.Status.choices), _zone(actor)
     return tuple(
         (
-            gettext("Recibo do Receita Saúde de %(day)s") % {"day": timezone_day(row.paid_at)},
+            gettext("Recibo do Receita Saúde de %(day)s") % {"day": row.paid_at.astimezone(zone).strftime("%d/%m/%Y")},
             f"{labels[row.status]}{' · ' + row.protocol if row.protocol else ''}",
         )
         for row in rows[:100]
     )
-
-
-def timezone_day(moment: Any) -> str:
-    from django.utils import timezone
-
-    return timezone.localtime(moment).strftime("%d/%m/%Y")
 
 
 def setup_done(*, actor: Any) -> bool:

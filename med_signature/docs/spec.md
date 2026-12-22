@@ -82,7 +82,7 @@ Uma falha definitiva deixa a assinatura `failed` com o código e desfaz o uso do
 - A assinatura feita leva ao PDF assinado pelo download do Prontuário (`med_records:encounter_pdf_download` e `med_records:document_pdf_download`), que registra a impressão na trilha.
 - A assinatura não acontece sozinha na assinatura do atendimento nem na emissão do documento.
 
-**A verificação do documento assinado (#98).** A primeira assinatura de um documento acrescenta uma página ao fim do PDF, antes de assinar. Ela traz o QR code de um link público permanente do núcleo (escopo `verify`), quem assinou, quando, o endereço do link, um código de dez caracteres e o Validar do ITI. A assinatura cobre a página. Uma segunda assinatura sobre o PDF assinado é invisível e não cria outro link. As decisões estão em [adr.md](adr.md#3-a-página-de-verificação-do-documento-assinado-98).
+**A verificação do documento assinado (#98).** A primeira assinatura de um documento acrescenta uma página ao fim do PDF, antes de assinar. Ela traz o QR code de um link público permanente do núcleo (escopo `verify`), quem assinou, quando, o endereço do link, um código de dez caracteres e o Validar do ITI. A assinatura cobre a página. A hora, na página impressa e na pública, é a do relógio da clínica. Uma segunda assinatura sobre o PDF assinado é invisível e não cria outro link. As decisões estão em [adr.md](adr.md#3-a-página-de-verificação-do-documento-assinado-98).
 
 O link atende ao contrato do QR code do Validar:
 
