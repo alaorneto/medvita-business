@@ -26,7 +26,7 @@ from applications.med_patients.service_api import PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound, Unavailable
 
 from . import forms, services
-from .service_api import REFUSAL_LIMIT, PrescriptionHeader, PrescriptionInfo, PrescriptionService
+from .service_api import DOCUMENT_KIND, REFUSAL_LIMIT, PrescriptionHeader, PrescriptionInfo, PrescriptionService
 
 # From how many days on a renewal request that waits is late, as the Prontuário counts its drafts.
 LATE_DAYS = 3
@@ -40,6 +40,7 @@ CONFLICTS = {
     "already_set_up": gettext("A Prescrição já foi configurada nesta organização."),
     "not_issued": gettext("Só a receita emitida vai ao paciente."),
     "pdf_pending": gettext("O PDF da receita está sendo gerado. Envie de novo em instantes."),
+    "already_replaced": gettext("Esta receita já foi substituída por outra: abra a que vale agora no prontuário."),
     "link_unavailable": gettext("A organização não tem endereço público para o link. Fale com o suporte."),
 }
 # Why the link did not go (#104, #183): the reasons of ``send_notice`` of Medvita Core, and a failed send.
@@ -120,6 +121,19 @@ def _active_allergies(request: HttpRequest, chart_id: UUID) -> tuple[Any, ...]:
 
     found = RecordsService().allergies(actor=request.user, chart_id=chart_id)
     return tuple(item for item in found if item.status == "active")
+
+
+def _replaced_document(request: HttpRequest, header: Any) -> Any:
+    """The issued document the draft takes the place of (its header), ``None`` for a prescription that replaces none."""
+    from applications.med_records.service_api import RecordsService
+
+    if header.document_id is None or header.status != "draft":
+        return None
+    records = RecordsService()
+    draft = records.document_header(actor=request.user, document_id=header.document_id)
+    if draft.replaces_id is None:
+        return None
+    return records.document_header(actor=request.user, document_id=draft.replaces_id)
 
 
 def _item_dict(item: Any) -> dict[str, str]:
@@ -309,6 +323,7 @@ def _page(request: HttpRequest, organization_id: UUID, info: Any, **extra: Any) 
         "medications": medications,
         "included": {alert.medication_id for alert in info.duplicates},
         "encounter_url": _encounter_url(request, organization_id, info.header),
+        "replaces": _replaced_document(request, info.header),
         "form_url": _edit_url(organization_id, info.header.sysid) if info.header.sysid else "",
         "can_add": sum(1 for row in rows if row["medication"]) < services.MAX_ITEMS,
         "favorites": _favorites(request) if info.writable else (),
@@ -358,6 +373,77 @@ def _from_product(request: HttpRequest, product_id: str, query: str) -> dict[str
                 "dosage": "",
             }
     return None
+
+
+@clinic_page()
+def document_editor(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
+    """The editor of the documents "Receita" (medvita-core#477): every common page of the Prontuário leads here.
+
+    A draft goes on in the prescription that writes it. An issued one is replaced from here, by POST, with a
+    new prescription that goes through the review and the issue. A draft no prescription writes (made in the
+    common editor before) is only read: it was never checked against the controlled lists.
+    """
+    from applications.med_records.service_api import RecordsService
+
+    service, records, actor = _service(), RecordsService(), request.user
+    try:
+        header = records.document_header(actor=actor, document_id=document_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    if header.kind != DOCUMENT_KIND:
+        raise Http404
+    try:
+        prescribes = service.pad(actor=actor).writable
+        draft = service.draft_for_document(actor=actor, document_id=document_id)
+    except (NotFound, Forbidden):
+        prescribes, draft = False, None
+    if draft is not None:
+        return HttpResponseRedirect(_edit_url(organization_id, draft.sysid))
+    if not header.issued and header.author_id != actor.pk:
+        return HttpResponseRedirect(reverse("med_records:document", args=(organization_id, document_id)))
+    error, status = "", 200
+    if request.method == "POST":
+        try:
+            with transaction.atomic():
+                info = service.replace_prescription(actor=actor, document_id=document_id)
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except Conflict as refusal:
+            error, status = _conflict(refusal) if header.issued else "", 409
+        else:
+            return HttpResponseRedirect(_edit_url(organization_id, info.header.sysid))
+    info = records.document(actor=actor, document_id=document_id)
+    chart = records.chart(actor=actor, chart_id=header.chart_id)
+    starts = gettext("Abre um rascunho com os mesmos medicamentos, para você corrigir, revisar e emitir.")
+    if header.issued:
+        try:
+            service.prescription_for_document(actor=actor, document_id=document_id)
+        except NotFound:  # Written in the common editor: only the text, no medicine to bring.
+            starts = gettext("Abre uma receita em branco: escreva nela os medicamentos deste texto, revise e emita.")
+    encounter_url = _encounter_url(request, organization_id, header)
+    new_args = [organization_id, header.patient_id, header.chart_id]
+    if encounter_url:
+        new_args.append(header.encounter_id)
+    context = {
+        "organization_id": organization_id,
+        "header": info.header,
+        "document": info,
+        "patient": PatientService().header(actor=actor, patient_id=header.patient_id),
+        "strip_allergies": _active_allergies(request, header.chart_id),
+        "error": error,
+        "consequences": [
+            starts,
+            gettext("Esta receita continua valendo até a nova ser emitida."),
+            gettext(
+                "Com a nova emitida, esta consta como substituída, e o link dela enviado ao paciente deixa de funcionar."
+            ),
+        ],
+        "prescribes": prescribes and chart.writable,
+        "encounter_url": encounter_url,
+        "new_url": reverse(f"med_prescription:{'new_in_encounter' if encounter_url else 'new'}", args=new_args),
+        "document_url": reverse("med_records:document", args=(organization_id, document_id)),
+    }
+    return render(request, "med_prescription/document_editor.html", context, status=status)
 
 
 @clinic_page()
@@ -517,6 +603,7 @@ def _review_page(request: HttpRequest, organization_id: UUID, review: Any, statu
     info = review.prescription
     records = RecordsService()
     document = records.document(actor=request.user, document_id=info.header.document_id)
+    replaces = _replaced_document(request, info.header)
     wanted = set(review.allergy_ids)
     active = _active_allergies(request, info.header.chart_id)
     allergies = [item for item in active if item.sysid in wanted]
@@ -533,6 +620,17 @@ def _review_page(request: HttpRequest, organization_id: UUID, review: Any, statu
         "consequences": [
             gettext("A receita é selada e não muda mais."),
             gettext("A correção é substituir o documento."),
+            *(
+                [
+                    gettext(
+                        "O documento %(code)s passa a constar como substituído, e o link dele enviado ao "
+                        "paciente deixa de funcionar."
+                    )
+                    % {"code": replaces.code}
+                ]
+                if replaces is not None
+                else []
+            ),
             *([gettext("A confirmação da alergia fica registrada no documento.")] if allergies else []),
         ],
         "limits": [control for control in info.controls if control.rule == "limit"],

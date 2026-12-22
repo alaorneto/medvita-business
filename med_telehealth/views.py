@@ -48,6 +48,7 @@ def conflict_text(error: Conflict) -> str:
         "pdf_pending": gettext("O PDF do documento está sendo gerado. Tente de novo em instantes."),
         "signed": gettext("O atendimento já foi assinado: registre a teleconsulta num adendo."),
         "not_issued": gettext("O documento ainda não foi emitido."),
+        "already_replaced": gettext("Esta receita já foi substituída: envie a que vale agora."),
     }
     return texts.get(error.code, gettext("A operação conflita com o estado atual."))
 
