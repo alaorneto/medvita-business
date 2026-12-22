@@ -13,8 +13,9 @@ integer centavos.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -45,6 +46,9 @@ COUNT_SEQUENCE = "med_inventory.count"
 PROVIDER = "med_inventory.stock"
 EXPIRY_DAYS = 30
 MAX_QUANTITY = Decimal("99999")
+BOARD_STATES = ("", "below", "expired")
+# The most urgent first: what cannot be used, what is missing, what is about to expire.
+URGENCY = {"negative": 0, "expired": 1, "below_minimum": 2, "expiring": 3, "ok": 4}
 ZERO = Decimal("0")
 
 
@@ -126,6 +130,58 @@ class MovementInfo:
     error: str
     origin_app: str
     created_at: datetime
+    # The balance right after it, in the statement of one item (``None`` elsewhere).
+    balance_after: Decimal | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class StockBoard:
+    """The balances by urgency, and how many of the location are below the minimum and expired."""
+
+    rows: tuple[BalanceInfo, ...]
+    below_minimum: int
+    expired: int
+
+
+@dataclass(frozen=True, slots=True)
+class MinimumInfo:
+    """The minimum of an item in a location, with the balance it has there."""
+
+    item_id: UUID
+    item_code: str
+    item_name: str
+    unit: str
+    location_id: UUID
+    location_name: str
+    quantity: Decimal
+    balance: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class CountDifference:
+    """A counted line: what the system has now, what was counted and the adjustment of the closing."""
+
+    line_id: UUID
+    item_name: str
+    lot_number: str
+    unit: str
+    balance: Decimal
+    counted: Decimal
+    difference: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class CountPreview:
+    """What closing a count does now. ``uncounted`` lines stay as they are.
+
+    ``digest`` stands for these numbers: given back to ``close_count``, the count is closed only if
+    they are still the ones the person saw.
+    """
+
+    count: CountInfo
+    lines: tuple[CountDifference, ...]
+    uncounted: int
+    digest: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -379,6 +435,19 @@ def _bill(actor: Any, movement: Movement, description: str, category: str, due_d
     else:
         movement.bill_id, movement.error = bills[0].sysid, ""
     movement.save(update_fields={"bill_id", "error"})
+
+
+def _differences(row: Count) -> tuple[list[tuple[CountLine, Decimal]], int]:
+    """Each counted line with the balance of its lot now, and how many lines were left uncounted."""
+    lines = list(CountLine.objects.filter(count=row).order_by("created_at", "sysid"))
+    now = {(item, lot): total for item, _, lot, total in balances(row.book, location_id=row.location_id)}
+    counted = [(line, now.get((line.item_id, line.lot_id), ZERO)) for line in lines if line.counted is not None]
+    return counted, len(lines) - len(counted)
+
+
+def _digest(counted: list[tuple[CountLine, Decimal]]) -> str:
+    parts = sorted(f"{line.pk}:{text_quantity(line.counted)}:{text_quantity(balance)}" for line, balance in counted)
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()
 
 
 def _count_info(row: Count, *, lines: bool = False) -> CountInfo:
@@ -745,6 +814,66 @@ class InventoryService(ServiceAPI):
         rows.sort(key=lambda row: (row.location_name, row.item_name, row.expires_on or date.max, row.lot_number))
         return tuple(rows)
 
+    @service_method(read_only=True, since="0.6.0")
+    def board(self, *, actor: Any, state: str = "", query: str = "", location_id: UUID | None = None) -> StockBoard:
+        """The balances by urgency: negative and expired first, then below the minimum and about to expire (#232).
+
+        ``state`` is empty (all), ``below`` (below the minimum or negative) or ``expired``. ``query`` is
+        looked for in the item's name and code and in the lot's number. The two counts are of the
+        location, whatever the state and the query.
+        Autorização: leitura do livro.
+        Erros: NotFound sem livro legível ou local de outro livro; InvalidInput para situação.
+        Efeitos: nenhum.
+        """
+        from django.core.exceptions import ValidationError
+
+        from skeleton.service_api import match_text, parse_query
+
+        if state not in BOARD_STATES:
+            raise InvalidInput({"state": [gettext("Situação desconhecida.")]})
+        term = _text(query, "query", 100, required=False)
+        rows = self.stock(actor=actor, location_id=location_id)
+        groups = {"below": ("below_minimum", "negative"), "expired": ("expired",)}
+        sizes = {name: sum(row.state in states for row in rows) for name, states in groups.items()}
+        if state:
+            rows = tuple(row for row in rows if row.state in groups[state])
+        if term:
+            try:
+                wanted = parse_query(term, config="simple")
+            except (ValidationError, ValueError):
+                raise InvalidInput({"query": [gettext("Busque com 2 a 100 caracteres.")]}) from None
+            rows = tuple(
+                row for row in rows if match_text(wanted, (row.item_name, row.item_code, row.lot_number)).score
+            )
+        ordered = sorted(rows, key=lambda row: URGENCY[row.state])
+        return StockBoard(tuple(ordered), sizes["below"], sizes["expired"])
+
+    @service_method(read_only=True, since="0.6.0")
+    def minimums(self, *, actor: Any) -> tuple[MinimumInfo, ...]:
+        """The minimums above zero, by item and location, with the balance of each (#232).
+
+        Autorização: leitura do livro.
+        Erros: NotFound sem livro legível.
+        Efeitos: nenhum.
+        """
+        found: dict[tuple[UUID, UUID], MinimumInfo] = {}
+        for row in self.stock(actor=actor):
+            if not row.minimum:
+                continue
+            key = (row.item_id, row.location_id)
+            total = (found[key].balance if key in found else ZERO) + row.quantity
+            found[key] = MinimumInfo(
+                row.item_id,
+                row.item_code,
+                row.item_name,
+                row.unit,
+                row.location_id,
+                row.location_name,
+                row.minimum,
+                total,
+            )
+        return tuple(sorted(found.values(), key=lambda row: (row.item_name, row.location_name)))
+
     @service_method(read_only=False, since="0.4.0")
     def set_minimum(self, *, actor: Any, item_id: UUID, location_id: UUID, quantity: Any) -> Decimal:
         """The least quantity of the item the location should keep (zero takes the alert off) (#35).
@@ -901,6 +1030,8 @@ class InventoryService(ServiceAPI):
     ) -> tuple[MovementInfo, ...]:
         """The movements, the latest first: the statement of an item or a location.
 
+        With ``item_id`` each one carries ``balance_after``, the item's balance right after it: of the
+        location with ``location_id``, of all of them without it.
         Autorização: leitura do livro.
         Erros: NotFound; InvalidInput para limite fora de 1 a 500.
         Efeitos: nenhum.
@@ -915,7 +1046,15 @@ class InventoryService(ServiceAPI):
             rows = rows.filter(location=_row(actor, Location, location_id, "location_id"))
         found = list(rows[:limit])
         lots = {lot.pk: lot for lot in Lot.objects.filter(pk__in={row.lot_id for row in found if row.lot_id})}
-        return tuple(movement_info(row, lots) for row in found)
+        infos = tuple(movement_info(row, lots) for row in found)
+        if item_id is None:
+            return infos
+        left = rows.order_by().aggregate(total=Sum("quantity"))["total"] or ZERO
+        statement = []
+        for info in infos:
+            statement.append(replace(info, balance_after=left))
+            left -= info.quantity
+        return tuple(statement)
 
     # ---------------------------------------------------------------- other apps (#37)
 
@@ -1085,15 +1224,50 @@ class InventoryService(ServiceAPI):
                 line.save(update_fields={"counted"})
         return _count_info(row, lines=True)
 
+    @service_method(read_only=True, since="0.6.0")
+    def preview_close(self, *, actor: Any, count_id: UUID) -> CountPreview:
+        """What closing the count does now: the adjustment of each counted line (#232).
+
+        Autorização: alteração no livro.
+        Erros: NotFound; Forbidden; Conflict("closed") ou Conflict("nothing_counted").
+        Efeitos: nenhum.
+        """
+        row = _row(actor, Count, count_id, "count_id", write=True)
+        if row.status != Count.Status.OPEN:
+            raise Conflict("closed")
+        counted, uncounted = _differences(row)
+        if not counted:
+            raise Conflict("nothing_counted")
+        info = _count_info(row, lines=True)
+        names = {line.sysid: line for line in info.lines}
+        lines = tuple(
+            CountDifference(
+                line.pk,
+                names[line.pk].item_name,
+                names[line.pk].lot_number,
+                names[line.pk].unit,
+                balance,
+                line.counted,
+                line.counted - balance,
+            )
+            for line, balance in counted
+        )
+        lines = tuple(sorted(lines, key=lambda line: (line.item_name, line.lot_number)))
+        return CountPreview(info, lines, uncounted, _digest(counted))
+
     @service_method(read_only=False, since="0.4.0")
-    def close_count(self, *, actor: Any, count_id: UUID, expected_revision: int) -> CountInfo:
+    def close_count(
+        self, *, actor: Any, count_id: UUID, expected_revision: int, expected_digest: str | None = None
+    ) -> CountInfo:
         """Close the count: each counted line's difference to the balance now becomes an adjustment; sealed.
 
         The difference is to the balance at closing, so a consumption while counting is not undone.
-        A line left uncounted changes nothing.
+        A line left uncounted changes nothing. ``expected_digest`` (#232) is the one of the
+        ``preview_close`` the person saw.
         Autorização: alteração no livro.
-        Erros: NotFound; Forbidden; Conflict("stale_revision"), Conflict("closed") ou
-        Conflict("nothing_counted").
+        Erros: NotFound; Forbidden; Conflict("stale_revision"), Conflict("closed"),
+        Conflict("nothing_counted") ou Conflict("preview_changed") se a contagem ou o saldo mudou
+        desde a prévia.
         Efeitos: grava um ajuste por diferença, fecha e sela o inventário.
         """
         from skeleton.service_api.records import RecordSealService
@@ -1103,17 +1277,20 @@ class InventoryService(ServiceAPI):
         _check_revision(row, expected_revision)
         if row.status != Count.Status.OPEN:
             raise Conflict("closed")
-        lines = list(CountLine.objects.filter(count=row, counted__isnull=False))
-        if not lines:
+        counted, _ = _differences(row)
+        if not counted:
             raise Conflict("nothing_counted")
+        if expected_digest is not None and expected_digest != _digest(counted):
+            raise Conflict("preview_changed")
+        lines = [line for line, _ in counted]
         items = {item.pk: item for item in Item.objects.filter(pk__in={line.item_id for line in lines})}
         lots = {lot.pk: lot for lot in Lot.objects.filter(pk__in={line.lot_id for line in lines if line.lot_id})}
         location = Location.objects.get(pk=row.location_id)
         book = StockBook.objects.get(pk=row.book_id)
         today = _today()
-        for line in lines:
+        for line, balance in counted:
             lot = lots.get(line.lot_id) if line.lot_id else None
-            difference = line.counted - balance_of(items[line.item_id], location, lot)
+            difference = line.counted - balance
             if difference == 0:
                 continue
             record_movement(

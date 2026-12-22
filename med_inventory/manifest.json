@@ -97,9 +97,18 @@
       {
         "action": "read",
         "label": "Estoque",
+        "order": 520,
         "subject": "Gestão",
         "table_key": "med_inventory.stockbook",
         "url_name": "med_inventory:home"
+      },
+      {
+        "action": "read",
+        "label": "Estoque",
+        "order": 330,
+        "subject": "Balcão",
+        "table_key": "med_inventory.stockbook",
+        "url_name": "med_inventory:counter"
       }
     ],
     "service_api": {

@@ -74,6 +74,7 @@
       {
         "action": "read",
         "label": "Indicadores",
+        "order": 510,
         "subject": "Gestão",
         "table_key": "med_insights.insightsboard",
         "url_name": "med_insights:home"

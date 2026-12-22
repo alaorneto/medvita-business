@@ -26,6 +26,11 @@ from ..service_api import InsightsService
 SP = ZoneInfo("America/Sao_Paulo")
 
 
+def today() -> date:
+    """The clinic's day, whatever the zone of the machine."""
+    return datetime.now(SP).date()
+
+
 def next_monday() -> date:
     day = date.today() + timedelta(days=7)
     return day + timedelta(days=(7 - day.weekday()) % 7)

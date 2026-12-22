@@ -1,16 +1,20 @@
-{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_payout_format %}{% block title %}{% translate "Repasse e rateio" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_payout_format %}{% block title %}{% translate "Repasse" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><h1>{% translate "Repasse e rateio" %}</h1><p class="page-description">{% translate "A receita partilhada e as despesas rateadas de cada profissional, fechadas por período." %}</p></div>
-<a class="btn btn-secondary" href="{% url 'med_payout:rules' organization_id %}">{% translate "Profissionais e regras" %}</a></div>
-{% if book.writable %}<section class="card max-w-3xl mb-6" aria-labelledby="close-heading"><h2 id="close-heading">{% translate "Fechar um período" %}</h2>
-<p class="helptext">{% blocktranslate count count=pending %}{{ count }} pagamento ou estorno espera o fechamento.{% plural %}{{ count }} pagamentos ou estornos esperam o fechamento.{% endblocktranslate %} {% translate "O fechamento é selado: o que mudar depois entra no período seguinte." %}</p>
-<form method="post" action="{% url 'med_payout:close' organization_id %}">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}"><div class="grid gap-4 md:grid-cols-3">{% for field in form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}</div>{% endfor %}</div><div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Fechar e selar" %}</button></div></form></section>{% endif %}
-<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Fechamentos" %}</caption>
-<thead><tr><th scope="col">{% translate "Fechamento" %}</th><th scope="col">{% translate "Período" %}</th><th scope="col" class="col-number">{% translate "Receita" %}</th><th scope="col" class="col-number">{% translate "Despesas" %}</th></tr></thead>
-<tbody>{% for row in closings %}<tr>
-<td data-label="{% translate "Fechamento" %}"><a href="{% url 'med_payout:closing' organization_id row.sysid %}">{{ row.code }}</a></td>
-<td data-label="{% translate "Período" %}">{{ row.start|date:"d/m/Y" }} a {{ row.end|date:"d/m/Y" }}</td>
-<td class="col-number" data-label="{% translate "Receita" %}">{{ row.revenue_total|reais }}</td>
+{% comment %}Repasse › Fechamentos (#232): the period comes filled from the last closing; nothing closes before the check of the amounts.{% endcomment %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Repasse" %}</h1><p class="page-description">{% translate "O que cada profissional recebe, por período." %}</p></div></div>
+{% include "med_payout/_nav.html" %}
+{% if book.writable %}{% if closed_up_to_date %}<div class="message info mb-6" role="status">{% include "skeleton/web/components/icon.html" with name="info" class="size-4" only %}<div class="min-w-0"><p>{% translate "Tudo fechado até ontem. O próximo período pode ser fechado a partir de amanhã." %}</p></div></div>
+{% else %}<section class="card mb-6" aria-labelledby="close-heading"><h2 id="close-heading">{% translate "Fechar um período" %}</h2>
+<p class="helptext mb-4">{% if pending %}{% blocktranslate count count=pending %}{{ count }} pagamento ou estorno espera.{% plural %}{{ count }} pagamentos e estornos esperam.{% endblocktranslate %}{% else %}{% translate "Nenhum pagamento ou estorno espera." %}{% endif %} {% translate "Você confere os valores antes de fechar." %}</p>
+<form method="get" action="{% url 'med_payout:close' organization_id %}">{% include "skeleton/web/components/form-fields.html" with hide_marks=True %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Conferir fechamento" %}</button></div></form></section>{% endif %}{% endif %}
+<section class="mb-6" aria-labelledby="closed-heading"><h2 id="closed-heading" class="section-heading">{% translate "Períodos fechados" %}</h2>
+<div class="table-scroll table-stack"><table><caption class="sr-only">{% translate "Períodos fechados" %}</caption>
+<thead><tr><th scope="col">{% translate "Período" %}</th><th scope="col" class="col-number">{% translate "Profissionais" %}</th><th scope="col" class="col-number">{% translate "Despesas" %}</th><th scope="col" class="col-number">{% translate "A pagar" %}</th><th scope="col">{% translate "Contas" %}</th></tr></thead>
+<tbody>{% for item in summaries %}{% with row=item.closing %}<tr>
+<td data-label="{% translate "Período" %}"><a class="cell-primary" href="{% url 'med_payout:closing' organization_id row.sysid %}">{% blocktranslate with start=row.start|date:"d/m" end=row.end|date:"d/m/Y" %}{{ start }} a {{ end }}{% endblocktranslate %}</a><span class="cell-secondary" translate="no">{{ row.code }}</span></td>
+<td class="col-number" data-label="{% translate "Profissionais" %}">{{ item.shared|reais }}</td>
 <td class="col-number" data-label="{% translate "Despesas" %}">{{ row.expense_total|reais }}</td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum período fechado.") icon="calendar"|concept_icon %}{% endfor %}</tbody></table></div>
+<td class="col-number" data-label="{% translate "A pagar" %}">{{ item.payable|reais }}</td>
+<td data-label="{% translate "Contas" %}">{% if item.bill_state %}{{ item.bill_state|status_badge:bill_domain }}{% else %}<span class="cell-secondary">{% translate "Sem conta" %}</span>{% endif %}</td>
+</tr>{% endwith %}{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhum período fechado.") hint=_("Inclua os profissionais e as regras na aba ao lado antes do primeiro fechamento.") icon="calendar"|concept_icon %}{% endfor %}</tbody></table></div></section>
 {% endblock %}

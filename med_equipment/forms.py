@@ -8,6 +8,8 @@ from typing import Any
 from django import forms
 from django.utils.translation import gettext_lazy
 
+from skeleton.web.form_widgets import show_when
+
 from .models import Cost, Equipment, MaintenancePlan, ServiceOrder
 
 __all__ = ["Cost", "Equipment", "MaintenancePlan", "ServiceOrder"]
@@ -99,6 +101,34 @@ class EquipmentForm(forms.Form):
     residual_value = MoneyField(label=gettext_lazy("Valor residual (R$)"), required=False)
     notes = forms.CharField(label=gettext_lazy("Observações"), max_length=2000, required=False, widget=forms.Textarea)
 
+    sections = (
+        (
+            gettext_lazy("Identificação"),
+            (
+                ("name", 6),
+                ("kind", 6),
+                ("manufacturer", 6),
+                ("model", 6),
+                ("serial_number", 4),
+                ("anvisa_registration", 4),
+                ("risk_class", 4),
+            ),
+        ),
+        (gettext_lazy("Uso na clínica"), (("location", 6), ("responsible", 6), ("room", 12))),
+        (
+            gettext_lazy("Aquisição e garantia"),
+            (
+                ("supplier", 6),
+                ("acquired_on", 3),
+                ("warranty_until", 3),
+                ("acquisition_value", 4),
+                ("residual_value", 4),
+                ("useful_life_months", 4),
+                ("notes", 12),
+            ),
+        ),
+    )
+
     def __init__(
         self, *args: Any, professionals: Any = (), suppliers: Any = (), rooms: Any = (), **kwargs: Any
     ) -> None:
@@ -114,12 +144,13 @@ class StatusForm(forms.Form):
     occurred_on = forms.DateField(
         label=gettext_lazy("Data"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"})
     )
-    retired_reason = forms.ChoiceField(
-        label=gettext_lazy("Motivo da baixa"),
-        required=False,
-        choices=[("", gettext_lazy("Não se aplica")), *Equipment.RetiredReason.choices],
-    )
     reason = forms.CharField(label=gettext_lazy("Motivo"), max_length=200, required=False)
+
+    sections = (("", (("status", 6), ("occurred_on", 6), ("reason", 12))),)
+
+    def __init__(self, *args: Any, statuses: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["status"].choices = list(statuses)
 
 
 class PlanForm(forms.Form):
@@ -140,7 +171,27 @@ class PlanForm(forms.Form):
         help_text=gettext_lazy("Em dias no plano por tempo; em usos no plano por uso."),
     )
     executor = forms.ChoiceField(label=gettext_lazy("Quem executa"), choices=MaintenancePlan.Executor.choices)
-    supplier = forms.ChoiceField(label=gettext_lazy("Fornecedor"), required=False)
+    supplier = show_when(
+        forms.ChoiceField(label=gettext_lazy("Fornecedor"), required=False),
+        "executor",
+        MaintenancePlan.Executor.SUPPLIER.value,
+    )
+
+    sections = (
+        (
+            "",
+            (
+                ("kind", 6),
+                ("description", 6),
+                ("interval", 3),
+                ("unit", 3),
+                ("starts_on", 6),
+                ("notice", 6),
+                ("executor", 6),
+                ("supplier", 12),
+            ),
+        ),
+    )
 
     def __init__(self, *args: Any, suppliers: Any = (), **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -151,12 +202,26 @@ class PlanForm(forms.Form):
 
 class OrderForm(forms.Form):
     kind = forms.ChoiceField(label=gettext_lazy("Tipo"), choices=ServiceOrder.Kind.choices)
-    plan = forms.ChoiceField(label=gettext_lazy("Plano"), required=False)
-    problem = forms.CharField(
-        label=gettext_lazy("Problema relatado"), max_length=2000, required=False, widget=forms.Textarea
-    )
     executor = forms.ChoiceField(label=gettext_lazy("Quem executa"), choices=MaintenancePlan.Executor.choices)
-    supplier = forms.ChoiceField(label=gettext_lazy("Fornecedor"), required=False)
+    plan = show_when(
+        forms.ChoiceField(label=gettext_lazy("Plano"), required=False),
+        "kind",
+        *(value for value in ServiceOrder.Kind.values if value != ServiceOrder.Kind.CORRECTIVE),
+    )
+    supplier = show_when(
+        forms.ChoiceField(label=gettext_lazy("Fornecedor"), required=False),
+        "executor",
+        MaintenancePlan.Executor.SUPPLIER.value,
+    )
+    problem = forms.CharField(
+        label=gettext_lazy("Problema"),
+        max_length=2000,
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 3}),
+        help_text=gettext_lazy("Obrigatório na ordem corretiva. Não escreva dados de pacientes."),
+    )
+
+    sections = (("", (("kind", 6), ("executor", 6), ("plan", 6), ("supplier", 6), ("problem", 12))),)
 
     def __init__(self, *args: Any, plans: Any = (), suppliers: Any = (), **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -174,7 +239,11 @@ class CloseForm(forms.Form):
         label=gettext_lazy("Data da execução"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"})
     )
     result = forms.ChoiceField(label=gettext_lazy("Resultado"), choices=ServiceOrder.Result.choices)
-    restriction = forms.CharField(label=gettext_lazy("Restrição"), max_length=500, required=False)
+    restriction = show_when(
+        forms.CharField(label=gettext_lazy("Restrição"), max_length=500, required=False),
+        "result",
+        ServiceOrder.Result.RESTRICTED.value,
+    )
     report = forms.CharField(label=gettext_lazy("Laudo"), max_length=4000, required=False, widget=forms.Textarea)
     parts_cost = MoneyField(label=gettext_lazy("Peças (R$)"), required=False)
     service_cost = MoneyField(label=gettext_lazy("Serviço (R$)"), required=False)
@@ -187,6 +256,14 @@ class CloseForm(forms.Form):
         label=gettext_lazy("Vencimento da conta"),
         required=False,
         widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+    )
+
+    sections = (
+        ("", (("performed_on", 6), ("result", 6), ("restriction", 12), ("report", 12))),
+        (
+            gettext_lazy("Custo"),
+            (("parts_cost", 6), ("service_cost", 6), ("category", 6), ("due_date", 6)),
+        ),
     )
 
     def __init__(self, *args: Any, categories: Any = (), **kwargs: Any) -> None:
@@ -208,6 +285,8 @@ class AcquisitionForm(forms.Form):
         label=gettext_lazy("Vencimento"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"})
     )
 
+    sections = (("", (("category", 6), ("due_date", 6))),)
+
     def __init__(self, *args: Any, categories: Any = (), **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.fields["category"].choices = [(item.code, item.label) for item in categories]
@@ -216,3 +295,5 @@ class AcquisitionForm(forms.Form):
 class PeriodForm(forms.Form):
     start = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
     end = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
+
+    sections = (("", (("start", 6), ("end", 6))),)

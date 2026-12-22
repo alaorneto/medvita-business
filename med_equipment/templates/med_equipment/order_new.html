@@ -1,0 +1,7 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Abrir ordem de serviço" %} · {{ item.code }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{% translate "Abrir ordem de serviço" %}</h1><p class="page-description">{{ item.name }} · <span translate="no">{{ item.code }}</span>{% if item.location %} · {{ item.location }}{% endif %}</p></div></div>
+<form method="post" class="card">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
+<div class="mt-4">{% include "skeleton/web/components/consequences.html" with reversible=True %}</div>
+<div class="form-actions"><a class="btn btn-secondary" href="{% url 'med_equipment:detail' organization_id item.sysid %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Abrir ordem e parar o aparelho" %}</button></div></form>
+{% endblock %}

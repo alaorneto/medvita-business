@@ -83,6 +83,13 @@ O bloqueio de sala e o aviso do item consumido pedem o Medvita Core 0.25.
 - O nome do arquivo traz só a lista e a data.
 - Cada exportação grava quem exportou, o período e o número de linhas.
 
+## Telas (#232)
+
+- **Equipamentos** (Gestão): os parados e os vencidos primeiro, com há quantos dias, a ordem aberta e quantas consultas marcadas usam o aparelho; a busca vai por `POST`.
+- **Ficha:** as abas Ficha, Planos, Ordens, Custos, Arquivos e Histórico (`?tab=`), uma por vez.
+- **Abrir a ordem, fechar a ordem e dar baixa** têm página própria, com o efeito escrito antes do botão. A ordem fechada é selada.
+- **Início:** a linha "Precisa de você" aparece a quem cadastra, só com contagens.
+
 ## Checklist de app nova
 
 | Item | Aqui |

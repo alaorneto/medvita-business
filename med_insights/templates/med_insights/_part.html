@@ -1,0 +1,2 @@
+{% load i18n skeleton_format med_insights_format %}{% comment %}The numbers of a tab (#232), each beside the one of the period before.{% endcomment %}{% if error %}<div class="message error mb-4" role="alert">{% include "skeleton/web/components/icon.html" with name="error" class="size-4" only %}<div class="min-w-0"><p>{{ error }}</p></div></div>
+{% elif tab == "agenda" %}{% include "med_insights/_part_agenda.html" %}{% elif tab == "finance" %}{% include "med_insights/_part_finance.html" %}{% else %}{% include "med_insights/_part_summary.html" %}{% endif %}

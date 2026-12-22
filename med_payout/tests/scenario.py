@@ -188,6 +188,17 @@ class Scenario:
         run_pending_jobs()
         return bill
 
+    def supplier_active(self, who: str, active: bool) -> None:
+        finance = FinanceService()
+        with self.as_finance() as actor:
+            current = finance.supplier(actor=actor, supplier_id=self.suppliers[who].sysid)
+            finance.update_supplier(
+                actor=actor,
+                supplier_id=current.sysid,
+                changes=(("is_active", active),),
+                expected_revision=current.revision,
+            )
+
     def close(self, start: date | None = None, end: date | None = None, key: str | None = None) -> Any:
         """Close up to today: the service is told today is tomorrow, so today's facts can be closed."""
         today = self.today()

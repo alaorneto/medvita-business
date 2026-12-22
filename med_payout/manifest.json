@@ -102,15 +102,17 @@
     "navigation": [
       {
         "action": "read",
-        "label": "Repasse e rateio",
-        "subject": "Gestão",
+        "label": "Repasse",
+        "order": 440,
+        "subject": "Financeiro",
         "table_key": "med_payout.payoutbook",
         "url_name": "med_payout:home"
       },
       {
         "action": "read",
         "label": "Meu repasse",
-        "subject": "Gestão",
+        "order": 220,
+        "subject": "Meu trabalho",
         "table_key": "med_payout.statement",
         "url_name": "med_payout:mine"
       }

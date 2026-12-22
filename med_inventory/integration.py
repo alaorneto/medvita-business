@@ -162,6 +162,92 @@ def setup_done(*, actor: Any) -> bool:
     return InventoryService().is_set_up(actor=actor)
 
 
+# ------------------------------------------------------------------------------------ menu and home (#232)
+
+
+def _book_use(actor: Any) -> str:
+    """What the book is to the person, once per request: ``writes``, ``reads``, ``sets_up`` or empty."""
+    from skeleton.service_api import NotFound, request_memo
+    from skeleton.service_api.access import AccessService
+
+    from .service_api import InventoryService
+
+    def load() -> str:
+        try:
+            return "writes" if InventoryService().book(actor=actor).writable else "reads"
+        except NotFound:
+            return "sets_up" if "access.manage" in AccessService().capabilities(actor=actor) else ""
+
+    return request_memo("med_inventory.book_use", actor.pk, load)
+
+
+def _at_counter(actor: Any) -> bool:
+    """Whether the person receives at the desk, so Estoque is under "Balcão" and not "Gestão"."""
+    from applications.med_finance.service_api import FinanceService
+
+    return FinanceService().finance_use(actor=actor).counter
+
+
+def menu_visible(*, actor: Any) -> bool:
+    use = _book_use(actor)
+    return bool(use) and (use == "sets_up" or not _at_counter(actor))
+
+
+def counter_visible(*, actor: Any) -> bool:
+    return _book_use(actor) in ("writes", "reads") and _at_counter(actor)
+
+
+def registers(*, actor: Any, organization_id: Any = None) -> bool:
+    return _book_use(actor) == "writes"
+
+
+def _attention(actor: Any) -> tuple[int, int]:
+    """How many balances are below the minimum and expired, once per request."""
+    from skeleton.service_api import request_memo
+
+    from .service_api import InventoryService
+
+    def load() -> tuple[int, int]:
+        board = InventoryService().board(actor=actor)
+        return board.below_minimum, board.expired
+
+    return request_memo("med_inventory.attention", actor.pk, load)
+
+
+def home_rows(*, request: Any, actor: Any, organization_id: Any) -> dict[str, Any] | None:
+    """ "Precisa de você": what is below the minimum and what expired with stock left; counts only."""
+    from django.urls import reverse
+    from django.utils.translation import ngettext
+
+    below, expired = _attention(actor)
+    url = reverse("med_inventory:home", args=(organization_id,))
+    rows = []
+    if expired:
+        title = ngettext(
+            "%(count)d lote vencido ainda no estoque", "%(count)d lotes vencidos ainda no estoque", expired
+        )
+        rows.append(
+            {
+                "title": title % {"count": expired},
+                "detail": gettext("Separe e registre o descarte como ajuste."),
+                "icon": "warning",
+                "tone": "warning",
+                "action": {"label": gettext("Ver vencidos"), "url": f"{url}?state=expired"},
+            }
+        )
+    if below:
+        title = ngettext("%(count)d item abaixo do mínimo", "%(count)d itens abaixo do mínimo", below)
+        rows.append(
+            {
+                "title": title % {"count": below},
+                "detail": gettext("Registre a entrada quando a compra chegar."),
+                "icon": "tables",
+                "action": {"label": gettext("Ver itens"), "url": f"{url}?state=below"},
+            }
+        )
+    return {"rows": rows} if rows else None
+
+
 def register_all() -> None:
     """Called in ``ready()``: the registries of Medvita Core, the consumer, the sweep, the alerts and the step."""
     from applications.med_finance.service_api import BillOrigin, register_bill_origin
@@ -172,6 +258,8 @@ def register_all() -> None:
     from skeleton.jobs.registry import JobType, register_job_type
     from skeleton.notifications.registry import NotificationField, NotificationType, register_notification_type
     from skeleton.sequences.registry import SequenceSpec, register_sequence
+    from skeleton.system.navigation_visibility import register_navigation_visibility
+    from skeleton.system.slots import SlotContribution, contribute
     from skeleton.web.vocabulary import register_status
 
     from .service_api import COUNT_SEQUENCE, ITEM_SEQUENCE, PROVIDER
@@ -239,4 +327,27 @@ def register_all() -> None:
         ITEM_DOMAIN,
         {"active": (gettext_lazy("Ativo"), "success"), "inactive": (gettext_lazy("Inativo"), "neutral")},
     )
-    register_setup_step(SetupStep("med_inventory.book", gettext("Estoque"), "med_inventory:setup", setup_done, 66))
+    register_setup_step(
+        SetupStep(
+            "med_inventory.book",
+            gettext("Estoque"),
+            "med_inventory:setup",
+            setup_done,
+            66,
+            description=gettext_lazy("Os materiais e as vacinas por local e lote, com aviso do que está acabando."),
+        )
+    )
+    register_navigation_visibility("med_inventory:home", menu_visible)
+    register_navigation_visibility("med_inventory:counter", counter_visible)
+    contribute(
+        SlotContribution(
+            slot="med_patients.home_pending",
+            name="med_inventory.home_stock",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Estoque"),
+            order=600,
+            visible=registers,
+            context=home_rows,
+            template="skeleton/web/components/action-list.html",
+        )
+    )

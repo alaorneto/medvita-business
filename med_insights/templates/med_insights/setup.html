@@ -1,7 +1,7 @@
 {% extends "med_patients/setup_step.html" %}{% load i18n %}{% block title %}{% translate "Indicadores" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
 {% block heading %}{% translate "Indicadores" %}{% endblock %}
-{% block description %}<p class="page-description">{% translate "Liga os indicadores de gestão: a agenda passa a contar daqui, e o dinheiro vem do financeiro de quem abre a página." %}</p>{% endblock %}
-{% block body %}{% if done %}<section class="card max-w-3xl mb-6"><p>{% translate "Os indicadores estão configurados." %}</p></section>
-{% else %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
-{% include "med_patients/_setup_actions.html" %}
+{% block description %}<p class="page-description">{% if done %}{% translate "Os indicadores estão configurados." %}{% else %}{% translate "Ligue quando quiser. Não é preciso para começar a atender." %}{% endif %}</p>{% endblock %}
+{% block body %}{% if done %}<p class="mb-4"><a class="btn btn-secondary" href="{% url 'med_insights:home' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Abrir os indicadores" %}</a></p>
+{% else %}<form method="post" id="setup-form" class="card mb-6">{% csrf_token %}<p class="helptext mb-4">{% translate "A agenda passa a contar daqui; o dinheiro vem do financeiro de quem abre a página." %}</p>{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}</form>{% endif %}
+{% translate "Ligar indicadores" as create_label %}{% include "med_patients/_setup_actions.html" with submit_form="setup-form" submit_label=create_label %}
 {% endblock %}

@@ -54,6 +54,9 @@ USED_EVENT = "med_equipment.equipment_used"
 COST_EVENT = "med_equipment.cost_recorded"
 PROVIDER = "med_equipment.devices"
 LIST_LIMIT = 500
+# The upcoming appointments read to find the ones that use a piece of equipment: pages of 100 (#232).
+BOOKING_PAGES = 5
+BOARD_STATES = ("", "stopped", "overdue", "due_soon")
 
 __all__ = [
     "BookInfo",
@@ -267,6 +270,56 @@ class EquipmentDetail:
     total_cost: int
     writable: bool
     transitions: tuple[str, ...] = field(default=())
+
+
+@dataclass(frozen=True, slots=True)
+class BoardRow:
+    """A line of the list by urgency (#232): what stopped it and since when, or its next due plan.
+
+    ``urgency`` is ``stopped``, ``overdue``, ``due_soon`` or empty. ``bookings`` counts the upcoming
+    appointments that use a stopped one; ``None`` when it was not asked for or the actor reads none.
+    """
+
+    equipment: EquipmentInfo
+    urgency: str
+    stopped_since: date | None
+    order_id: UUID | None
+    order_code: str
+    due_kind: str
+    due_on: date | None
+    uses_left: int | None
+    bookings: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class EquipmentBoard:
+    """The list by urgency and how many are in each state, whatever the state shown."""
+
+    rows: tuple[BoardRow, ...]
+    total: int
+    stopped: int
+    overdue: int
+    due_soon: int
+
+
+@dataclass(frozen=True, slots=True)
+class BookingInfo:
+    """An upcoming appointment that uses the equipment, as the actor reads it in the schedule."""
+
+    appointment_id: UUID
+    starts_at: datetime
+    patient_name: str
+    professional_name: str
+    type_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class EquipmentBookings:
+    """The upcoming appointments of an equipment; ``more`` when the schedule has others not looked at."""
+
+    items: tuple[BookingInfo, ...]
+    total: int
+    more: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -517,6 +570,30 @@ def _worst_states(rows: list[Equipment], today: date) -> dict[UUID, str]:
         if SEVERITY[state] > SEVERITY[states.get(plan.equipment_id, "")]:
             states[plan.equipment_id] = state
     return states
+
+
+def _upcoming(actor: Any) -> tuple[dict[UUID, list[Any]], bool]:
+    """The appointments still to happen that the actor reads, by room.
+
+    The scheduling app has no filter by room, so this reads a bounded number of pages; the second
+    value says whether there were more.
+    """
+    from applications.med_scheduling.service_api import SchedulingService
+
+    rooms: dict[UUID, list[Any]] = {}
+    cursor, now = None, timezone.now()
+    for _page in range(BOOKING_PAGES):
+        try:
+            page = SchedulingService().appointments(actor=actor, start=now, cursor=cursor, page_size=100)
+        except (NotFound, Forbidden):
+            return rooms, False
+        for item in page.items:
+            if item.room_id is not None and item.status in ("scheduled", "confirmed"):
+                rooms.setdefault(item.room_id, []).append(item)
+        cursor = page.next_cursor
+        if not cursor:
+            return rooms, False
+    return rooms, True
 
 
 def equipment_info(row: Equipment, plan_state: str = "") -> EquipmentInfo:
@@ -964,6 +1041,137 @@ class EquipmentService(ServiceAPI):
         if plan_state:
             result = [item for item in result if item.plan_state == plan_state]
         return tuple(result)
+
+    @service_method(read_only=True, since="0.6.0")
+    def board(
+        self, *, actor: Any, state: str = "", kind: str = "", query: str = "", bookings: bool = False
+    ) -> EquipmentBoard:
+        """The equipment by urgency (#232): the stopped first, then the overdue and the due soon.
+
+        ``query`` is a part of the name, the code or the place. The retired are left out unless the
+        search finds them. ``bookings`` also counts the upcoming appointments of the stopped ones.
+        Autorização: leitura do livro; as consultas, só das agendas que o ator lê.
+        Erros: NotFound; InvalidInput para filtro desconhecido ou longo.
+        Efeitos: nenhum.
+        """
+        from django.core.exceptions import ValidationError
+
+        from skeleton.service_api import search_queryset
+
+        book = _book(actor)
+        if state not in BOARD_STATES:
+            raise InvalidInput({"state": [gettext("Situação desconhecida.")]})
+        rows = _rows(actor, Equipment).filter(book=book)
+        if kind:
+            rows = rows.filter(kind__iexact=_text(kind, "kind", 80))
+        term = _text(query, "query", 100).strip()
+        if term:
+            try:
+                rows = search_queryset(rows, fields=("name", "code", "location"), term=term, config="simple")
+            except ValidationError:
+                raise InvalidInput({"query": [gettext("Busque com 2 a 100 caracteres.")]}) from None
+        else:
+            rows = rows.exclude(status=services.RETIRED)
+        found = {row.pk: row for row in rows.order_by("code", "sysid")[:LIST_LIMIT]}
+        today = _today()
+        plans: dict[UUID, tuple[Any, ...]] = {}
+        for plan in MaintenancePlan.objects.filter(equipment_id__in=list(found), is_active=True):
+            current = _plan_state(plan, found[plan.equipment_id], today)
+            entry = (-SEVERITY[current.state], current.next_due or date.max, str(plan.pk), plan.kind, current)
+            plans[plan.equipment_id] = min(plans.get(plan.equipment_id, entry), entry, key=lambda item: item[:3])
+        stopped = {row.pk for row in found.values() if row.status in (services.MAINTENANCE, services.INACTIVE)}
+        since: dict[UUID, date] = {}
+        for event in EquipmentEvent.objects.filter(equipment_id__in=stopped).order_by("occurred_on", "created_at"):
+            if event.to_status == found[event.equipment_id].status:
+                since[event.equipment_id] = event.occurred_on
+        orders = {
+            order.equipment_id: order
+            for order in ServiceOrder.objects.filter(equipment_id__in=stopped, status=ServiceOrder.Status.OPEN)
+        }
+        rooms = _upcoming(actor)[0] if bookings and any(found[pk].room_id for pk in stopped) else {}
+        board = []
+        for row in found.values():
+            _severity, _due, _pk, due_kind, plan = plans.get(row.pk, (0, None, "", "", None))
+            plan_state = plan.state if plan else ""
+            urgent = plan_state in (services.OVERDUE, services.DUE_SOON) and row.status != services.RETIRED
+            order = orders.get(row.pk)
+            board.append(
+                BoardRow(
+                    equipment_info(row, plan_state),
+                    "stopped" if row.pk in stopped else plan_state if urgent else "",
+                    since.get(row.pk),
+                    order.pk if order else None,
+                    order.code if order else "",
+                    due_kind,
+                    plan.next_due if plan else None,
+                    plan.uses_left if plan else None,
+                    len(rooms.get(row.room_id, ())) if bookings and row.pk in stopped else None,
+                )
+            )
+        rank = {"stopped": 0, "overdue": 1, "due_soon": 2, "": 3}
+        board.sort(
+            key=lambda item: (
+                item.equipment.status == services.RETIRED,
+                rank[item.urgency],
+                (item.stopped_since if item.urgency == "stopped" else item.due_on) or date.max,
+                item.equipment.name.casefold(),
+                item.equipment.code,
+            )
+        )
+        counts = {name: sum(item.urgency == name for item in board) for name in BOARD_STATES if name}
+        return EquipmentBoard(
+            tuple(item for item in board if not state or item.urgency == state),
+            len(board),
+            counts["stopped"],
+            counts["overdue"],
+            counts["due_soon"],
+        )
+
+    @service_method(read_only=True, since="0.6.0")
+    def bookings(self, *, actor: Any, equipment_id: UUID, limit: int = 50) -> EquipmentBookings:
+        """The upcoming appointments that use the equipment, the next first (#232).
+
+        Autorização: leitura do livro e de cada agenda; as consultas das agendas que o ator não lê
+        ficam de fora, assim como o nome do paciente que ele não lê.
+        Erros: NotFound; InvalidInput para limite fora de 1 a 200.
+        Efeitos: nenhum.
+        """
+        from applications.med_patients.service_api import PatientService
+        from applications.med_scheduling.service_api import SchedulingService
+
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise InvalidInput({"limit": [gettext("Informe um limite de 1 a 200.")]})
+        row = _equipment(actor, equipment_id)
+        if row.room_id is None:
+            return EquipmentBookings((), 0, False)
+        rooms, more = _upcoming(actor)
+        found = rooms.get(row.room_id, [])
+        shown = found[:limit]
+        if not shown:
+            return EquipmentBookings((), 0, more)
+        scheduling = SchedulingService()
+        patients = PatientService().summaries(
+            actor=actor, patient_ids=tuple(dict.fromkeys(item.patient_id for item in shown))
+        )
+        names = {item.sysid: item.display_name for item in patients}
+        types = {item.sysid: item.name for item in scheduling.appointment_types(actor=actor, active_only=False)}
+        professionals = {
+            item.sysid: item.display_name for item in scheduling.professionals(actor=actor, active_only=False)
+        }
+        return EquipmentBookings(
+            tuple(
+                BookingInfo(
+                    item.sysid,
+                    item.starts_at,
+                    names.get(item.patient_id, ""),
+                    professionals.get(item.professional_id, ""),
+                    types.get(item.appointment_type_id, ""),
+                )
+                for item in shown
+            ),
+            len(found),
+            more,
+        )
 
     @service_method(read_only=True, since="0.4.0")
     def kinds(self, *, actor: Any) -> tuple[str, ...]:

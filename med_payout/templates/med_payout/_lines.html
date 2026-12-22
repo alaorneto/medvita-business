@@ -1,3 +1,3 @@
-{% load i18n med_payout_format %}{% if rows %}<div class="table-scroll table-stack mb-6"><table><caption>{{ title }}</caption>
+{% load i18n med_payout_format %}{% if rows %}<section class="mb-6"><h2 class="section-heading">{{ title }}</h2><div class="table-scroll table-stack"><table><caption class="sr-only">{{ title }}</caption>
 <thead><tr><th scope="col">{{ column }}</th><th scope="col" class="col-number">{% translate "Valor" %}</th></tr></thead>
-<tbody>{% for kind, key, label, amount in rows %}<tr><td data-label="{{ column }}">{{ label|default:key }}</td><td class="col-number" data-label="{% translate "Valor" %}">{{ amount|reais }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+<tbody>{% for kind, key, label, amount in rows %}<tr><td data-label="{{ column }}">{{ label|default:key }}</td><td class="col-number" data-label="{% translate "Valor" %}">{{ amount|reais }}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}

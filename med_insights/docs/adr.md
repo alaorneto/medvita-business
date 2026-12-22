@@ -21,5 +21,5 @@ Os indicadores não podem ler modelo de outra app nem guardar dado pessoal. Os e
 ## Consequences
 
 - A antecedência e os motivos só valem para o que aconteceu depois da configuração.
-- A página de indicadores faz uma leitura da grade por agenda e duas do Financeiro por abertura; com muitas agendas e períodos longos, ela fica mais lenta.
+- A região dos números (#232) faz, em cada um dos dois períodos, uma leitura da grade por agenda e duas do Financeiro; com muitas agendas e períodos longos, a região demora, e a página abre sem esperar por ela.
 - Um registry de indicadores de outras apps não foi preciso: ninguém o pediu.

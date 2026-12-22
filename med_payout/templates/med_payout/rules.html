@@ -1,46 +1,8 @@
-{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_payout_format %}{% block title %}{% translate "Profissionais e regras" %} · {% translate "Repasse e rateio" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_payout_format %}{% block title %}{% translate "Profissionais e regras" %} · {% translate "Repasse" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><h1>{% translate "Profissionais e regras" %}</h1><p class="page-description">{% translate "Quem participa do repasse, os grupos que dividem despesas e as regras de receita e de despesa, com vigência." %}</p></div>
-<a class="btn btn-ghost" href="{% url 'med_payout:home' organization_id %}">{% translate "Voltar" %}</a></div>
-
-<section class="mb-6" aria-labelledby="members-heading"><h2 id="members-heading">{% translate "Profissionais" %}</h2>
-<div class="table-scroll table-stack mb-4"><table><caption class="sr-only">{% translate "Profissionais do repasse" %}</caption>
-<thead><tr><th scope="col">{% translate "Profissional" %}</th><th scope="col">{% translate "Fornecedor que recebe" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead>
-<tbody>{% for row in members %}<tr><td data-label="{% translate "Profissional" %}">{{ row.professional_name|default:"—" }}</td><td data-label="{% translate "Fornecedor que recebe" %}">{{ row.supplier_name|default:"—" }}</td><td data-label="{% translate "Situação" %}">{% if row.is_active %}{{ "active"|status_badge:"med_payout.member" }}{% else %}{{ "inactive"|status_badge:"med_payout.member" }}{% endif %}</td></tr>
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum profissional no repasse.") icon="people"|concept_icon %}{% endfor %}</tbody></table></div>
-{% if book.writable %}<details class="card mb-4"><summary>{% translate "Incluir profissional" %}</summary><form method="post" class="mt-4">{% csrf_token %}<input type="hidden" name="action" value="member"><input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% include "med_payout/_form_grid.html" with form=member_form %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Incluir" %}</button></div></form></details>{% endif %}
-</section>
-
-<section class="mb-6" aria-labelledby="revenue-heading"><h2 id="revenue-heading">{% translate "Regras de receita" %}</h2>
-<div class="table-scroll table-stack mb-4"><table><caption class="sr-only">{% translate "Regras de receita" %}</caption>
-<thead><tr><th scope="col">{% translate "Profissional" %}</th><th scope="col">{% translate "Item" %}</th>{% if equipment_on %}<th scope="col">{% translate "Equipamento" %}</th>{% endif %}<th scope="col">{% translate "Beneficiários" %}</th><th scope="col">{% translate "Vigência" %}</th><th scope="col"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead>
-<tbody>{% for rule in revenue_rules %}<tr>
-<td data-label="{% translate "Profissional" %}">{{ professional_names|lookup:rule.professional_id|default:"—" }}</td>
-<td data-label="{% translate "Item" %}">{{ rule.item_code|default:_("Todos os itens") }} · {{ basis_labels|lookup:rule.basis }}</td>
-{% if equipment_on %}<td data-label="{% translate "Equipamento" %}">{{ rule.equipment_label|default:"—" }}</td>{% endif %}
-<td data-label="{% translate "Beneficiários" %}">{% for share in rule.shares %}{{ member_names|lookup:share.member_id|default:"—" }} {% if share.kind == "percent" %}{{ share.value|percent }}{% else %}{{ share.value|reais }} {% translate "por unidade" %}{% endif %}{% if not forloop.last %}; {% endif %}{% endfor %}</td>
-<td data-label="{% translate "Vigência" %}">{{ rule.starts_on|date:"d/m/Y" }} – {{ rule.ends_on|date:"d/m/Y"|default:_("sem fim") }}{% if not rule.is_active %} · {{ "ended"|status_badge:"med_payout.member" }}{% endif %}</td>
-<td>{% if book.writable and rule.is_active %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="end"><input type="hidden" name="rule_id" value="{{ rule.sysid }}"><input type="hidden" name="expected_revision" value="{{ rule.revision }}"><button type="submit" class="btn btn-ghost btn-sm">{% translate "Encerrar" %}</button></form>{% endif %}</td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhuma regra de receita: a receita fica com a clínica.") icon="tables"|concept_icon %}{% endfor %}</tbody></table></div>
-{% if book.writable and members %}<details class="card mb-4"><summary>{% translate "Nova regra de receita" %}</summary><form method="post" class="mt-4">{% csrf_token %}<input type="hidden" name="action" value="revenue"><input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% include "med_payout/_form_grid.html" with form=revenue_form %}<p class="helptext">{% translate "Percentual sobre a base, ou valor fixo por unidade do item. O que sobra fica com a clínica." %}</p><div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Cadastrar" %}</button></div></form></details>{% endif %}
-</section>
-
-<section class="mb-6" aria-labelledby="groups-heading"><h2 id="groups-heading">{% translate "Grupos de partilha" %}</h2>
-<ul class="mb-4">{% for row in groups %}<li><strong>{{ row.group.name }}</strong>: {{ row.names|join:", "|default:"—" }}</li>{% empty %}<li>{% translate "Nenhum grupo: as despesas ficam com a clínica." %}</li>{% endfor %}</ul>
-{% if book.writable and members %}<details class="card mb-4"><summary>{% translate "Novo grupo" %}</summary><form method="post" class="mt-4">{% csrf_token %}<input type="hidden" name="action" value="group"><input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% include "med_payout/_form_grid.html" with form=group_form %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Criar" %}</button></div></form></details>{% endif %}
-</section>
-
-<section class="mb-6" aria-labelledby="expense-heading"><h2 id="expense-heading">{% translate "Regras de despesa" %}</h2>
-<div class="table-scroll table-stack mb-4"><table><caption class="sr-only">{% translate "Regras de despesa" %}</caption>
-<thead><tr><th scope="col">{% translate "Categoria" %}</th>{% if equipment_on %}<th scope="col">{% translate "Equipamento" %}</th>{% endif %}<th scope="col">{% translate "Grupo" %}</th><th scope="col">{% translate "Forma" %}</th><th scope="col">{% translate "Vigência" %}</th><th scope="col"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead>
-<tbody>{% for rule in expense_rules %}<tr>
-<td data-label="{% translate "Categoria" %}">{{ category_names|lookup:rule.category|default:rule.category }}</td>
-{% if equipment_on %}<td data-label="{% translate "Equipamento" %}">{{ rule.equipment_label|default:"—" }}</td>{% endif %}
-<td data-label="{% translate "Grupo" %}">{{ group_names|lookup:rule.group_id|default:"—" }}</td>
-<td data-label="{% translate "Forma" %}">{{ method_labels|lookup:rule.method }}{% for share in rule.shares %}{% if forloop.first %}: {% endif %}{{ member_names|lookup:share.member_id|default:"—" }} {{ share.value|percent }}{% if not forloop.last %}; {% endif %}{% endfor %}</td>
-<td data-label="{% translate "Vigência" %}">{{ rule.starts_on|date:"d/m/Y" }} – {{ rule.ends_on|date:"d/m/Y"|default:_("sem fim") }}</td>
-<td>{% if book.writable and rule.is_active %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="end"><input type="hidden" name="rule_id" value="{{ rule.sysid }}"><input type="hidden" name="expected_revision" value="{{ rule.revision }}"><button type="submit" class="btn btn-ghost btn-sm">{% translate "Encerrar" %}</button></form>{% endif %}</td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhuma regra de despesa.") icon="tables"|concept_icon %}{% endfor %}</tbody></table></div>
-{% if book.writable and groups %}<details class="card mb-4"><summary>{% translate "Nova regra de despesa" %}</summary><form method="post" class="mt-4">{% csrf_token %}<input type="hidden" name="action" value="expense"><input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% include "med_payout/_form_grid.html" with form=expense_form %}<p class="helptext">{% translate "Os percentuais por profissional valem só na forma percentual e somam 100%." %}</p><div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Cadastrar" %}</button></div></form></details>{% endif %}
-</section>
+{% comment %}Repasse › Profissionais e regras (#232): one part at a time, each with its list, its form and its own button.{% endcomment %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Profissionais e regras" %}</h1><p class="page-description">{% translate "Quem recebe repasse e quanto fica com cada um." %}</p></div></div>
+{% include "med_payout/_nav.html" %}
+<div class="mb-6">{% include "skeleton/web/components/segmented.html" with options=parts label=_("Partes do repasse") %}</div>
+{% include part_template %}
 {% endblock %}
