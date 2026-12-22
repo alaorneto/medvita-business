@@ -28,12 +28,18 @@ A autorização de cada método está na docstring dele e no resumo de [spec.md]
 | `end_rule(*, actor, rule_id, ends_on, expected_revision)` | Encerra uma regra numa data, ou a tira |
 | `equipment_options(*, actor) -> tuple[EquipmentOption, ...]` | Os equipamentos vistos nos eventos; nenhum com Equipamentos desligado |
 | `equipment_enabled(*, actor) -> bool` | Se a dimensão de equipamento aparece |
-| `close_period(*, actor, start, end, due_date, idempotency_key) -> ClosingDetail` | Fecha, sela e faz as contas a pagar |
+| `preview_period(*, actor, start, end) -> ClosingPreview` | O que fechar o período faria agora: valores, contas a pagar, saldos e o que não entra, com o `digest` da prévia (0.6.0) |
+| `close_period(*, actor, start, end, due_date, idempotency_key, expected_digest) -> ClosingDetail` | Fecha, sela e faz as contas a pagar; com `expected_digest`, só se os valores ainda são os da prévia (`Conflict("preview_changed")`, 0.6.0) |
 | `closings(*, actor) -> tuple[ClosingInfo, ...]` | Os fechamentos |
 | `closing(*, actor, closing_id) -> ClosingDetail` | Um fechamento com os acertos |
+| `closing_summaries(*, actor) -> tuple[ClosingSummary, ...]` | Os fechamentos com o partilhado, o a pagar e a situação das contas (0.6.0) |
+| `bill_states(*, actor, closing_id) -> tuple[tuple[UUID, str], ...]` | A situação da conta a pagar de cada acerto, lida no Financeiro como o ator (0.6.0) |
+| `refused_bills(*, actor) -> tuple[UUID, ...]` | O fechamento de cada conta recusada pelo Financeiro e ainda não pedida de novo, para o início (0.6.0) |
 | `pending(*, actor) -> int` | Pagamentos e estornos à espera do fechamento |
 | `retry_bill(*, actor, settlement_id, due_date, expected_revision) -> SettlementInfo` | Pede de novo a conta recusada |
 | `my_statements(*, actor) -> tuple[StatementInfo, ...]` | Os demonstrativos do ator |
+| `takes_part(*, actor) -> bool` | Se o ator recebe repasse, para o menu "Meu repasse" (0.6.0) |
+| `my_open_period(*, actor) -> OpenPeriodInfo \| None` | O que o ator tem no período ainda aberto; `None` para quem não lê os caixas de que o valor depende (0.6.0) |
 | `statement(*, actor, statement_id) -> StatementInfo` | Um demonstrativo do ator |
 | `statement_pdf(*, actor, statement_id)` | O documento PDF do demonstrativo (`DocumentInfo`) |
 | `charge_split(*, actor, charge_id) -> tuple[SplitLine, ...]` | A divisão de uma conta pelas regras de hoje (painel) |
@@ -46,7 +52,8 @@ Os DTOs são congelados, e as datas e horas estão em UTC:
 - `ShareInput`, `ShareInfo`, `RevenueRuleInfo` e `ExpenseRuleInfo`;
 - `EquipmentOption`;
 - `ClosingInfo`, `ClosingDetail` e `SettlementInfo`;
-- `StatementInfo` e `SplitLine`.
+- `StatementInfo` e `SplitLine`;
+- `ClosingPreview` (linhas `PreviewRow`), `ClosingSummary` e `OpenPeriodInfo`.
 
 As linhas de um acerto e de um demonstrativo são tuplas `(tipo, chave, rótulo, valor)`, de tipo `revenue`, `expense` ou `equipment`. Nenhum DTO tem dado de paciente.
 
@@ -70,4 +77,5 @@ A app não publica eventos. Ela consome:
 
 ## Histórico de versões
 
+- 0.6.0: a prévia do fechamento e o fechamento preso a ela, o resumo dos fechamentos com a situação das contas e o período aberto do profissional (#232).
 - 0.4.0: a app nasce, com todos os métodos acima (#54).

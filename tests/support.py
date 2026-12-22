@@ -163,21 +163,28 @@ class Clinic:
 
     def add_member(self, side: Side, email: str, *group_keys: str) -> Any:
         """A new person of ``side``'s organization, verified, in the groups of ``group_keys``; returns the user."""
-        from skeleton.access.models import AccessGroup, Role
-        from skeleton.access.services import add_group_member, provision_membership
+        from skeleton.access.models import Role
+        from skeleton.access.services import provision_membership
         from skeleton.tenancy.context import system_context
-        from skeleton.tenancy.models import Membership
 
         with system_context(reason="fixture:clinic-identities"):
             user = _identity(email)
         with system_context(reason="fixture:clinic-members", organization_id=side.pk):
             provision_membership(organization=side.organization, user=user, role=Role.objects.get(code="member"))
+        self.join_groups(side, user, *group_keys)
+        return user
+
+    def join_groups(self, side: Side, user: Any, *group_keys: str) -> None:
+        """Put a person of ``side``'s organization in more of its groups."""
+        from skeleton.access.models import AccessGroup
+        from skeleton.access.services import add_group_member
+        from skeleton.tenancy.models import Membership
+
         with self.as_user(side.admin, side.organization) as admin:
             membership = Membership.objects.get(user=user, is_active=True)
             for key in group_keys:
                 group = AccessGroup.objects.get(pk=side.groups[key])
                 add_group_member(user=admin, data={"group": group, "membership": membership})
-        return user
 
 
 def _identity(email: str) -> Any:

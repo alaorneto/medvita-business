@@ -11,6 +11,7 @@ Money is in integer centavos, percentages in basis points (10000 = 100%).
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -28,6 +29,7 @@ from skeleton.service_api import (
     ServiceAPI,
     as_utc,
     as_uuid,
+    request_memo,
     service_method,
 )
 
@@ -58,6 +60,7 @@ EQUIPMENT_APP = "io.medvita.equipment"
 PAYOUT_CATEGORY = "med_finance.expense_services"
 MAX_SHARES = 10
 MAX_PERIOD_DAYS = 366
+MAX_BILL_PAGES = 10
 
 
 # ------------------------------------------------------------------------------------ DTOs
@@ -183,6 +186,67 @@ class ClosingInfo:
 class ClosingDetail:
     closing: ClosingInfo
     settlements: tuple[SettlementInfo, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PreviewRow:
+    """What one member would get if the period were closed now; the same amounts a ``SettlementInfo`` keeps."""
+
+    member_id: UUID
+    professional_id: UUID
+    revenue: int
+    expense: int
+    carried_in: int
+    balance: int
+    payout: int
+
+
+@dataclass(frozen=True, slots=True)
+class ClosingPreview:
+    """A period as ``close_period`` would close it now (#232); nothing is written.
+
+    ``digest`` stands for these amounts: given back to ``close_period``, the period is closed only
+    if they are still the ones the person saw.
+    """
+
+    start: date
+    end: date
+    rows: tuple[PreviewRow, ...]
+    revenue_total: int
+    expense_total: int
+    clinic_revenue: int
+    clinic_expense: int
+    unread: int
+    bill_count: int
+    bill_total: int
+    digest: str
+
+
+@dataclass(frozen=True, slots=True)
+class ClosingSummary:
+    """A closing in the list (#232): what the professionals got and where their bills stand.
+
+    ``bill_state`` is the worst of them: ``refused`` (one was not created), ``open``, ``paid``,
+    ``unknown`` (created, and the actor does not read the accounts payable) or empty with no bill.
+    """
+
+    closing: ClosingInfo
+    shared: int
+    payable: int
+    bill_state: str
+
+
+@dataclass(frozen=True, slots=True)
+class OpenPeriodInfo:
+    """What the professional has so far in the period not closed yet (#232); it changes until the closing."""
+
+    start: date
+    end: date
+    revenue: int
+    expense: int
+    carried_in: int
+    balance: int
+    lines: tuple[tuple[str, str, str, int], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -524,18 +588,30 @@ def _revenue(actor: Any, book: PayoutBook, work: _Computation, end_at: datetime,
     for share in RevenueShare.objects.filter(rule__book=book):
         shares.setdefault(share.rule_id, []).append(rules.Share(share.member_id, share.kind, share.value))
     notices = PaymentNotice.objects.filter(book=book, closing__isnull=True, occurred_at__lt=end_at)
+    read: dict[UUID, tuple[Any, Any, Any] | None] = {}  # A charge paid in parts is read once.
+
+    def charge_of(charge_id: UUID) -> tuple[Any, Any, Any] | None:
+        if charge_id not in read:
+            try:
+                read[charge_id] = (
+                    finance.charge(actor=actor, charge_id=charge_id),
+                    finance.charge_appointment(actor=actor, charge_id=charge_id),
+                    finance.payments(actor=actor, charge_id=charge_id),
+                )
+            except NotFound:
+                read[charge_id] = None
+        return read[charge_id]
+
     for notice in notices.order_by("occurred_at", "sysid"):
         work.notices.append(notice)
         sign = -1 if notice.kind == PaymentNotice.Kind.REVERSAL else 1
         amount = sign * notice.amount
-        try:
-            detail = finance.charge(actor=actor, charge_id=notice.charge_id)
-            appointment = finance.charge_appointment(actor=actor, charge_id=notice.charge_id)
-            payments = finance.payments(actor=actor, charge_id=notice.charge_id)
-        except NotFound:
+        found = charge_of(notice.charge_id)
+        if found is None:
             work.unread += 1
             work.clinic_revenue += amount
             continue
+        detail, appointment, payments = found
         if appointment is not None and not appointment.readable:
             work.unread += 1  # The schedule is not read by who closes: the professional is unknown.
             work.clinic_revenue += amount
@@ -674,6 +750,122 @@ def _expenses(actor: Any, book: PayoutBook, work: _Computation, start: date, end
                 account.add(
                     "equipment", str(rule.equipment_id), labels.get(rule.equipment_id, rule.equipment_label), -part
                 )
+
+
+def _check_period(book: PayoutBook, start: object, end: object) -> tuple[date, date, Closing | None]:
+    """The period to close, checked, and the closing before it."""
+    first, last = _date(start, "start"), _date(end, "end")
+    if last < first or (last - first).days + 1 > MAX_PERIOD_DAYS:  # type: ignore[operator]
+        raise InvalidInput({"end": [gettext("Use um fim igual ou depois do início, em até 366 dias.")]})
+    if last >= _today():  # type: ignore[operator]
+        raise InvalidInput({"end": [gettext("Feche só períodos que já terminaram.")]})
+    previous = Closing.objects.filter(book=book).order_by("-end").first()
+    if previous is not None and first <= previous.end:  # type: ignore[operator]
+        raise Conflict("period_closed")
+    return first, last, previous  # type: ignore[return-value]
+
+
+@dataclass(slots=True)
+class _Result:
+    """One member of a period being computed, with the balance the previous closing carried."""
+
+    member: Member
+    account: _Account
+    carried_in: int
+
+    @property
+    def balance(self) -> int:
+        return self.account.revenue - self.account.expense + self.carried_in
+
+    @property
+    def lines(self) -> list[list[Any]]:
+        return sorted(self.account.lines.values(), key=lambda line: (line[0], line[2], line[1]))
+
+
+def _compute(
+    actor: Any, book: PayoutBook, first: date, last: date, previous: Closing | None
+) -> tuple[_Computation, list[_Result]]:
+    """The whole arithmetic of a period, as the actor reads it: the preview and the closing are this same one."""
+    work = _Computation(list(Member.objects.filter(book=book).order_by("created_at", "sysid")))
+    equipment_on = _equipment_enabled(actor)
+    _, end_at = _bounds(first, last)
+    _revenue(actor, book, work, end_at, equipment_on)
+    _expenses(actor, book, work, first, last, equipment_on)
+    carried: dict[UUID, int] = {}
+    if previous is not None:
+        carried = dict(Settlement.objects.filter(closing=previous).values_list("member_id", "carried_out"))
+    results = []
+    for member in work.members:
+        result = _Result(member, work.accounts[member.pk], carried.get(member.pk, 0))
+        if result.account.revenue or result.account.expense or result.carried_in:
+            results.append(result)
+    return work, results
+
+
+def _preview(first: date, last: date, work: _Computation, results: list[_Result]) -> ClosingPreview:
+    rows = tuple(
+        PreviewRow(
+            item.member.pk,
+            item.member.professional_id,
+            item.account.revenue,
+            item.account.expense,
+            item.carried_in,
+            item.balance,
+            max(item.balance, 0),
+        )
+        for item in results
+    )
+    parts = [first.isoformat(), last.isoformat(), str(work.clinic_revenue), str(work.clinic_expense), str(work.unread)]
+    parts += [f"{row.member_id}:{row.revenue}:{row.expense}:{row.carried_in}" for row in rows]
+    parts += [str(notice.pk) for notice in work.notices]
+    return ClosingPreview(
+        first,
+        last,
+        rows,
+        work.clinic_revenue + sum(row.revenue for row in rows),
+        sum(row.expense for row in rows),
+        work.clinic_revenue,
+        work.clinic_expense,
+        work.unread,
+        sum(1 for row in rows if row.payout),
+        sum(row.payout for row in rows),
+        hashlib.sha256("|".join(parts).encode()).hexdigest(),
+    )
+
+
+def _bill_states(actor: Any, rows: list[Settlement]) -> dict[UUID, str]:
+    """Where the bill of each settlement stands: ``refused``, ``open``, ``paid``, ``cancelled``, ``unknown`` or empty.
+
+    The finance is asked for the payout's bills still open and for the cancelled ones, never bill by
+    bill; a bill in neither list is paid. Who does not read the accounts payable gets ``unknown``.
+    """
+    from applications.med_finance.service_api import FinanceService
+
+    states: dict[UUID, str] = {}
+    billed = {row.bill_id: row.pk for row in rows if row.bill_id is not None}
+    for row in rows:
+        states[row.pk] = "refused" if row.bill_id is None and row.balance > 0 else ""
+    if not billed:
+        return states
+    finance = FinanceService()
+    if not finance.wallets(actor=actor):
+        return states | dict.fromkeys(billed.values(), "unknown")
+    states |= dict.fromkeys(billed.values(), "paid")
+    for state, wanted in (("open", {"outstanding": True}), ("cancelled", {"status": "cancelled"})):
+        cursor = None
+        for _ in range(MAX_BILL_PAGES):
+            page = finance.bills(actor=actor, category=PAYOUT_CATEGORY, cursor=cursor, page_size=100, **wanted)
+            for bill in page.items:
+                if bill.sysid in billed:
+                    states[billed[bill.sysid]] = state
+            cursor = page.next_cursor
+            if not cursor:
+                break
+        else:
+            # Too many bills of the category to be sure: the ones not found are not said to be paid.
+            for pk, found in states.items():
+                states[pk] = "unknown" if found == "paid" else found
+    return states
 
 
 def _send_bill(actor: Any, settlement: Settlement, closing: Closing, due_date: date) -> None:
@@ -1167,9 +1359,33 @@ class PayoutService(ServiceAPI):
 
     # ---------------------------------------------------------------- closings
 
+    @service_method(read_only=True, since="0.6.0")
+    def preview_period(self, *, actor: Any, start: date, end: date) -> ClosingPreview:
+        """What closing a period would share, carry and bill now, without writing anything (#232).
+
+        The amounts are the ones ``close_period`` would keep, the balance carried from the previous
+        closing included; ``digest`` ties the confirmation to them.
+        Autorização: alteração no livro; leitura dos caixas, das carteiras e das agendas, como em
+        ``close_period``.
+        Erros: NotFound; Forbidden; InvalidInput para datas, período acima de 366 dias ou fim no
+        futuro; Conflict("period_closed") para período já fechado.
+        Efeitos: nenhum.
+        """
+        book = _book(actor, write=True)
+        first, last, previous = _check_period(book, start, end)
+        work, results = _compute(actor, book, first, last, previous)
+        return _preview(first, last, work, results)
+
     @service_method(read_only=False, since="0.4.0")
     def close_period(
-        self, *, actor: Any, start: date, end: date, due_date: date, idempotency_key: str
+        self,
+        *,
+        actor: Any,
+        start: date,
+        end: date,
+        due_date: date,
+        idempotency_key: str,
+        expected_digest: str | None = None,
     ) -> ClosingDetail:
         """Close a period: share its revenue and expenses, carry the balances and bill the positive ones (#56, #57).
 
@@ -1179,13 +1395,14 @@ class PayoutService(ServiceAPI):
         fall to them plus the negative balance carried from the previous closing; a positive balance
         becomes a bill to pay to the member's supplier, a negative one is carried to the next
         closing without a bill. The closing is sealed; each professional with a user gets the
-        statement.
+        statement. ``expected_digest`` (#232) is the one of the ``preview_period`` the person saw.
+        A balance written off in the finance was not received: it is no payment and is never shared.
         Autorização: alteração no livro; leitura dos caixas, das carteiras e das agendas (a conta
         cujo caixa ou agenda o ator não lê fica com a clínica e é contada em ``unread``); a conta a
         pagar, alteração na carteira do fornecedor.
         Erros: NotFound; Forbidden; InvalidInput para datas, período acima de 366 dias, fim no
         futuro ou início antes do fim do último fechamento; Conflict("period_closed") para período
-        já fechado.
+        já fechado; Conflict("preview_changed") quando os valores não são mais os da conferência.
         Efeitos: grava o fechamento selado, um acerto por membro, o demonstrativo de cada um e as
         contas a pagar. A mesma chave devolve o já feito.
         """
@@ -1194,28 +1411,17 @@ class PayoutService(ServiceAPI):
 
         book = _book(actor, write=True)
         sysid = _sysid(actor, "closing", idempotency_key)
+        # One closing at a time: a second click waits here and finds the first one done.
+        PayoutBook.objects.select_for_update().get(pk=book.pk)
         existing = Closing.objects.filter(pk=sysid).first()
         if existing is not None:
             return self.closing(actor=actor, closing_id=existing.pk)
-        first, last = _date(start, "start"), _date(end, "end")
         due = _date(due_date, "due_date")
-        if last < first or (last - first).days + 1 > MAX_PERIOD_DAYS:
-            raise InvalidInput({"end": [gettext("Use um fim igual ou depois do início, em até 366 dias.")]})
-        if last >= _today():
-            raise InvalidInput({"end": [gettext("Feche só períodos que já terminaram.")]})
-        previous = Closing.objects.select_for_update().filter(book=book).order_by("-end").first()
-        if previous is not None:
-            if first <= previous.end:
-                raise Conflict("period_closed")
-        members = list(Member.objects.filter(book=book).order_by("created_at", "sysid"))
-        work = _Computation(members)
-        equipment_on = _equipment_enabled(actor)
-        _, end_at = _bounds(first, last)
-        _revenue(actor, book, work, end_at, equipment_on)
-        _expenses(actor, book, work, first, last, equipment_on)
-        carried: dict[UUID, int] = {}
-        if previous is not None:
-            carried = dict(Settlement.objects.filter(closing=previous).values_list("member_id", "carried_out"))
+        first, last, previous = _check_period(book, start, end)
+        work, results = _compute(actor, book, first, last, previous)
+        preview = _preview(first, last, work, results)
+        if expected_digest is not None and expected_digest != preview.digest:
+            raise Conflict("preview_changed")
         closing = Closing(
             sysid=sysid,
             organization_id=book.organization_id,
@@ -1223,34 +1429,28 @@ class PayoutService(ServiceAPI):
             code=SequenceService().next_number(actor=actor, key=CLOSING_SEQUENCE).formatted,
             start=first,
             end=last,
+            revenue_total=preview.revenue_total,
+            expense_total=preview.expense_total,
             clinic_revenue=work.clinic_revenue,
             clinic_expense=work.clinic_expense,
             unread=work.unread,
             closed_at=timezone.now(),
             closed_by_id=actor.pk,
         )
-        settlements = []
-        for member in members:
-            account = work.accounts[member.pk]
-            carried_in = carried.get(member.pk, 0)
-            if not (account.revenue or account.expense or carried_in):
-                continue
-            balance = account.revenue - account.expense + carried_in
-            settlements.append(
-                Settlement(
-                    organization_id=book.organization_id,
-                    closing=closing,
-                    member=member,
-                    revenue=account.revenue,
-                    expense=account.expense,
-                    carried_in=carried_in,
-                    balance=balance,
-                    carried_out=min(balance, 0),
-                    lines=sorted(account.lines.values(), key=lambda line: (line[0], line[2], line[1])),
-                )
+        settlements = [
+            Settlement(
+                organization_id=book.organization_id,
+                closing=closing,
+                member=item.member,
+                revenue=item.account.revenue,
+                expense=item.account.expense,
+                carried_in=item.carried_in,
+                balance=item.balance,
+                carried_out=min(item.balance, 0),
+                lines=item.lines,
             )
-        closing.revenue_total = work.clinic_revenue + sum(row.revenue for row in settlements)
-        closing.expense_total = sum(row.expense for row in settlements)
+            for item in results
+        ]
         closing.save()
         for notice in work.notices:
             notice.closing = closing
@@ -1294,6 +1494,50 @@ class PayoutService(ServiceAPI):
         """
         book = _book(actor)
         return tuple(closing_info(row) for row in _queryset(Closing, actor).filter(book=book)[:200])
+
+    @service_method(read_only=True, since="0.6.0")
+    def closing_summaries(self, *, actor: Any) -> tuple[ClosingSummary, ...]:
+        """The closings, the latest first, with what the professionals got and where their bills stand (#232).
+
+        Autorização: leitura do livro; a situação das contas, a leitura das contas a pagar.
+        Erros: NotFound sem livro legível.
+        Efeitos: nenhum.
+        """
+        book = _book(actor)
+        closings = list(_queryset(Closing, actor).filter(book=book)[:200])
+        rows: dict[UUID, list[Settlement]] = {}
+        settlements = list(Settlement.objects.filter(closing__in=closings))
+        for row in settlements:
+            rows.setdefault(row.closing_id, []).append(row)
+        states = _bill_states(actor, settlements)
+        summaries = []
+        for closing in closings:
+            mine = rows.get(closing.pk, [])
+            found = {states[row.pk] for row in mine}
+            worst = next((state for state in ("refused", "open", "unknown", "paid", "cancelled") if state in found), "")
+            summaries.append(
+                ClosingSummary(
+                    closing_info(closing),
+                    sum(row.revenue for row in mine),
+                    sum(max(row.balance, 0) for row in mine),
+                    worst,
+                )
+            )
+        return tuple(summaries)
+
+    @service_method(read_only=True, since="0.6.0")
+    def bill_states(self, *, actor: Any, closing_id: UUID) -> tuple[tuple[UUID, str], ...]:
+        """Where the bill of each settlement of a closing stands, by the settlement's ``sysid`` (#232).
+
+        ``paid``, ``open``, ``cancelled``, ``refused`` (it was not created; ``retry_bill`` asks again),
+        ``unknown`` (created, and the actor does not read the accounts payable) or empty without a
+        positive balance.
+        Autorização: leitura do livro; a situação da conta, a leitura das contas a pagar.
+        Erros: NotFound.
+        Efeitos: nenhum.
+        """
+        row = _row(actor, Closing, closing_id, "closing_id")
+        return tuple(_bill_states(actor, list(Settlement.objects.filter(closing=row))).items())
 
     @service_method(read_only=True, since="0.4.0")
     def closing(self, *, actor: Any, closing_id: UUID) -> ClosingDetail:
@@ -1355,6 +1599,86 @@ class PayoutService(ServiceAPI):
         """
         rows = _queryset(Statement, actor).filter(owner_id=actor.pk)
         return tuple(statement_info(row) for row in rows[:200])
+
+    @service_method(read_only=True, since="0.6.0")
+    def refused_bills(self, *, actor: Any) -> tuple[UUID, ...]:
+        """The closing of each bill the finance refused and nobody asked for again, the latest first (#232).
+
+        Autorização: leitura do livro.
+        Erros: NotFound sem livro legível.
+        Efeitos: nenhum.
+        """
+        book = _book(actor)
+        rows = Settlement.objects.filter(closing__book=book, bill__isnull=True, balance__gt=0)
+        return tuple(rows.order_by("-closing__start").values_list("closing_id", flat=True)[:50])
+
+    @service_method(read_only=True, since="0.6.0")
+    def takes_part(self, *, actor: Any) -> bool:
+        """Whether the actor is a professional of the sharing or has a statement: who "Meu repasse" is for (#232).
+
+        Autorização: vínculo ativo do ator; só diz do próprio ator.
+        Erros: nenhum.
+        Efeitos: nenhum.
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+
+        def load() -> bool:
+            if _queryset(Statement, actor).filter(owner_id=actor.pk).exists():
+                return True
+            professional = SchedulingService().my_professional(actor=actor)
+            return (
+                professional is not None
+                and Member.objects.filter(professional_id=professional.sysid, is_active=True).exists()
+            )
+
+        return request_memo("med_payout.takes_part", actor.pk, load)
+
+    @service_method(read_only=True, since="0.6.0")
+    def my_open_period(self, *, actor: Any) -> OpenPeriodInfo | None:
+        """What the actor's own professional has so far in the period not closed yet, up to today (#232).
+
+        Only the actor's own amounts: never another professional's, a rule or a total of the clinic.
+        ``None`` when it cannot be said right: the actor is not a professional of the sharing, or does
+        not read every payment, appointment and paid bill it depends on. A partial amount would be a
+        wrong one, so it is never given.
+        Autorização: o próprio profissional do ator; leitura dos caixas, das carteiras e das agendas
+        de que o valor depende.
+        Erros: nenhum.
+        Efeitos: nenhum.
+        """
+        from applications.med_finance.service_api import FinanceService
+        from applications.med_scheduling.service_api import SchedulingService
+
+        professional = SchedulingService().my_professional(actor=actor)
+        if professional is None:
+            return None
+        member = (
+            Member.objects.filter(professional_id=professional.sysid, is_active=True).select_related("book").first()
+        )
+        if member is None or not FinanceService().finance_use(actor=actor).reads_desk:
+            return None
+        book, today = member.book, _today()
+        if ExpenseRule.objects.filter(book=book, is_active=True).exists() and not FinanceService().wallets(actor=actor):
+            return None
+        previous = Closing.objects.filter(book=book).order_by("-end").first()
+        first = previous.end + timedelta(days=1) if previous is not None else today.replace(day=1)
+        if first > today or (today - first).days + 1 > MAX_PERIOD_DAYS:
+            return None
+        work, results = _compute(actor, book, first, today, previous)
+        if work.unread:
+            return None
+        mine = next((item for item in results if item.member.pk == member.pk), None)
+        if mine is None:
+            mine = _Result(member, _Account(), 0)
+        return OpenPeriodInfo(
+            first,
+            today,
+            mine.account.revenue,
+            mine.account.expense,
+            mine.carried_in,
+            mine.balance,
+            _lines(mine.lines),
+        )
 
     @service_method(read_only=True, since="0.4.0")
     def statement(self, *, actor: Any, statement_id: UUID) -> StatementInfo:

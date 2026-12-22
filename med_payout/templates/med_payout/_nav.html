@@ -1,0 +1,4 @@
+{% load i18n skeleton_format %}{% comment %}The tabs of Repasse (#232); `section` names the current one (closings, rules).{% endcomment %}<nav class="link-tabs" aria-label="{% translate "Repasse" %}">
+<a href="{% url 'med_payout:home' organization_id %}"{% if section == "closings" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="calendar"|concept_icon class="size-4" only %}{% translate "Fechamentos" %}</a>
+<a href="{% url 'med_payout:rules' organization_id %}"{% if section == "rules" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="people"|concept_icon class="size-4" only %}{% translate "Profissionais e regras" %}</a>
+</nav>
