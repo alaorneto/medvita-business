@@ -192,6 +192,7 @@ jobs:
           mkdir -p "${work}/published" "${work}/previous"
           mv "${work}"/upload/*.skapp "${work}/published/"
           for command in publish renew; do
+            sleep 1  # A geração do índice é a hora em segundos e tem de crescer.
             mv "${work}/index/skeleton-index.json" "${work}/previous/"
             rehearse "${command}"
             test -z "$(ls -A "${work}/upload")"
