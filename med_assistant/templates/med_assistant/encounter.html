@@ -16,8 +16,8 @@
 <div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Enviar o áudio" %}</button></div></div>
 </form>{% endif %}</section>
 <section class="mb-6" aria-labelledby="drafts-heading"><h2 id="drafts-heading">{% translate "Rascunhos" %}</h2>
-{% for row, failure in recordings %}<article class="card max-w-3xl mb-4" aria-label="{% blocktranslate with moment=row.created_at|moment %}Gravação de {{ moment }}{% endblocktranslate %}">
-<p class="flex flex-wrap items-center gap-2"><span>{% blocktranslate with moment=row.created_at|moment %}Gravação de {{ moment }}{% endblocktranslate %}</span>{{ row.status|status_badge:recording_domain }}</p>
+{% for row, failure in recordings %}<article class="card max-w-3xl mb-4" aria-labelledby="gravacao-{{ row.sysid }}">
+<p class="flex flex-wrap items-center gap-2"><span id="gravacao-{{ row.sysid }}">{% blocktranslate with moment=row.created_at|moment %}Gravação de {{ moment }}{% endblocktranslate %}</span>{{ row.status|status_badge:recording_domain }}</p>
 {% if row.working %}{% translate "Transcrevendo e preparando os rascunhos." as working_message %}{% operation_status "med_assistant:recording_status" organization_id panel.patient_id chart_id encounter_id row.sysid message=working_message %}
 {% elif row.status == "failed" %}<p>{{ failure }} {% translate "O áudio foi apagado; grave de novo se quiser." %}</p>
 {% elif row.status == "closed" and not row.drafts %}<p>{% translate "Nada do que foi dito cabia nos campos do atendimento." %}</p>{% endif %}
