@@ -9,8 +9,8 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.31.1,<0.32.0",
-    "io.medvita.records": ">=0.31.1,<0.32.0"
+    "io.medvita.patients": ">=0.32.0,<0.33.0",
+    "io.medvita.records": ">=0.32.0,<0.33.0"
   },
   "description": "Cofre de certificados ICP-Brasil: a autorização do profissional no certificado em nuvem e o A1 da clínica para a NFS-e, usados só pelo titular ou pelo sistema.",
   "files": [

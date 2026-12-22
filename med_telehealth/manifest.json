@@ -9,9 +9,9 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.31.1,<0.32.0",
-    "io.medvita.records": ">=0.31.1,<0.32.0",
-    "io.medvita.scheduling": ">=0.31.1,<0.32.0"
+    "io.medvita.patients": ">=0.32.0,<0.33.0",
+    "io.medvita.records": ">=0.32.0,<0.33.0",
+    "io.medvita.scheduling": ">=0.32.0,<0.33.0"
   },
   "description": "Teleconsulta conforme a Resolução CFM 2.314/2022: sala de vídeo por consulta, termo de concordância antes de cada chamada, registro no prontuário e envio dos documentos assinados.",
   "files": [],

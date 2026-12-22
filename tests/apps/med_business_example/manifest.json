@@ -9,7 +9,7 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.31.1,<0.32.0"
+    "io.medvita.patients": ">=0.32.0,<0.33.0"
   },
   "description": "App de referência dos testes do Medvita Business: mostra como uma app daqui usa o Medvita Core só pelas superfícies públicas. Nunca é publicada.",
   "files": [],
