@@ -61,13 +61,20 @@ def _phone_url(phone: str) -> str:
     return f"tel:+{digits}" if phone.strip().startswith("+") else f"tel:{digits}"
 
 
-def contact_of(notice: Any) -> dict[str, str]:
-    """The clinic as the foot of a public page shows it: its name and its phone, from the agenda."""
-    return {
-        "clinic_name": notice.clinic_name,
-        "clinic_phone": notice.clinic_phone,
-        "clinic_phone_url": _phone_url(notice.clinic_phone),
-    }
+def clinics_of(notice: Any) -> tuple[Any, ...]:
+    """The clinic at the foot of the page: the practice of the appointment when there are several, or all of them."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    found = SchedulingService().clinic_contacts(actor=None)
+    if notice is None or len(found) < 2:
+        return found
+    wanted = tuple(" ".join(text.split()) for text in (notice.clinic_name, notice.clinic_address, notice.clinic_phone))
+    return tuple(item for item in found if (item.name, item.address, item.phone) == wanted)[:1] or found
+
+
+def contact_of(notice: Any) -> dict[str, Any]:
+    """The clinic as a public page shows it, from the agenda: its phone, and the foot with how to reach it."""
+    return {"clinic_phone_url": _phone_url(notice.clinic_phone), "clinics": clinics_of(notice)}
 
 
 def _place(notice: Any) -> tuple[str, str]:
@@ -167,12 +174,12 @@ def answer(visit: PublicLinkVisit) -> PublicLinkPage:
 
     row = Message.objects.filter(pk=visit.record_id, link_id=visit.link_id).first()
     if row is None or row.subject_id is None or row.subject_starts_at is None:
-        return _page({"closed": UNUSABLE}, status=404)
+        return _page({"closed": UNUSABLE, "clinics": clinics_of(None)}, status=404)
     scheduling = SchedulingService()
     try:
         notice = scheduling.appointment_notice(actor=None, appointment_id=row.subject_id)
     except NotFound:
-        return _page({"closed": UNUSABLE}, status=404)
+        return _page({"closed": UNUSABLE, "clinics": clinics_of(None)}, status=404)
     context = _appointment_context(notice)
     posted = visit.method == "POST"
     if notice.status == "cancelled":
@@ -291,7 +298,7 @@ def offer(visit: PublicLinkVisit) -> PublicLinkPage:
         except NotFound:
             notice = None
     if notice is None:
-        return PublicLinkPage(OFFER_TEMPLATE, {"closed": UNUSABLE}, status=404)
+        return PublicLinkPage(OFFER_TEMPLATE, {"closed": UNUSABLE, "clinics": clinics_of(None)}, status=404)
     # The time offered, not the appointment's: the freed one may have been moved since.
     zone = _zone(notice)
     context: dict[str, Any] = {
@@ -353,7 +360,7 @@ def survey(visit: PublicLinkVisit) -> PublicLinkPage:
         except NotFound:
             notice = None
     if notice is None:
-        return PublicLinkPage(SURVEY_TEMPLATE, {"closed": UNUSABLE}, status=404)
+        return PublicLinkPage(SURVEY_TEMPLATE, {"closed": UNUSABLE, "clinics": clinics_of(None)}, status=404)
     values = services.notice_values(notice)
     context: dict[str, Any] = {"data": values["data"], "profissional": values["profissional"], "scores": SCORES}
     context.update(contact_of(notice))
@@ -404,9 +411,10 @@ def unsubscribe(visit: PublicLinkVisit) -> PublicLinkPage:
         .filter(pk=visit.record_id, link_id=visit.link_id, kind=services.CAMPAIGN_KIND)
         .first()
     )
+    closed = {"closed": UNUSABLE, "clinics": clinics_of(None)}
     if row is None or row.campaign is None:
-        return PublicLinkPage(UNSUBSCRIBE_TEMPLATE, {"closed": UNUSABLE}, status=404)
-    context: dict[str, Any] = {"clinic": row.campaign.clinic_name}
+        return PublicLinkPage(UNSUBSCRIBE_TEMPLATE, closed, status=404)
+    context: dict[str, Any] = {"clinic": row.campaign.clinic_name, "clinics": closed["clinics"]}
     if visit.method != "POST":
         return PublicLinkPage(UNSUBSCRIBE_TEMPLATE, context)
     try:
@@ -415,10 +423,10 @@ def unsubscribe(visit: PublicLinkVisit) -> PublicLinkPage:
         )
     except Conflict as error:
         if error.code != "not_granted":
-            return PublicLinkPage(UNSUBSCRIBE_TEMPLATE, {"closed": UNUSABLE}, status=409)
+            return PublicLinkPage(UNSUBSCRIBE_TEMPLATE, closed, status=409)
         # Already without the consent (revoked at the clinic, or by another message): the answer is the same.
     except (NotFound, Forbidden, InvalidInput):
-        return PublicLinkPage(UNSUBSCRIBE_TEMPLATE, {"closed": UNUSABLE}, status=404)
+        return PublicLinkPage(UNSUBSCRIBE_TEMPLATE, closed, status=404)
     row.answer, row.answered_at = "unsubscribed", timezone.now()
     row.save(update_fields={"answer", "answered_at"})
     return PublicLinkPage(UNSUBSCRIBE_TEMPLATE, {**context, "done": True})

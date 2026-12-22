@@ -135,6 +135,10 @@ def test_the_clinic_is_at_the_foot_with_its_phone_and_the_way_there(sent):
     assert "Falar com a clínica" in html and 'href="tel:6133330000"' in html and "Rua A, 10, Brasília/DF" in html
     # Not published online: the clinic moves it, by phone.
     assert "Ligar para remarcar" in html and "?acao=remarcar" not in html
+    assert "maps/search" in html and "(61) 3333-0000" in html
+    # Also on the way to an answer: the pages that cancel and move (#227).
+    for action in ("cancelar", "remarcar"):
+        assert "Falar com a clínica" in Client().get(path, {"acao": action}).content.decode()
     done = ask(Client(), path, "confirmar").content.decode()
     assert "Como chegar" in done and "query=Consult%C3%B3rio+Central%2C+Rua+A" in done
 

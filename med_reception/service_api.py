@@ -160,8 +160,8 @@ def initials(name: str) -> str:
 def panel_label(notice: Any) -> str:
     """How the panel will call the patient of an ``AppointmentNotice`` (system context of a public link).
 
-    The initials, as ``call`` masks them; empty for an arrival-order session, whose number the
-    notice does not carry: the page then says the call is by the arrival number.
+    The initials, as ``call`` masks them; empty for an arrival-order session, where the panel calls by
+    the notice's ``arrival_number``.
     """
     from applications.med_patients.service_api import PatientService
 

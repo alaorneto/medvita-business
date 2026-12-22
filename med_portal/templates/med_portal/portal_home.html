@@ -19,4 +19,5 @@
 </ul></section>{% endif %}
 {% if followed %}<section class="card" aria-labelledby="patients-heading"><h2 id="patients-heading" class="mb-3">{% translate "Pacientes no seu acesso" %}</h2><ul class="pending-list">{% for patient in patients %}<li class="pending-item"><span class="pending-text"><span class="pending-title">{{ patient.display_name }}</span><span class="pending-detail">{% if patient.is_self %}{% translate "Você" %}{% elif "act" in patient.scopes %}{% translate "Você responde por este paciente." %}{% else %}{% translate "Você acompanha este paciente." %}{% endif %}</span></span></li>{% endfor %}</ul></section>{% endif %}
 </div>{% endif %}
+{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}
 {% endblock %}

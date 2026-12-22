@@ -187,7 +187,13 @@ def test_unsubscribe_in_one_tap_holds_at_once(ready, whatsapp):
     page = client.get(path)
     body = page.content.decode()
     assert page.status_code == 200 and "Não quero mais receber" in body and "Maria" not in body
-    assert "Consultório Central" in body
+    assert "Consultório Central" in body and "Falar com a clínica" not in body  # The clinic has no phone yet.
+    with ready.clinic.as_user(ready.side.admin) as admin:
+        practice = SchedulingService().practice(actor=admin)
+        SchedulingService().update_practice(
+            actor=admin, changes=(("phone", "6133330000"),), expected_revision=practice.revision
+        )
+    assert "tel:6133330000" in client.get(path).content.decode()
     with ready.clinic.as_user(ready.side.reception) as actor:
         assert PatientService().has_consent(actor=actor, patient_id=patient.sysid, purpose=MARKETING)
     done = client.post(path)

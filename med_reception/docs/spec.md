@@ -32,13 +32,14 @@ A app tira o paciente da fila do balcão (#119):
 - **Check-in pelo link (#123):**
   - Com a app Mensagens ativa e o envio ligado, o paciente recebe até três horas antes da consulta um link de uso único, válido até o fim do dia.
   - A página diz a hora da consulta e, no pé, o telefone e o endereço da clínica, sem o nome do paciente.
+  - Na sessão por ordem de chegada, a resposta diz "No painel, você será chamado pelo número N" (`AppointmentNotice.arrival_number`, #227).
   - No link, "Cheguei" registra a chegada pela Agenda (`check_in_by_patient`) e gasta o link.
   - Outro dia ou uma consulta cancelada não gastam o link.
 - **QR code da recepção e totem (#123, #124):**
   - O paciente digita o CPF e a data de nascimento, só com números.
   - No totem, uma etapa por vez (#229), com teclado na tela. A primeira só confere que o CPF tem 11 números e não consulta o cadastro, então não diz nada sobre o número. O CPF segue para a segunda no corpo do formulário, nunca no endereço.
-  - No celular, pelo QR code, os dois ficam na mesma página.
-  - A resposta diz como o painel vai chamar (as iniciais, ou que a pessoa pergunte o número de chegada), nunca o nome nem a hora da consulta.
+  - No celular, pelo QR code, os dois ficam na mesma página, com o contato da clínica no pé também antes da identificação (#227). O totem não tem esse pé: o aparelho é da clínica, e ligar ou abrir um mapa tiraria a tela do lugar.
+  - A resposta diz como o painel vai chamar (o número de chegada ou as iniciais; sem nenhum dos dois, que a pessoa pergunte na recepção), nunca o nome nem a hora da consulta.
   - O totem volta ao começo sozinho: 12 segundos depois de uma resposta e um minuto depois de uma digitação parada.
   - A chegada registrada é a da consulta do dia dele, pela Agenda.
   - Qualquer recusa tem a mesma resposta. O núcleo para o link depois de 5 recusas na hora (totem) ou 30 (QR code, que todos usam).

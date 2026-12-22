@@ -157,7 +157,7 @@ def test_the_kiosk_asks_one_thing_at_a_time_and_tells_nothing_of_a_cpf(scenario)
     assert scenario.status(appointment) == "arrived"
 
 
-def test_the_desk_qr_asks_both_on_one_page_and_shows_the_clinic_after_the_arrival(scenario):
+def test_the_desk_qr_asks_both_on_one_page_and_shows_the_clinic(scenario):
     with scenario.clinic.as_user(scenario.side.admin) as admin:
         practice = SchedulingService().practice(actor=admin)
         SchedulingService().update_practice(
@@ -168,12 +168,29 @@ def test_the_desk_qr_asks_both_on_one_page_and_shows_the_clinic_after_the_arriva
     with scenario.on_monday():
         page = visit(path).content.decode()
         assert 'name="cpf"' in page and 'name="birth_date"' in page and "Avisar que cheguei" in page
-        assert 'type="date"' not in page and "Falar com a clínica" not in page
+        assert 'type="date"' not in page and "tel:1133334444" in page  # Before the patient says who they are.
         refused = visit(path, {"cpf": "390.533.447-05", "birth_date": "31121980"})
         assert refused.status_code == 401 and "390" not in refused.content.decode()
+        assert "tel:1133334444" in refused.content.decode()
         done = visit(path, {"cpf": CPF, "birth_date": "31121980"}).content.decode()
     assert "Pronto, sua chegada está registrada" in done and "M. A. S." in done and "Maria" not in done
     assert "Falar com a clínica" in done and "tel:1133334444" in done
+
+
+def test_in_an_arrival_order_session_the_answer_says_the_number(scenario):
+    """The number of the panel, on the kiosk, by the QR code and on the link opened again (#227)."""
+    scenario.walk_in_mondays()
+    first = scenario.book(9, mode="walk_in")
+    other = scenario.new_patient(full_name="João Pedro Lima", cpf="111.444.777-35", birth_date=BIRTH)
+    second = scenario.book(9, other, mode="walk_in")
+    _kiosk, kiosk = scenario.add_device(Device.Kind.KIOSK, "Totem da entrada")
+    _qr, desk_qr = scenario.add_device(Device.Kind.DESK_QR, "QR do balcão")
+    with scenario.on_monday():
+        told = visit(kiosk, {"cpf": "111.444.777-35", "birth_date": "31/12/1980"}).content.decode()
+        assert "No painel, você será chamado pelo número" in told and '"kiosk-answer-label">1</p>' in told
+        told = visit(desk_qr, {"cpf": CPF, "birth_date": "31121980"}).content.decode()
+        assert "No painel, você será chamado pelo número 2" in told and "M. A. S." not in told
+    assert (scenario.call(second).label, scenario.call(first).label) == ("Nº 1", "Nº 2")
 
 
 def test_who_follows_the_calls_is_who_reads_the_desk(scenario):

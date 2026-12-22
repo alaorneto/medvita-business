@@ -4,4 +4,6 @@
 {% block content %}
 <div class="page-header"><div class="min-w-0"><h1>{% if step == "done" %}{% translate "Respostas enviadas. Obrigado." %}{% elif step == "review" %}{% translate "Confira antes de enviar" %}{% else %}{% translate "Pré-consulta" %}{% endif %}</h1>{% if date and step != "done" %}<p class="page-description">{% blocktranslate %}Consulta de {{ date }} às {{ time }}.{% endblocktranslate %} {% if step == "review" %}{% translate "Depois de enviadas, as respostas não mudam." %}{% else %}{% translate "Pode parar e continuar depois, até a hora da consulta." %}{% endif %}</p>{% endif %}</div></div>
 <div class="card max-w-2xl">{% include "med_intake/_answer_steps.html" %}</div>
+<div class="max-w-2xl">{% if appointment_code %}<p class="mt-6 text-sm/6 text-body">{% translate "Se tiver dúvida ou não quiser responder por aqui, fale com a clínica e informe o código da consulta:" %} <span class="text-heading" translate="no">{{ appointment_code }}</span></p>{% endif %}
+{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}</div>
 {% endblock %}

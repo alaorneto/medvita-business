@@ -1,5 +1,6 @@
 {% extends "skeleton/portal/base.html" %}{% load i18n static med_portal_format skeleton_format tz %}
 {% block title %}{% translate "Recibo" %} {{ receipt.number }} · {% firstof organization_brand.display_name site_name %}{% endblock %}
+{% block extrahead %}{{ block.super }}<link rel="stylesheet" href="{% static 'med_portal/med_portal.css' %}">{% endblock %}
 {% block content %}{% timezone zone %}
 <nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'med_portal_portal:receipts' organization_id %}">{% translate "Recibos" %}</a></li><li><span aria-current="page">{% translate "Recibo" %} {{ receipt.number }}</span></li></ol></nav>
 <div class="page-header"><div class="min-w-0"><h1>{% translate "Recibo" %} {{ receipt.number }}</h1><p class="page-description">{% translate "Para guardar no celular, abra a impressão e escolha Salvar como PDF." %}</p></div><div class="flex shrink-0 gap-2"><button type="button" class="btn btn-primary" data-portal-print hidden>{% include "skeleton/web/components/icon.html" with name="printer" class="size-4" only %}{% translate "Salvar ou imprimir" %}</button></div></div>
@@ -12,5 +13,6 @@
 <p class="mt-3 text-sm/6 text-body">{% translate "Emitido em" %} {{ receipt.issued_at|date:"d/m/Y" }}</p>
 <footer class="mt-6 helptext"><p>{% translate "Código de verificação:" %} <span translate="no" class="break-all">{{ receipt.seal_digest }}</span></p><p>{% translate "Mostra que este recibo é o original." %} {% translate "Este recibo não substitui documento fiscal." %}</p></footer>
 </article>
+<div class="portal-contact">{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}</div>
 <script src="{% static 'med_portal/med_portal.js' %}" defer></script>{% endtimezone %}
 {% endblock %}

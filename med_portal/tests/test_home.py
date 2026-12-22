@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import pytest
 from django.test import Client
+from django.urls import reverse
 from django.utils import timezone
 
 from applications.med_patients.service_api import GuardianInput, PatientService
@@ -21,6 +22,7 @@ from applications.med_scheduling.service_api import SchedulingService
 from skeleton.service_api import Conflict, NotFound
 from skeleton.testing.external import acting_external
 
+from ..integration import booking_portal
 from ..service_api import PortalService
 from . import scenario
 from .test_booking import booking  # noqa: F401 - the fixture
@@ -217,3 +219,48 @@ def test_who_books_for_several_patients_says_for_whom(booked):
     # A patient that is not hers, in the address, is nobody.
     text = mother.get(booked.slots_url(), {**asked, "para": str(ready.adult.sysid)}).content.decode()
     assert "Marcar para" not in text and "Maria" not in text
+
+
+def test_every_page_of_the_portal_ends_with_how_to_reach_the_clinic(booked):
+    pages = ["", "marcar/", "documentos/", "recibos/", "acompanhantes/", f"consultas/{booked.appointment.sysid}/"]
+    addresses = [booked.url(page) for page in pages] + [booked.slots_url()]
+    for address in addresses:
+        text = booked.client.get(address).content.decode()
+        assert "Falar com a clínica" not in text, address  # Neither a phone nor an address in the agenda.
+    scheduling = SchedulingService()
+    with booked.clinic.as_user(booked.clinic.a.admin) as admin:
+        practice = scheduling.practice(actor=admin)
+        scheduling.update_practice(
+            actor=admin,
+            changes=(("phone", "9233334444"), ("address", "Rua A, 10"), ("city", "Manaus"), ("state", "AM")),
+            expected_revision=practice.revision,
+        )
+    for address in addresses:
+        response = booked.client.get(address)
+        text = response.content.decode()
+        assert response.status_code == 200 and "tel:9233334444" in text and "Como chegar" in text, address
+        assert text.index("Rua A, 10, Manaus/AM") > text.index("</h1>")
+    browser, path, query = page_of(change(booked, "cancelar"))
+    assert "tel:9233334444" in browser.get(path, query).content.decode()
+    gone = browser.get(path, {**query, "consulta": str(uuid4())})
+    assert gone.status_code == 404
+
+
+def test_the_checklist_of_the_agenda_knows_the_portal(booking, settings):  # noqa: F811
+    """medvita-core#463: a portal nobody was invited to yet is not said to be open."""
+    settings.SKELETON_PUBLIC_URL = "https://app.example.test"
+    clinic = booking.clinic
+    address = reverse("med_scheduling:settings-schedule-online", args=(clinic.org_a.pk, booking.schedule.sysid))
+    admin = Client()
+    admin.force_login(clinic.a.admin)
+    text = admin.get(address).content.decode()
+    assert "Falta ligar" in text and reverse("med_portal:settings_portal", args=(clinic.org_a.pk,)) in text
+    booking.ready.invite(booking.ready.adult)
+    text = admin.get(address).content.decode()
+    assert "A página da clínica está aberta aos pacientes" in text and "Falta ligar" not in text
+    assert f"https://app.example.test/portal/{clinic.org_a.pk}/" in text and "Copiar endereço" in text
+    with clinic.as_user(clinic.a.reception) as actor:
+        status = booking_portal(actor=actor)
+    assert status.is_open and status.configure_url_name == ""  # Who does not manage the apps is not sent there.
+    with clinic.as_user(clinic.b.admin, clinic.org_b) as actor:
+        assert PortalService().is_in_use(actor=actor) is False

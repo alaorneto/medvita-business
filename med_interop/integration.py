@@ -170,7 +170,16 @@ def register_all() -> None:
     )
     register_patient_data_provider("med_interop.vaccines", patient_data)
     register_setup_step(
-        SetupStep("med_interop.book", gettext("Interoperabilidade"), "med_interop:setup", setup_done, 76)
+        SetupStep(
+            "med_interop.book",
+            gettext("Interoperabilidade"),
+            "med_interop:setup",
+            setup_done,
+            76,
+            description=gettext_lazy(
+                "Envia as vacinas aplicadas ao Ministério da Saúde e recebe os exames dos laboratórios."
+            ),
+        )
     )
     for contribution in contributions():
         contribute(contribution)

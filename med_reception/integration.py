@@ -217,6 +217,6 @@ def register_all() -> None:
             "med_reception:setup",
             setup_done,
             62,
-            description=gettext("Painel de chamada, totem e check-in por link ou QR code."),
+            description=gettext_lazy("Painel de chamada, totem e check-in por link ou QR code."),
         )
     )
