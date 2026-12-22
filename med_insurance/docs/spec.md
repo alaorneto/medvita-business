@@ -13,13 +13,13 @@ A app fatura as consultas pagas por convênio no padrão TISS da ANS. Nesta etap
 
 - **Recebimento e conciliação (#110):** o faturista confirma, por guia de um demonstrativo, o que a operadora depositou; cada valor entra como pagamento da conta da guia no Financeiro. O relatório de conciliação mostra, por operadora e período, o faturado, o recebido, o glosado e o pendente.
 
-O webservice das operadoras (#111, decidido no ADR 6) vem depois.
+- **Elegibilidade (#111):** onde a operadora tem webservice TISS configurado, a recepção consulta, no painel da consulta, se a carteirinha está elegível (ADR 6 e 10). A solicitação de procedimento e a situação da autorização ficam para uma issue própria.
 
 ## Contract
 
 - **Serviço:** `InsuranceService` em `service_api.py`, descrito em [service-api.md](service-api.md).
 - **Contêiner:** `InsuranceBook`, um por organização. O Financeiro lê e altera; a recepção só lê. Outros grupos são escolhidos no passo de configuração.
-- **Tabelas derivadas do livro:** operadoras, tabelas de preço, preços, guias, CBO-S dos profissionais, lotes e as guias de cada lote, demonstrativos, as guias e as glosas de cada um e os recebimentos das guias.
+- **Tabelas derivadas do livro:** operadoras, tabelas de preço, preços, guias, CBO-S dos profissionais, lotes e as guias de cada lote, demonstrativos, as guias e as glosas de cada um, os recebimentos das guias e as consultas de elegibilidade; derivado da operadora, o webservice dela.
 - **Tabela global:** `TussProcedure` (código de 8 dígitos, termo, versão `AAAAMM`, `listed`).
 - **Autorização:** os métodos pedem a leitura ou a alteração do livro. As carteirinhas pedem a leitura do paciente (`PatientService.coverages`). A emissão por uma pessoa (`issue_guides`) pede também a leitura da consulta e do paciente e a alteração no caixa padrão, porque faz a conta pelo `FinanceService.create_charge`; a do evento roda sem ator, pelos métodos de sistema do Core.
 - **Operadora:**
@@ -75,6 +75,13 @@ O webservice das operadoras (#111, decidido no ADR 6) vem depois.
   - **A parte glosada continua em aberto na conta do Financeiro:** o Core não tem a baixa parcial de uma conta por origem. A conta de uma guia glosada em parte fica parcialmente paga, e a glosada fica em aberto; o relatório de conciliação mostra a glosa à parte.
   - O pagamento da operadora chega à NFS-e e à Receita Saúde como qualquer outro: a NFS-e, quando a clínica emite, vai à operadora (pagadora da conta, pelo CNPJ); a Receita Saúde, que é do paciente, recusa o pagador com CNPJ.
 - **Conciliação (`reconciliation`):** por operadora, as guias emitidas de consultas no período (até um ano): faturado (o valor da guia), recebido, glosado (pelo demonstrativo mais recente) e pendente (`max(faturado - recebido - glosado, 0)` por guia). Os totais somam as guias. O CSV (`;`, CRLF, UTF-8 com BOM) protege a célula que começaria uma fórmula com um apóstrofo; o nome é `convenios-conciliacao-<início>-<fim>.csv`, sem dado pessoal, com `Cache-Control: no-store`.
+- **Webservice da operadora (`configure_webservice`, ADR 6 e 10):** quem altera o livro informa, por operadora, o endereço `https://` do pedido de elegibilidade (sem usuário nem senha no endereço), o login do prestador (até 20 caracteres) e a senha (cifrada, nunca mostrada; em branco mantém a atual). O host também precisa estar em `runtime.outbound_hosts` do manifesto, por uma issue depois da homologação da operadora. Nenhum está declarado ainda, e até lá a consulta fica "Sem resposta".
+- **Elegibilidade (`request_eligibility`, `appointment_eligibility`):**
+  - O painel **Elegibilidade do convênio** da consulta aparece a quem lê o livro e a consulta, nas consultas de convênio. Com a carteirinha do paciente, de operadora cadastrada e com webservice ativo, ele tem o botão **Consultar elegibilidade**; sem webservice, manda conferir no portal da operadora.
+  - O pedido é autorizado como a pessoa e enfileira o job `med_insurance.check_eligibility`, que grava a consulta (a recepção só lê o livro) e enfileira a chamada à operadora, `med_insurance.call_eligibility`. A mesma chave pede uma vez.
+  - **Situações:** consultando (`neutral`), elegível (`success`), não elegível (`danger`) e sem resposta (`warning`), por `register_status`.
+  - A falha de rede e o erro da própria operadora são tentados de novo pelo núcleo, até 5 vezes (cerca de 8 minutos); a consulta ainda sem resposta depois de 30 minutos aparece como "Sem resposta". A recusa da mensagem (login, versão, esquema) é final, com o motivo.
+  - Guarda a situação, a validade da carteirinha e os códigos da negativa ou da recusa, nunca o XML nem o nome do beneficiário.
 - **Eventos:** `med_insurance.guide_issued` e `med_insurance.guide_reconciled`, com o estado da guia depois da mudança e sem dado pessoal ([service-api.md](service-api.md#eventos)).
 - **Retenção:** a guia emitida nos últimos 5 anos impede anonimizar o paciente (faturamento e demonstrativos, [conformidade](../../docs/compliance.md)).
 - **Dados do titular:** o relatório lista cada guia que quem pede lê, com o dia, o número, a situação e a operadora.
@@ -92,10 +99,10 @@ O webservice das operadoras (#111, decidido no ADR 6) vem depois.
 | Dados do titular | `med_insurance.guides` |
 | Leitura na trilha | Não se aplica nesta etapa: a guia ainda não leva CID nem conteúdo do prontuário (ADR 1) |
 | Origem de conta | `register_charge_origin` (Convênios), de terceiro (`third_party`): fora do saldo do paciente |
-| Encaixes | O painel `med_insurance.cards` em `med_patients.summary` |
+| Encaixes | O painel `med_insurance.cards` em `med_patients.summary` e `med_insurance.eligibility` em `med_scheduling.appointment_panels` |
 | Consumidores de evento | `med_scheduling.appointment_completed` e `med_finance.payment_reversed` |
 | Eventos publicados | `med_insurance.guide_issued` e `med_insurance.guide_reconciled` (sem dado pessoal) |
-| Integração externa | Não nesta etapa (#111 começa por ADR) |
+| Integração externa | O webservice TISS de cada operadora (ADR 6 e 10): `backends/`, job de sistema, senha cifrada, hosts por issue |
 | Conformidade | Linha em `docs/compliance.md` |
 
 ## Acceptance
@@ -109,3 +116,4 @@ O webservice das operadoras (#111, decidido no ADR 6) vem depois.
 - Importar o demonstrativo marca as guias pagas e glosadas; importar de novo não duplica; o de outra operadora ou de outro prestador é recusado.
 - Registrar o recebimento de um demonstrativo baixa as contas no Financeiro; o relatório soma as guias por operadora e período; o valor maior que o saldo recusa o recebimento inteiro; o estorno no Financeiro volta à guia.
 - O pagamento da operadora não vira Receita Saúde nem NFS-e do paciente.
+- Com o dublê, a elegibilidade aparece na consulta; a operadora fora do ar fica "Consultando" e, depois das tentativas, "Sem resposta"; a recusa do login é final; o cliente real só chama host declarado.

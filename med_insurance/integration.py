@@ -21,6 +21,8 @@ GUIDE_DOMAIN = "med_insurance.guide"
 OPERATOR_DOMAIN = "med_insurance.operator"
 BATCH_DOMAIN = "med_insurance.batch"
 ANALYSIS_DOMAIN = "med_insurance.analysis"
+ELIGIBILITY_DOMAIN = "med_insurance.eligibility"
+ELIGIBILITY_PANEL = "med_insurance.eligibility"
 PANEL_CODE = "med_insurance.cards"
 # The years an issued guide keeps the patient from being anonymized: the billing to the operator
 # and its statements (docs/compliance.md).
@@ -143,10 +145,12 @@ def keeps_patient(*, patient_id: UUID) -> str | None:
 
 
 def patient_data(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...]:
-    """Section of the data subject's report: the number, operator and situation of each guide the actor reads."""
+    """Section of the data subject's report: each guide (number, operator, situation) and eligibility check the actor reads."""
+    from django.utils import timezone
+
     from skeleton.service_api import NotFound
 
-    from .models import Guide, InsuranceBook, Operator
+    from .models import EligibilityCheck, Guide, InsuranceBook, Operator
     from .service_api import _queryset
 
     try:
@@ -156,12 +160,24 @@ def patient_data(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...]
     rows = _queryset(Guide, actor).filter(book=book, patient_id=patient_id).order_by("performed_on", "sysid")
     names = dict(Operator.objects.filter(book=book).values_list("sysid", "name"))
     labels = dict(Guide.Status.choices)
-    return tuple(
+    guides = tuple(
         (
             gettext("Guia de convênio de %(day)s") % {"day": row.performed_on.strftime("%d/%m/%Y")},
             " · ".join(part for part in (str(labels[row.status]), row.number, names.get(row.operator_id, "")) if part),
         )
         for row in rows[:100]
+    )
+    states = dict(EligibilityCheck.Status.choices)
+    checks = _queryset(EligibilityCheck, actor).filter(book=book, patient_id=patient_id).order_by("created_at", "sysid")
+    return guides + tuple(
+        (
+            gettext("Consulta de elegibilidade de %(day)s")
+            % {"day": timezone.localtime(row.created_at).strftime("%d/%m/%Y")},
+            " · ".join(
+                part for part in (str(states[row.status]), row.card_number, names.get(row.operator_id, "")) if part
+            ),
+        )
+        for row in checks[:100]
     )
 
 
@@ -177,6 +193,54 @@ def cards_panel(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[st
     if not cards:
         return None
     return {"cards": cards, "linked": cards[0].linked}
+
+
+def eligibility_panel(*, actor: Any, appointment_id: UUID, request: Any = None) -> dict[str, Any] | None:
+    """Panel "Elegibilidade do convênio" of the appointment (#111): the last check and the button to ask one.
+
+    For who reads the book and the appointment, on an appointment paid by a health plan. Never the
+    operator's answer nor the beneficiary's name: the result, the card's validity and the reason.
+    """
+    import uuid
+
+    from skeleton.service_api import NotFound
+
+    from .service_api import InsuranceService
+
+    try:
+        panel = InsuranceService().appointment_eligibility(actor=actor, appointment_id=appointment_id)
+    except NotFound:
+        return None
+    if panel.blocked == "not_insurance":
+        return None
+    return {
+        "panel": panel,
+        "appointment_id": appointment_id,
+        "status_domain": ELIGIBILITY_DOMAIN,
+        "blocked_text": BLOCKED_TEXTS.get(panel.blocked, ""),
+        "idempotency_key": uuid.uuid4().hex,
+    }
+
+
+def reads_insurance_appointment(*, actor: Any, appointment_id: UUID) -> bool:
+    from skeleton.service_api import NotFound
+
+    from .service_api import InsuranceService
+
+    try:
+        panel = InsuranceService().appointment_eligibility(actor=actor, appointment_id=appointment_id)
+    except NotFound:
+        return False
+    return panel.blocked != "not_insurance"
+
+
+BLOCKED_TEXTS = {
+    "no_card": gettext_lazy("A consulta não tem carteirinha válida do paciente."),
+    "no_operator": gettext_lazy("A operadora da carteirinha não está cadastrada nos Convênios."),
+    "no_webservice": gettext_lazy(
+        "A operadora não tem webservice configurado: confira a elegibilidade no portal dela."
+    ),
+}
 
 
 def setup_done(*, actor: Any) -> bool:
@@ -198,6 +262,16 @@ def contributions() -> tuple[Any, ...]:
             context=cards_panel,
             template="med_insurance/_cards_panel.html",
         ),
+        SlotContribution(
+            slot="med_scheduling.appointment_panels",
+            name=ELIGIBILITY_PANEL,
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Elegibilidade do convênio"),
+            order=45,
+            context=eligibility_panel,
+            visible=reads_insurance_appointment,
+            template="med_insurance/_eligibility_panel.html",
+        ),
     )
 
 
@@ -211,10 +285,12 @@ def register_all() -> None:
         register_setup_step,
     )
     from skeleton.events.registry import EventType, register_consumer, register_event_type
+    from skeleton.jobs.registry import JobType, register_job_type
     from skeleton.sequences.registry import SequenceSpec, register_sequence
     from skeleton.system.slots import contribute
     from skeleton.web.vocabulary import register_status
 
+    from . import jobs
     from .service_api import BATCH_SEQUENCE, GUIDE_EVENT_FIELDS, GUIDE_SEQUENCE, ISSUED_EVENT, RECONCILED_EVENT
 
     register_consumer(
@@ -267,6 +343,44 @@ def register_all() -> None:
             "partial": (gettext_lazy("Glosada em parte"), "warning"),
             "glossed": (gettext_lazy("Glosada"), "danger"),
         },
+    )
+    # The eligibility check at the operator (#111): asked, eligible, not eligible, without an answer.
+    register_status(
+        ELIGIBILITY_DOMAIN,
+        {
+            "queued": (gettext_lazy("Consultando"), "neutral"),
+            "eligible": (gettext_lazy("Elegível"), "success"),
+            "not_eligible": (gettext_lazy("Não elegível"), "danger"),
+            "failed": (gettext_lazy("Sem resposta"), "warning"),
+        },
+    )
+    register_job_type(
+        JobType(
+            code=jobs.CALL_JOB,
+            handler=jobs.call_eligibility,
+            payload_schema={"check_id": "uuid"},
+            run_as="system",
+            max_attempts=jobs.MAX_ATTEMPTS,
+            owner_app=APP_LABEL,
+            queue="default",
+        )
+    )
+    register_job_type(
+        JobType(
+            code=jobs.ELIGIBILITY_JOB,
+            handler=jobs.check_eligibility,
+            payload_schema={
+                "appointment_id": "uuid",
+                "patient_id": "uuid",
+                "coverage_id": "uuid",
+                "operator_id": "uuid",
+                "requested_by": "uuid",
+                "request": "str",
+            },
+            run_as="system",
+            owner_app=APP_LABEL,
+            queue="default",
+        )
     )
     register_status(
         OPERATOR_DOMAIN,

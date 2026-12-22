@@ -27,6 +27,7 @@ VERSION = "4.03.00"
 NAMESPACE = "http://www.ans.gov.br/padroes/tiss/schemas"
 SCHEMA_DIR = Path(__file__).resolve().parent / "schemas"
 ROOT_SCHEMA = "tissV4_03_00.xsd"
+WS_SCHEMA = "tissWebServicesV4_03_00.xsd"
 # A batch has up to 100 guides; an SP/SADT guide with many procedures is a few kilobytes.
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ERRORS = 20
@@ -70,13 +71,18 @@ class _SchemaFiles(etree.Resolver):
 
 
 @cache
-def schema() -> etree.XMLSchema:
-    """The TISS 04.03.00 schema, loaded once from ``schemas/`` (trusted: our versioned copy)."""
+def schema(name: str = ROOT_SCHEMA) -> etree.XMLSchema:
+    """A TISS 04.03.00 schema, loaded once from ``schemas/`` (trusted: our versioned copy).
+
+    ``ROOT_SCHEMA`` is the ``mensagemTISS`` of the files; ``WS_SCHEMA`` the webservice messages (#111).
+    """
+    if name not in (ROOT_SCHEMA, WS_SCHEMA):
+        raise ValueError("Unknown TISS schema.")
     parser = etree.XMLParser(
         no_network=True, load_dtd=False, dtd_validation=False, resolve_entities=False, huge_tree=False
     )
     parser.resolvers.add(_SchemaFiles())
-    document = etree.parse(str(SCHEMA_DIR / ROOT_SCHEMA), parser)
+    document = etree.parse(str(SCHEMA_DIR / name), parser)
     return etree.XMLSchema(document)
 
 
@@ -147,8 +153,14 @@ def validate(content: bytes) -> etree._ElementTree:
     Raises ``TissXmlError`` with at most ``MAX_ERRORS`` issues (line, element, rule; never a value).
     """
     tree = parse(content)
-    checker = schema()
-    if checker.validate(tree):
-        return tree
+    check(tree)
+    return tree
+
+
+def check(node: etree._ElementTree | etree._Element, name: str = ROOT_SCHEMA) -> None:
+    """Validate an already parsed message (or one element of it, such as the body of a SOAP envelope)."""
+    checker = schema(name)
+    if checker.validate(node):
+        return
     issues = tuple(_issue(entry) for entry in list(checker.error_log)[:MAX_ERRORS])
     raise TissXmlError(issues or (Issue(0, "", gettext("não segue o esquema TISS")),))

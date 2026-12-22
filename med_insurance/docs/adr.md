@@ -325,3 +325,53 @@ A operadora deposita, de uma vez, o que liberou nos demonstrativos. A conta de c
 
 - Se a clínica prefere uma NFS-e por fatura (lote) à operadora a uma por recebimento de guia. Hoje a NFS-e no modo de conferência mostra cada uma antes do envio.
 
+## 10. A elegibilidade pelo webservice da operadora (#111)
+
+## Context
+
+O ADR 6 decidiu o webservice TISS: configuração por operadora, senha cifrada, chamada em job do núcleo por uma interface de backend, hosts declarados no manifesto. A issue #111 pede que a recepção veja a elegibilidade da carteirinha na consulta. A recepção lê o livro dos Convênios, mas não o altera.
+
+## Decision
+
+- **Só a elegibilidade nesta etapa:**
+  - `pedidoElegibilidadeWS` e `respostaElegibilidadeWS`, validados pelo `tissWebServicesV4_03_00.xsd` (#224): o pedido antes de sair, a resposta ao chegar.
+  - A solicitação de procedimento e a situação da autorização, também do ADR 6, ficam para uma issue própria. A guia de solicitação leva a indicação clínica, dado de saúde que vai à operadora, e pede a sua própria decisão.
+- **O pedido é da pessoa, a consulta é do job:**
+  - `request_eligibility` autoriza quem pede pela leitura do livro, da consulta e do paciente. A consulta tem de ser de convênio, com carteirinha do paciente, de operadora cadastrada e com webservice ativo.
+  - O job de sistema `med_insurance.check_eligibility` grava a consulta de elegibilidade. A recepção não altera o livro, então o registro nasce no job.
+  - O `sysid` da consulta vem da chave do pedido: o mesmo pedido é uma consulta. Ele é também o `sequencialTransacao`.
+- **Dois jobs, como na NFS-e:**
+  - O núcleo desfaz o job que falha, então a consulta é gravada num job ("Consultando") e a chamada vai noutro, `med_insurance.call_eligibility`, uma vez por consulta (a chave é o `sysid`).
+  - O job não transacional do núcleo não serve a uma app: ele roda fora de um contexto de organização, e a app não abre `system_context`.
+  - A falha de rede, o HTTP 5xx sem resposta TISS e o `ErroInesperadoServidor` da operadora voltam ao núcleo (`Unavailable`), que tenta de novo até 5 vezes (cerca de 8 minutos).
+  - O núcleo não avisa a app quando desiste. A consulta ainda sem resposta depois de 30 minutos aparece como "Sem resposta", e a pessoa pode pedir outra.
+  - A recusa da mensagem (`tissFault`, `falhaNegocio` ou `codigoGlosa`) é final, com o código.
+- **O que é guardado:**
+  - A situação (consultando, elegível, não elegível, sem resposta) e a validade da carteirinha.
+  - Os códigos da negativa (`dm_tipoGlosa`, com o nome do XSD) ou da recusa.
+  - Nunca o XML nem o nome do beneficiário que a resposta traz.
+- **A credencial:**
+  - A senha fica num `AppSecretField`, nos `sensitive_fields` da tabela, e só o job a revela.
+  - Vai na mensagem como o MD5 que o padrão pede.
+  - A tela nunca a mostra, e a senha em branco mantém a atual.
+  - O endereço é `https://`, sem usuário nem senha.
+- **Hosts:**
+  - Nenhum host é declarado agora, como o ADR 6 manda: cada operadora entra por uma issue, depois da homologação. O manifesto fica sem `runtime.outbound_hosts`, porque o núcleo pede de 1 a 16 hosts quando a chave existe.
+  - Até lá, o núcleo recusa a chamada antes do DNS, e a consulta fica "Sem resposta" com o motivo "endereço ainda não liberado".
+  - Nenhum host foi inventado.
+
+### Consequences
+
+- A recepção pede e vê a elegibilidade no painel da consulta, sem sair do sistema, quando a operadora estiver declarada.
+- Sem webservice, o painel manda conferir no portal da operadora.
+
+### Fora do escopo
+
+- A solicitação de procedimento e a situação da autorização (issue própria).
+- O `codValidacao` e o `ausenciaCodValidacao` (token do beneficiário), que o XSD tem como opcionais.
+- O tempo-limite da chamada: o `timeout_seconds` do `OutboundService` (Skeleton 0.40.0) não está no núcleo instalado, e vale o padrão do núcleo.
+
+### Perguntas abertas
+
+- As do ADR 6, conferidas na homologação de cada operadora: o certificado de cliente, o TLS, o tempo de resposta e a codificação do resumo.
+

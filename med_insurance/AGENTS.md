@@ -8,12 +8,14 @@ Faturamento de convênio no padrão TISS: operadoras, tabelas de preço TUSS, a 
 
 Também monta o lote XML TISS 04.03.00, validado pelo XSD oficial (#108, #224), e importa o demonstrativo de análise de conta, com as glosas e o recurso (#109). Registra no Financeiro o que a operadora depositou e concilia faturado, recebido, glosado e pendente (#110).
 
-**Não faz ainda:** webservice da operadora (#111, decidido no ADR 6).
+Consulta a elegibilidade da carteirinha no webservice TISS da operadora, no painel da consulta (#111, ADR 6 e 10).
+
+**Não faz ainda:** a solicitação de procedimento e a situação da autorização por webservice.
 
 ## Tabelas
 
 - **Contêiner:** `InsuranceBook`.
-- **Derivadas:** `Operator`, `PriceTable`, `PriceItem`, `Guide`, `ProfessionalCode`, `Batch`, `BatchGuide`, `Statement`, `StatementGuide`, `Gloss` e `GuideReceipt`.
+- **Derivadas:** `Operator`, `PriceTable`, `PriceItem`, `Guide`, `ProfessionalCode`, `Batch`, `BatchGuide`, `Statement`, `StatementGuide`, `Gloss`, `GuideReceipt`, `OperatorWebservice` (derivada da operadora) e `EligibilityCheck`.
 - **Global:** `TussProcedure`, gravada só por `load_insurance_tuss`.
 - **Dados pessoais:** o paciente por referência; o número da carteirinha copiado na guia emitida, em `personal_fields` (a guia TISS não leva o nome do titular). O procedimento da guia é dado de saúde: não vai para URL, log nem evento.
 
@@ -29,6 +31,7 @@ Também monta o lote XML TISS 04.03.00, validado pelo XSD oficial (#108, #224), 
 8. Todo XML do TISS é lido por `tiss/validation.py` (sem DOCTYPE, entidade nem rede) e validado pelos XSD de `tiss/schemas/`, que nunca são editados (`SOURCE.md`). A `lxml` vem do núcleo e não entra no pacote.
 9. O recebimento é um pagamento do Financeiro feito como a pessoa, um por demonstrativo e guia (restrição do banco); o `received_amount` da guia é a soma dos recebimentos não estornados.
 10. Os eventos da guia levam só os campos de `GUIDE_EVENT_FIELDS`, o estado depois da mudança, e nunca o paciente, a carteirinha, o profissional, o procedimento nem o número da guia.
+11. Toda chamada à operadora passa por `backends.backend()` num job de sistema; os testes usam `backends.override`, e o CI nunca chama uma operadora. A senha do webservice é um `AppSecretField`, revelada só no job; nem ela nem o MD5 dela vão para log, evento, erro ou URL. Um host novo entra em `runtime.outbound_hosts` por issue, depois da homologação da operadora.
 
 ## Testes e especificação
 

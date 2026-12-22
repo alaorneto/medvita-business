@@ -230,3 +230,25 @@ class ReconciliationForm(forms.Form):
     def __init__(self, *args: Any, operators: Any = (), **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.fields["operator"].choices = [("", gettext_lazy("Todas")), *((str(o.sysid), o.name) for o in operators)]
+
+
+class WebserviceForm(forms.Form):
+    """The operator's TISS webservice (#111): the address of the eligibility operation, the login and the password."""
+
+    eligibility_url = forms.CharField(
+        label=gettext_lazy("Endereço da elegibilidade"),
+        max_length=300,
+        help_text=gettext_lazy("O endereço https:// do pedidoElegibilidadeWS, publicado no Portal TISS da operadora."),
+        widget=forms.URLInput(attrs={"autocomplete": "off", "placeholder": "https://"}),
+    )
+    login = forms.CharField(
+        label=gettext_lazy("Login do prestador"), max_length=20, widget=forms.TextInput(attrs={"autocomplete": "off"})
+    )
+    password = forms.CharField(
+        label=gettext_lazy("Senha do prestador"),
+        max_length=100,
+        required=False,
+        help_text=gettext_lazy("Fica cifrada e nunca é mostrada. Em branco, mantém a atual."),
+        widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}, render_value=False),
+    )
+    is_active = forms.BooleanField(label=gettext_lazy("Webservice ativo"), required=False, initial=True)

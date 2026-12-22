@@ -125,6 +125,51 @@ class Scenario:
             run_pending_jobs()
         return done
 
+    def book(self, kind: str = "cons", *, coverage: Any = "card") -> Any:
+        """A visit of ``kind`` booked for the next Monday (by the patient's card), not yet seen."""
+        day = next_monday()
+        starts = datetime(day.year, day.month, day.day, self.hour, 0, tzinfo=SP)
+        self.hour += 1
+        card = self.coverage.sysid if coverage == "card" else coverage
+        with self.clinic.as_user(self.side.reception) as actor:
+            return SchedulingService().book(
+                actor=actor,
+                schedule_id=self.schedule.sysid,
+                patient_id=self.patient.sysid,
+                appointment_type_id=self.kinds[kind].sysid,
+                starts_at=starts,
+                coverage_id=card if self.kinds[kind].payment_kind == "insurance" else None,
+                idempotency_key=f"book-{starts.isoformat()}",
+            )
+
+    def webservice(self, operator: Any, **values: Any) -> Any:
+        """The operator's TISS webservice, as the finance sets it (#111)."""
+        data = {
+            "eligibility_url": "https://tiss.saudeboa.example/ws/elegibilidade",
+            "login": "clinica",
+            "password": "s3gredo-da-clinica",
+            "is_active": True,
+        } | values
+        service = InsuranceService()
+        with self.as_finance() as actor:
+            current = service.webservice(actor=actor, operator_id=operator.sysid)
+            return service.configure_webservice(
+                actor=actor,
+                operator_id=operator.sysid,
+                expected_revision=current.revision if current else None,
+                **data,
+            )
+
+    def ask_eligibility(self, appointment: Any, user: Any = None, key: str = "") -> None:
+        with self.clinic.as_user(user or self.side.reception) as actor:
+            InsuranceService().request_eligibility(
+                actor=actor, appointment_id=appointment.sysid, idempotency_key=key or self.key("eligibility")
+            )
+
+    def eligibility(self, appointment: Any, user: Any = None) -> Any:
+        with self.clinic.as_user(user or self.side.reception) as actor:
+            return InsuranceService().appointment_eligibility(actor=actor, appointment_id=appointment.sysid)
+
     def issue(self, user: Any = None, limit: int = 50) -> Any:
         with self.clinic.as_user(user or self.side.finance) as actor:
             return InsuranceService().issue_guides(actor=actor, limit=limit)

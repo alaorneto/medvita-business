@@ -26,7 +26,7 @@ from uuid import UUID
 from django.db import transaction
 from django.db.models import Case, F, Value, When
 from django.utils import timezone
-from django.utils.translation import gettext
+from django.utils.translation import gettext, gettext_lazy
 
 from skeleton.service_api import (
     Conflict,
@@ -43,11 +43,13 @@ from . import services
 from .models import (
     Batch,
     BatchGuide,
+    EligibilityCheck,
     Gloss,
     Guide,
     GuideReceipt,
     InsuranceBook,
     Operator,
+    OperatorWebservice,
     PriceItem,
     PriceTable,
     ProfessionalCode,
@@ -340,6 +342,52 @@ class StatementImport:
     repeated: int
     matched: int
     unmatched: int
+
+
+@dataclass(frozen=True, slots=True)
+class WebserviceInfo:
+    """The operator's TISS webservice: the address and the login; of the password, only whether there is one."""
+
+    sysid: UUID
+    operator_id: UUID
+    eligibility_url: str
+    login: str
+    has_password: bool
+    is_active: bool
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class EligibilityInfo:
+    """One eligibility check of an appointment's card: the result, never the operator's answer.
+
+    ``reason`` is the codes of a denial (``dm_tipoGlosa``) or of a refusal (``refused:<code>``), or the
+    app's reason of a failure; ``reason_label`` says it for the reception.
+    """
+
+    sysid: UUID
+    appointment_id: UUID
+    operator_id: UUID
+    status: str
+    reason: str
+    reason_label: str
+    card_valid_until: date | None
+    requested_at: datetime
+    answered_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class EligibilityPanel:
+    """The eligibility of an appointment's card, as the panel of the appointment shows it.
+
+    ``blocked`` says why it cannot be checked (``not_insurance``, ``no_card``, ``no_operator``,
+    ``no_webservice``), empty when it can.
+    """
+
+    organization_id: UUID
+    operator_name: str
+    blocked: str
+    latest: EligibilityInfo | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2120,3 +2168,234 @@ class InsuranceService(ServiceAPI):
             book.pk, gettext("Total"), *(sum(getattr(item, name) for item in found) for name in REPORT_SUMS)
         )
         return ReconciliationReport(start, end, found, total)
+
+    # ---------------------------------------------------------------- the operator's webservice (#111)
+
+    @service_method(read_only=True, since="0.4.0")
+    def webservice(self, *, actor: Any, operator_id: UUID) -> WebserviceInfo | None:
+        """The operator's TISS webservice, or ``None``; the password never comes back.
+
+        Autorização: leitura do livro.
+        Erros: NotFound.
+        Efeitos: nenhum.
+        """
+        operator = _row(actor, Operator, operator_id, "operator_id")
+        row = _queryset(OperatorWebservice, actor).filter(operator=operator).first()
+        return _webservice_info(row) if row is not None else None
+
+    @service_method(read_only=False, since="0.4.0")
+    def configure_webservice(
+        self,
+        *,
+        actor: Any,
+        operator_id: UUID,
+        eligibility_url: str,
+        login: str,
+        password: str,
+        is_active: bool,
+        expected_revision: int | None,
+    ) -> WebserviceInfo:
+        """Set the address of the eligibility operation, the login and the password of the operator (ADR 6).
+
+        The address is ``https://`` with a host and no credentials in it. The password is ciphered;
+        an empty one keeps the current (it is required the first time). ``expected_revision`` is
+        ``None`` to create. The host must also be in the app's manifest, by an issue after the
+        operator's homologation: until then the check is refused by the core ("host_not_declared").
+        Autorização: alteração no livro.
+        Erros: NotFound; Forbidden; InvalidInput (``eligibility_url``, ``login``, ``password``);
+        Conflict("stale_revision").
+        Efeitos: grava o webservice; nada sai em evento.
+        """
+        from urllib.parse import urlsplit
+
+        book = _book(actor, write=True)
+        operator = _row(actor, Operator, operator_id, "operator_id", write=True, lock=True)
+        url = eligibility_url.strip() if isinstance(eligibility_url, str) else ""
+        parts = urlsplit(url) if url else None
+        if (
+            parts is None
+            or len(url) > 300
+            or parts.scheme != "https"
+            or not parts.hostname
+            or "@" in parts.netloc
+            or any(char.isspace() for char in url)
+        ):
+            raise InvalidInput(
+                {"eligibility_url": [gettext("Use o endereço https:// da operadora, sem usuário nem senha.")]}
+            )
+        name = login.strip() if isinstance(login, str) else ""
+        if not 1 <= len(name) <= 20 or not name.isascii() or not name.isprintable():
+            raise InvalidInput({"login": [gettext("Use de 1 a 20 caracteres, sem acento.")]})
+        if not isinstance(password, str) or len(password) > 100:
+            raise InvalidInput({"password": [gettext("Use até 100 caracteres.")]})
+        if type(is_active) is not bool:
+            raise InvalidInput({"is_active": [gettext("Informe se o webservice está ativo.")]})
+        row = OperatorWebservice.objects.select_for_update().filter(operator=operator).first()
+        if row is None:
+            if expected_revision is not None:
+                raise Conflict("stale_revision")
+            if not password:
+                raise InvalidInput({"password": [gettext("Informe a senha do prestador na operadora.")]})
+            row = OperatorWebservice(organization_id=book.organization_id, operator=operator)
+        else:
+            _check_revision(row, expected_revision)
+        row.eligibility_url, row.login, row.is_active = url, name, is_active
+        if password:
+            row.password = password
+        row.save()
+        row.refresh_from_db()
+        return _webservice_info(row)
+
+    # ---------------------------------------------------------------- the eligibility check (#111)
+
+    @service_method(read_only=True, since="0.4.0")
+    def appointment_eligibility(self, *, actor: Any, appointment_id: UUID) -> EligibilityPanel:
+        """The eligibility of the appointment's card: the last check and whether a new one can be asked.
+
+        Autorização: leitura do livro e da consulta (e do paciente, para a carteirinha).
+        Erros: NotFound para livro ou consulta ilegíveis.
+        Efeitos: nenhum.
+        """
+        book = _book(actor)
+        appointment, coverage, operator, blocked = _eligibility_target(actor, book, appointment_id)
+        del appointment, coverage
+        latest = (
+            _queryset(EligibilityCheck, actor)
+            .filter(book=book, appointment_id=as_uuid(appointment_id, field="appointment_id"))
+            .first()
+        )
+        return EligibilityPanel(
+            book.organization_id,
+            operator.name if operator is not None else "",
+            blocked,
+            _eligibility_info(latest) if latest is not None else None,
+        )
+
+    @service_method(read_only=False, since="0.4.0")
+    def request_eligibility(self, *, actor: Any, appointment_id: UUID, idempotency_key: str) -> None:
+        """Ask the operator, by its webservice, whether the appointment's card is eligible (ADR 6).
+
+        The reception asks it: who reads the book and the appointment. The check is recorded and the
+        operator called in a system job of the core; the panel shows "Consultando" until the answer.
+        The same key asks once.
+        Autorização: leitura do livro, da consulta e do paciente.
+        Erros: NotFound; InvalidInput para a chave; Conflict("not_insurance", "no_card", "no_operator",
+        "no_webservice").
+        Efeitos: enfileira o job ``med_insurance.check_eligibility``, que grava a consulta e enfileira
+        ``med_insurance.call_eligibility``, que chama a operadora (efeito externo).
+        """
+        from skeleton.service_api.jobs import JobService
+
+        from .jobs import ELIGIBILITY_JOB
+
+        key = _key(idempotency_key)
+        book = _book(actor)
+        appointment, coverage, operator, blocked = _eligibility_target(actor, book, appointment_id)
+        if blocked:
+            raise Conflict(blocked)
+        JobService().enqueue(
+            actor=actor,
+            job_type=ELIGIBILITY_JOB,
+            payload=(
+                ("appointment_id", str(appointment.sysid)),
+                ("patient_id", str(appointment.patient_id)),
+                ("coverage_id", str(coverage.sysid)),
+                ("operator_id", str(operator.sysid)),
+                ("requested_by", str(actor.pk)),
+                ("request", key),
+            ),
+            idempotency_key=f"insurance-eligibility:{appointment.sysid}:{key}",
+        )
+
+
+ELIGIBILITY_REASONS = {
+    "unavailable": gettext_lazy("A operadora não respondeu. Tente de novo mais tarde."),
+    "host_not_declared": gettext_lazy("O endereço desta operadora ainda não foi liberado no Medvita."),
+    "refused_host": gettext_lazy("O endereço da operadora foi recusado."),
+    "invalid_url": gettext_lazy("O endereço da operadora é inválido."),
+    "invalid_answer": gettext_lazy("A resposta da operadora não segue o padrão TISS."),
+    "other_card": gettext_lazy("A resposta da operadora é de outra carteirinha."),
+    "no_webservice": gettext_lazy("A operadora está sem webservice configurado."),
+    "no_provider": gettext_lazy("Falta o CNPJ da clínica nos dados do faturamento."),
+}
+TISS_FAULTS = {
+    "LoginInvalido": gettext_lazy("login ou senha do prestador recusados"),
+    "DestinatarioInvalido": gettext_lazy("operadora de destino recusada"),
+    "RemetenteInvalido": gettext_lazy("clínica não reconhecida pela operadora"),
+    "VersaoInvalida": gettext_lazy("versão do TISS recusada"),
+    "HashInvalido": gettext_lazy("hash da mensagem recusado"),
+    "SchemaInvalido": gettext_lazy("mensagem fora do esquema"),
+}
+
+
+def _reason_label(status: str, reason: str) -> str:
+    """The reason of a check for the reception: the TISS label of each code, or the app's text."""
+    from .tiss import domains
+
+    if not reason:
+        return ""
+    if reason in ELIGIBILITY_REASONS:
+        return str(ELIGIBILITY_REASONS[reason])
+    refused = reason.startswith("refused:")
+    labels = domains.gloss_reasons()
+    codes = reason.removeprefix("refused:").split(",")
+    text = "; ".join(str(TISS_FAULTS.get(code) or labels.get(code) or code) for code in codes if code)
+    if refused:
+        return gettext("A operadora recusou a consulta: %(reason)s.") % {"reason": text}
+    return text
+
+
+def _eligibility_info(row: EligibilityCheck) -> EligibilityInfo:
+    from .jobs import STALE_AFTER
+
+    status, reason = row.status, row.reason
+    if status == EligibilityCheck.Status.QUEUED and row.created_at < timezone.now() - STALE_AFTER:
+        status, reason = EligibilityCheck.Status.FAILED, "unavailable"  # the core stopped trying long ago
+    return EligibilityInfo(
+        row.pk,
+        row.appointment_id,
+        row.operator_id,
+        status,
+        reason,
+        _reason_label(status, reason),
+        row.card_valid_until,
+        as_utc(row.created_at),
+        as_utc(row.answered_at) if row.answered_at else None,
+    )
+
+
+def _webservice_info(row: OperatorWebservice) -> WebserviceInfo:
+    return WebserviceInfo(
+        row.pk, row.operator_id, row.eligibility_url, row.login, bool(row.password), row.is_active, row.revision
+    )
+
+
+def _eligibility_target(actor: Any, book: InsuranceBook, appointment_id: object) -> tuple[Any, Any, Any, str]:
+    """The appointment, its card and the card's operator as the actor reads them, and why it cannot be checked."""
+    from applications.med_patients.service_api import PatientService
+    from applications.med_scheduling.service_api import SchedulingService
+
+    appointment = (
+        SchedulingService()
+        .appointment(actor=actor, appointment_id=as_uuid(appointment_id, field="appointment_id"))
+        .appointment
+    )
+    if appointment.payment_kind != "insurance":
+        return appointment, None, None, "not_insurance"
+    if appointment.coverage_id is None:
+        return appointment, None, None, "no_card"
+    try:
+        coverage = PatientService().coverage(actor=actor, coverage_id=appointment.coverage_id)
+    except NotFound:
+        return appointment, None, None, "no_card"
+    if coverage.patient_id != appointment.patient_id or not coverage.card_number:
+        return appointment, None, None, "no_card"
+    operators = _views(book)[0]
+    found = services.operator_for(coverage, operators)
+    if found is None:
+        return appointment, coverage, None, "no_operator"
+    operator = Operator.objects.get(pk=found.sysid)
+    service = OperatorWebservice.objects.filter(operator=operator, is_active=True).first()
+    if service is None or not service.password:
+        return appointment, coverage, operator, "no_webservice"
+    return appointment, coverage, operator, ""

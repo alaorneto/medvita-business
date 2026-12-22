@@ -17,6 +17,7 @@ from django.db.models import Q
 from django.utils.translation import gettext_lazy
 
 from skeleton.common.models import OrganizationRecord, SecuredRecord, SystemRecord
+from skeleton.service_api.app_secrets import AppSecretField
 
 
 class TussProcedure(SystemRecord):
@@ -487,4 +488,63 @@ class GuideReceipt(OrganizationRecord):
             ),
             models.CheckConstraint(condition=Q(amount__gt=0), name="med_insurance_receipt_amount"),
         ]
+        ordering = ("-created_at", "sysid")
+
+
+class OperatorWebservice(OrganizationRecord):
+    """The operator's TISS webservice for the eligibility check (#111, ADR 6): its address, login and password.
+
+    The password is ciphered (``AppSecretField``) and only the system job reads it; it never shows
+    on a page, nor goes to a log, an event, an error or a URL. One per operator (database constraint).
+    """
+
+    operator = models.ForeignKey(Operator, on_delete=models.PROTECT, related_name="+")
+    eligibility_url = models.CharField(max_length=300)
+    login = models.CharField(max_length=20)
+    password = AppSecretField(blank=True, default="")
+    is_active = models.BooleanField(default=True)
+    immutable_fields = ("operator_id",)
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "operator"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_insurance_one_webservice_per_operator",
+            ),
+        ]
+        ordering = ("created_at", "sysid")
+
+
+class EligibilityCheck(OrganizationRecord):
+    """One eligibility check of the card of an appointment at the operator (#111, ADR 6).
+
+    Made by the system job the person's request enqueues (the reception reads the book, it does not
+    write it); the ``sysid`` is the idempotency of the call and its ``sequencialTransacao``. Keeps
+    only what the reception needs: the result, the card's validity and the codes of a denial or a
+    refusal, never the operator's answer nor the beneficiary's name.
+    """
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", gettext_lazy("Consultando")
+        ELIGIBLE = "eligible", gettext_lazy("Elegível")
+        NOT_ELIGIBLE = "not_eligible", gettext_lazy("Não elegível")
+        FAILED = "failed", gettext_lazy("Sem resposta")
+
+    book = models.ForeignKey(InsuranceBook, on_delete=models.PROTECT, related_name="+")
+    operator = models.ForeignKey(Operator, on_delete=models.PROTECT, related_name="+")
+    appointment = models.ForeignKey("med_scheduling.Appointment", on_delete=models.PROTECT, related_name="+")
+    patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
+    coverage_id = models.UUIDField()
+    card_number = models.CharField(max_length=20)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.QUEUED)
+    # The codes of the denial or of the refusal (dm_tipoGlosa, tissFault) or the app's reason of a
+    # failure (unavailable, host_not_declared, invalid_answer...), comma separated.
+    reason = models.CharField(max_length=120, blank=True)
+    card_valid_until = models.DateField(null=True, blank=True)
+    requested_by = models.UUIDField(null=True, blank=True)
+    answered_at = models.DateTimeField(null=True, blank=True)
+    immutable_fields = ("book_id", "operator_id", "appointment_id", "patient_id", "coverage_id", "card_number")
+
+    class Meta(OrganizationRecord.Meta):
         ordering = ("-created_at", "sysid")

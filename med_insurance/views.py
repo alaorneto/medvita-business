@@ -64,6 +64,10 @@ def conflict_text(error: Conflict) -> str:
         ),
         "already_appealed": gettext("A glosa já tem recurso registrado."),
         "no_open_session": gettext("Abra o caixa padrão no Financeiro antes de registrar o recebimento."),
+        "not_insurance": gettext("A consulta não é de convênio."),
+        "no_card": gettext("A consulta não tem carteirinha válida do paciente."),
+        "no_operator": gettext("A operadora da carteirinha não está cadastrada nos Convênios."),
+        "no_webservice": gettext("A operadora não tem webservice configurado."),
     }
     return texts.get(error.code) or str(error.detail)
 
@@ -315,6 +319,7 @@ def operator(request: HttpRequest, organization_id: UUID, operator_id: UUID) -> 
     }
     edit = forms.OperatorEditForm(initial=initial)
     table_form = forms.TableForm()
+    current = service.webservice(actor=request.user, operator_id=operator_id) if book.writable else None
     status = 200
     if request.method == "POST":
         if not book.writable:
@@ -363,6 +368,16 @@ def operator(request: HttpRequest, organization_id: UUID, operator_id: UUID) -> 
             "tables": service.price_tables(actor=request.user, operator_id=operator_id),
             "edit_form": edit,
             "table_form": table_form,
+            "webservice": current,
+            "webservice_form": forms.WebserviceForm(
+                initial={
+                    "eligibility_url": current.eligibility_url,
+                    "login": current.login,
+                    "is_active": current.is_active,
+                }
+                if current is not None
+                else None
+            ),
             "idempotency_key": uuid.uuid4().hex,
             "operator_domain": OPERATOR_DOMAIN,
         },
@@ -962,3 +977,57 @@ def reconciliation(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "query": request.GET.urlencode(),
         },
     )
+
+
+# ------------------------------------------------------------------------------- webservice (#111)
+
+
+@require_POST
+@clinic_page()
+def webservice(request: HttpRequest, organization_id: UUID, operator_id: UUID) -> HttpResponse:
+    """Save the operator's TISS webservice: the address, the login and, when typed, the password."""
+    back = redirect("med_insurance:operator", organization_id, operator_id)
+    form = forms.WebserviceForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, gettext("Confira o endereço, o login e a senha."))
+        return back
+    revision = request.POST.get("expected_revision", "")
+    try:
+        with transaction.atomic():
+            _service().configure_webservice(
+                actor=request.user,
+                operator_id=operator_id,
+                eligibility_url=form.cleaned_data["eligibility_url"],
+                login=form.cleaned_data["login"],
+                password=form.cleaned_data["password"],
+                is_active=form.cleaned_data["is_active"],
+                expected_revision=int(revision) if revision.isdigit() else None,
+            )
+    except NotFound:
+        raise Http404 from None
+    except (InvalidInput, Conflict, Forbidden) as error:
+        _fail(request, error)
+    else:
+        messages.success(request, gettext("Webservice da operadora salvo."))
+    return back
+
+
+@require_POST
+@clinic_page()
+def check_eligibility(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
+    """Ask the operator whether the appointment's card is eligible; the answer comes to the appointment's panel."""
+    target = redirect("med_scheduling:appointment", organization_id, appointment_id)
+    try:
+        with transaction.atomic():
+            _service().request_eligibility(
+                actor=request.user,
+                appointment_id=appointment_id,
+                idempotency_key=request.POST.get("idempotency_key", "")[:190] or "page",
+            )
+    except NotFound:
+        raise Http404 from None
+    except (InvalidInput, Conflict, Forbidden) as error:
+        _fail(request, error)
+    else:
+        messages.success(request, gettext("Consulta pedida à operadora. A resposta aparece no painel da consulta."))
+    return target

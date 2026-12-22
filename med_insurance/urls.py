@@ -20,5 +20,7 @@ urlpatterns = [
     path("glosses/<uuid:gloss_id>/appeal/", views.appeal, name="appeal"),
     path("statements/<uuid:statement_id>/receive/", views.receive, name="receive"),
     path("reconciliation/", views.reconciliation, name="reconciliation"),
+    path("operators/<uuid:operator_id>/webservice/", views.webservice, name="webservice"),
+    path("appointments/<uuid:appointment_id>/eligibility/", views.check_eligibility, name="check_eligibility"),
     path("setup/", views.setup, name="setup"),
 ]

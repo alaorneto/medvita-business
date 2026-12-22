@@ -220,6 +220,38 @@ class MedInsuranceConfig(AppConfig):
                 gettext_lazy("Recebimentos das guias"),
             ),
         )
+        derived += (
+            (
+                models.EligibilityCheck,
+                (
+                    "book",
+                    "operator",
+                    "appointment",
+                    "patient",
+                    "coverage_id",
+                    "card_number",
+                    "status",
+                    "reason",
+                    "card_valid_until",
+                    "requested_by",
+                    "answered_at",
+                ),
+                ("card_number",),
+                "book",
+                gettext_lazy("Consultas de elegibilidade"),
+            ),
+        )
+        register(
+            TableSpec(
+                model=models.OperatorWebservice,
+                description=gettext_lazy("O webservice TISS de cada operadora: endereço e login; a senha é cifrada."),
+                label=gettext_lazy("Webservices das operadoras"),
+                read_fields=("operator", "eligibility_url", "login", "is_active"),
+                write_fields=(),
+                sensitive_fields=("password",),
+                access_parent="operator",
+            )
+        )
         for model, fields, personal, parent, label in derived:
             register(
                 TableSpec(
