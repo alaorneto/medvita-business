@@ -58,6 +58,7 @@ DOCUMENT_KIND = "med_prescription.prescription"
 __all__ = [
     "DOCUMENT_KIND",
     "ControlledMatch",
+    "DraftInfo",
     "DuplicateAlert",
     "FavoriteInfo",
     "ItemControl",
@@ -216,6 +217,22 @@ class PrescriptionHeader:
     document_id: UUID | None
     issued_at: datetime | None
     created_at: datetime
+    # The encounter it was written in (#230), when it started there.
+    encounter_id: UUID | None = None
+    # When its link last went to the patient; none when it never did, or was only handed over.
+    sent_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class DraftInfo:
+    """One of the actor's own draft prescriptions (#230), for "Meus rascunhos": how many medicines, never which."""
+
+    sysid: UUID
+    chart_id: UUID
+    patient_id: UUID
+    patient_name: str
+    item_count: int
+    updated_at: datetime
 
 
 @dataclass(frozen=True)
@@ -275,6 +292,7 @@ class RenewalInfo:
     created_at: datetime
     renewal_id: UUID | None
     revision: int
+    source_issued_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -400,6 +418,8 @@ def _header(row: Prescription) -> PrescriptionHeader:
         document_id=row.document_id,
         issued_at=row.issued_at,
         created_at=row.created_at,
+        encounter_id=row.encounter_id,
+        sent_at=row.sent_at,
     )
 
 
@@ -613,6 +633,24 @@ def _renewal_info(row: RenewalRequest, patient_name: str) -> RenewalInfo:
         created_at=row.created_at,
         renewal_id=row.renewal_id,
         revision=row.revision,
+        source_issued_at=row.source.issued_at,
+    )
+
+
+def _patient_names(actor: Any, patient_ids: Any) -> dict[UUID, str]:
+    """The names of the patients the actor reads, in one read; whoever is missing is not readable."""
+    from applications.med_patients.service_api import PatientService
+
+    ids = tuple(dict.fromkeys(patient_ids))
+    if not ids:
+        return {}
+    return {item.sysid: item.display_name for item in PatientService().summaries(actor=actor, patient_ids=ids)}
+
+
+def _own_requests(actor: Any, pad: PrescriptionPad) -> Any:
+    """The pending requests of the prescriptions the actor issued, with the source prescription."""
+    return RenewalRequest.objects.select_related("source").filter(
+        pad=pad, author=actor.pk, status=RenewalRequest.Status.PENDING
     )
 
 
@@ -738,6 +776,16 @@ def _document_text(actor: Any, row: Prescription, kind: str, address: str) -> tu
     return gettext("Receita de controle especial"), text
 
 
+def _live_encounter(actor: Any, row: Prescription) -> UUID | None:
+    """The encounter the document names (#230): none when its draft was discarded meanwhile."""
+    if row.encounter_id is None:
+        return None
+    try:
+        return _records().encounter(actor=actor, encounter_id=row.encounter_id).header.sysid
+    except NotFound:
+        return None
+
+
 def _sync_document(actor: Any, row: Prescription, kind: str, address: str) -> Any:
     """The draft clinical document of the prescription, made or brought up to date with the items."""
     records = _records()
@@ -749,6 +797,7 @@ def _sync_document(actor: Any, row: Prescription, kind: str, address: str) -> An
             kind=DOCUMENT_KIND,
             title=title,
             body=text,
+            encounter_id=_live_encounter(actor, row),
             idempotency_key=f"med_prescription:{row.pk}",
         )
         row.document_id = document.header.sysid
@@ -905,12 +954,17 @@ class PrescriptionService(ServiceAPI):
     # ------------------------------------------------------------------ prescriptions
 
     @service_method(read_only=False, since="0.1.0")
-    def start_prescription(self, *, actor: Any, chart_id: UUID, idempotency_key: str) -> PrescriptionInfo:
+    def start_prescription(
+        self, *, actor: Any, chart_id: UUID, encounter_id: UUID | None = None, idempotency_key: str
+    ) -> PrescriptionInfo:
         """Start an empty prescription of the chart, written by the actor.
 
+        ``encounter_id`` (desde 0.6.0) é o atendimento em que ela é escrita: as páginas voltam a ele e
+        o documento emitido fica entre os que o atendimento deu ao paciente.
         Autorização: alteração no receituário e no arquivo do prontuário.
-        Erros: NotFound para receituário ou prontuário ilegível; Forbidden para quem não prescreve ou
-        não escreve no prontuário; InvalidInput para chave inválida.
+        Erros: NotFound para receituário, prontuário ou atendimento ilegível; Forbidden para quem não
+        prescreve ou não escreve no prontuário; InvalidInput para chave inválida ou atendimento de
+        outro prontuário.
         Efeitos: cria o rascunho. A mesma chave do mesmo ator devolve o mesmo rascunho.
         """
         key = _key(idempotency_key)
@@ -918,6 +972,12 @@ class PrescriptionService(ServiceAPI):
         chart = _records().chart(actor=actor, chart_id=as_uuid(chart_id, field="chart_id"))
         if not chart.writable:
             raise Forbidden(gettext("Você não escreve neste prontuário."))
+        encounter = None
+        if encounter_id is not None:
+            header = _records().encounter(actor=actor, encounter_id=as_uuid(encounter_id, field="encounter_id")).header
+            if header.chart_id != chart.sysid:
+                raise InvalidInput({"encounter_id": [gettext("O atendimento é de outro prontuário.")]})
+            encounter = header.sysid
         sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-prescription:prescription:{pad.pk}:{actor.pk}:{key}")
         row = Prescription.objects.filter(pk=sysid).first()
         if row is None:
@@ -928,6 +988,7 @@ class PrescriptionService(ServiceAPI):
                 chart_id=chart.sysid,
                 patient_id=chart.patient_id,
                 author=actor.pk,
+                encounter_id=encounter,
                 items=[],
             )
             row.save()
@@ -951,6 +1012,44 @@ class PrescriptionService(ServiceAPI):
             Q(status=Prescription.Status.ISSUED) | Q(author=actor.pk)
         )
         return tuple(_header(row) for row in rows.order_by("-created_at", "sysid")[:100])
+
+    @service_method(read_only=True, since="0.6.0")
+    def own_drafts(self, *, actor: Any, limit: int = 50) -> tuple[DraftInfo, ...]:
+        """The actor's own draft prescriptions with something written, latest change first (#230).
+
+        Um rascunho sem nenhum medicamento não aparece: não há o que continuar. Só a contagem dos
+        medicamentos, nunca quais são: os itens são lidos em ``prescription``, que grava a trilha.
+        Autorização: alteração no receituário; só os rascunhos do próprio ator, de pacientes com
+        prontuário em um arquivo que ele lê.
+        Erros: NotFound sem receituário legível; Forbidden para quem não prescreve; InvalidInput para
+        ``limit`` fora de 1 a 100.
+        Efeitos: nenhum.
+        """
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise InvalidInput({"limit": [gettext("Informe um limite de 1 a 100.")]})
+        pad = _pad(actor, write=True)
+        rows = list(
+            Prescription.objects.filter(pad=pad, author=actor.pk, status=Prescription.Status.DRAFT)
+            .exclude(items=[])
+            .order_by("-updated_at", "sysid")[:limit]
+        )
+        if not rows:
+            return ()
+        patients = tuple(dict.fromkeys(row.patient_id for row in rows))
+        charted = set(_records().charted_patients(actor=actor, patient_ids=patients))
+        names = _patient_names(actor, patients)
+        return tuple(
+            DraftInfo(
+                row.sysid,
+                row.chart_id,
+                row.patient_id,
+                names.get(row.patient_id, ""),
+                len(row.items or ()),
+                row.updated_at,
+            )
+            for row in rows
+            if row.patient_id in charted
+        )
 
     @service_method(read_only=True, since="0.1.0")
     def prescription(self, *, actor: Any, prescription_id: UUID) -> PrescriptionInfo:
@@ -1368,24 +1467,34 @@ class PrescriptionService(ServiceAPI):
         Erros: NotFound para receituário ilegível; Forbidden para quem não prescreve.
         Efeitos: nenhum (os itens só vão para a trilha quando a receita é aberta).
         """
-        from applications.med_patients.service_api import PatientService
+        rows = list(_own_requests(actor, _pad(actor, write=True)).order_by("created_at", "sysid")[:50])
+        names = _patient_names(actor, (row.patient_id for row in rows))
+        return tuple(_renewal_info(row, names.get(row.patient_id, "")) for row in rows)
 
+    @service_method(read_only=True, since="0.6.0")
+    def renewal_request(self, *, actor: Any, request_id: UUID) -> RenewalInfo:
+        """One pending request of a prescription the actor issued (#230), for the page that refuses it.
+
+        Autorização: alteração no receituário; só o autor da receita.
+        Erros: NotFound para pedido de outro autor, já respondido ou inexistente; Forbidden para quem
+        não prescreve.
+        Efeitos: nenhum.
+        """
         pad = _pad(actor, write=True)
-        rows = list(
-            RenewalRequest.objects.select_related("source")
-            .filter(pad=pad, author=actor.pk, status=RenewalRequest.Status.PENDING)
-            .order_by("created_at", "sysid")[:50]
-        )
-        names: dict[UUID, str] = {}
-        for row in rows:
-            if row.patient_id not in names:
-                try:
-                    names[row.patient_id] = (
-                        PatientService().summary(actor=actor, patient_id=row.patient_id).display_name
-                    )
-                except NotFound:
-                    names[row.patient_id] = ""
-        return tuple(_renewal_info(row, names[row.patient_id]) for row in rows)
+        row = _own_requests(actor, pad).filter(pk=as_uuid(request_id, field="request_id")).first()
+        if row is None:
+            raise NotFound()
+        return _renewal_info(row, _patient_names(actor, (row.patient_id,)).get(row.patient_id, ""))
+
+    @service_method(read_only=True, since="0.6.0")
+    def pending_renewals(self, *, actor: Any) -> int:
+        """How many renewal requests wait for the actor (#230), for the home: no patient and no medicine.
+
+        Autorização: alteração no receituário; só os pedidos das receitas que o ator emitiu.
+        Erros: NotFound para receituário ilegível; Forbidden para quem não prescreve.
+        Efeitos: nenhum.
+        """
+        return _own_requests(actor, _pad(actor, write=True)).count()
 
     @service_method(read_only=False, since="0.4.0")
     def approve_renewal(self, *, actor: Any, request_id: UUID, expected_revision: int) -> PrescriptionInfo:

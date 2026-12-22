@@ -107,6 +107,87 @@ def _key(link: Any) -> str:
     return "patient" if link.guardian_id is None else str(link.guardian_id)
 
 
+def plan_delivery(*, actor: Any, patient_id: UUID, request: Any = None) -> Any:
+    """Whether the patient receives in the portal, where the nutrition add-on hands the meal plan over (#227).
+
+    ``None`` (nothing is said) for who does not read the portal or the patient. A companion counts only
+    with the documents among what the patient let them see.
+    """
+    from skeleton.service_api import NotFound
+    from skeleton.system.slots import Notice
+
+    from .service_api import PortalService
+
+    try:
+        links = PortalService().links_for_patient(actor=actor, patient_id=patient_id)
+    except NotFound:
+        return None
+    active = [link for link in links if link.status == "active"]
+    recipients = {link.recipient for link in active if link.recipient != "companion" or "documents" in link.scopes}
+    if "patient" in recipients:
+        return Notice(
+            "success",
+            gettext("O paciente tem acesso ao portal"),
+            gettext("O plano entregue pelo portal chega a ele por lá."),
+        )
+    if "guardian" in recipients:
+        return Notice(
+            "success",
+            gettext("O representante legal tem acesso ao portal"),
+            gettext("O plano entregue pelo portal chega a ele, no lugar do paciente."),
+        )
+    patient_page = {"href_name": "med_portal:patient_access", "href_args": ("patient_id",)}
+    if recipients:
+        return Notice(
+            "info",
+            gettext("Só um acompanhante vê os documentos no portal"),
+            gettext("O paciente não tem acesso próprio. Convide na página dele ou entregue o plano no papel."),
+            **patient_page,
+        )
+    invited = [link for link in links if link.status == "invited" and link.recipient != "companion"]
+    if any(not link.expired for link in invited):
+        return Notice(
+            "warning",
+            gettext("O convite do portal ainda não foi aceito"),
+            gettext("Até o aceite, o paciente não vê o plano por lá. Se ele precisa agora, entregue no papel."),
+            **patient_page,
+        )
+    if invited:
+        return Notice(
+            "warning",
+            gettext("O convite do portal venceu sem ser aceito"),
+            gettext("Mande outro convite na página do paciente ou entregue o plano no papel."),
+            **patient_page,
+        )
+    return Notice(
+        "warning",
+        gettext("O paciente ainda não tem acesso ao portal"),
+        gettext("Convide na página do paciente ou entregue o plano no papel."),
+        **patient_page,
+    )
+
+
+def booking_portal(*, actor: Any) -> Any:
+    """What the online booking checklist of the agenda says of the portal (medvita-core#463)."""
+    from applications.med_scheduling.service_api import BookingPortalStatus
+    from skeleton.service_api import Unavailable
+    from skeleton.service_api.access import AccessService
+    from skeleton.service_api.external import ExternalAccessService
+
+    from .service_api import PortalService
+
+    try:
+        url = ExternalAccessService().portal_url(actor=actor)
+    except Unavailable:
+        url = ""
+    configures = "apps.manage" in AccessService().capabilities(actor=actor)
+    return BookingPortalStatus(
+        is_open=PortalService().is_in_use(actor=actor),
+        url=url,
+        configure_url_name="med_portal:settings_portal" if configures else "",
+    )
+
+
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
@@ -119,6 +200,14 @@ def contributions() -> tuple[Any, ...]:
             order=60,
             context=patient_panel,
             template="med_portal/_patient_panel.html",
+        ),
+        # A slot of the Nutri add-on, by its name only: without it, nothing is drawn.
+        SlotContribution(
+            slot="med_nutrition.plan_delivery",
+            name="med_portal.plan_delivery",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Portal do paciente"),
+            context=plan_delivery,
         ),
     )
 
@@ -167,6 +256,7 @@ HOME_SLOTS = (
 def register_all() -> None:
     """Called in ``ready()``: the admission, the resolver, the notices, the states, the public page and the slots."""
     from applications.med_patients.service_api import register_portal_patients
+    from applications.med_scheduling.service_api import BookingPortal, register_booking_portal
     from skeleton.service_api.external import (
         register_external_admission,
         register_external_signup,
@@ -176,6 +266,7 @@ def register_all() -> None:
     from skeleton.system.slots import contribute, declare_slot
     from skeleton.web.vocabulary import register_status
 
+    from . import jobs
     from .change import change
     from .forms import SignupForm
     from .notices import register_notices
@@ -185,6 +276,8 @@ def register_all() -> None:
     register_external_admission(APP_LABEL, admit)
     register_portal_patients("med_portal.links", portal_patient_ids)
     register_notices()
+    jobs.register()
+    register_booking_portal(BookingPortal(f"{APP_LABEL}.portal", booking_portal))
     register_phone_channel()
     register_external_signup(APP_LABEL, form=SignupForm, recognizer=recognize_signup)
     register_status(

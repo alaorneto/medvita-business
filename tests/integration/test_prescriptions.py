@@ -209,6 +209,41 @@ def test_the_issue_page_leads_to_the_document(rx):
     assert "Abrir o documento" in chart and "Emitida" in chart
 
 
+def test_the_prescription_of_an_encounter_is_issued_back_into_it(rx):
+    """#230: "Emitir" returns to the draft, where the patient's documents are; signing warns of a draft prescription."""
+    organization = rx.side.organization.pk
+    client = client_for(rx.side.doctor)
+    with rx.doctor() as doctor:
+        encounter = RecordsService().start_encounter(actor=doctor, chart_id=rx.chart_id, idempotency_key="e1").header
+        info = PrescriptionService().start_prescription(
+            actor=doctor, chart_id=rx.chart_id, encounter_id=encounter.sysid, idempotency_key="in"
+        )
+    info = rx.fill(info, AMOXICILLIN)
+    sign = client.get(reverse("med_records:encounter_sign", args=(organization, encounter.sysid))).content.decode()
+    assert "está em rascunho" in sign and "Amoxicilina" not in sign
+    edit = reverse("med_prescription:edit", args=(organization, info.header.sysid))
+    fields = {f"items-0-{key}": value for key, value in AMOXICILLIN.items()}
+    review = client.post(edit, {"expected_revision": info.revision, "item_count": 1, **fields, "action": "review"})
+    html = review.content.decode()
+    assert "Emitir e voltar ao atendimento" in html and 'type="checkbox"' not in html
+    with rx.doctor() as doctor:
+        info = PrescriptionService().prescription(actor=doctor, prescription_id=info.header.sysid)
+        assert RecordsService().document(actor=doctor, document_id=info.header.document_id).header.encounter_id == (
+            encounter.sysid
+        )
+    done = client.post(
+        reverse("med_prescription:issue", args=(organization, info.header.sysid)), {"expected_revision": info.revision}
+    )
+    back = reverse("med_records:encounter_edit", args=(organization, encounter.sysid))
+    assert done.status_code == 302 and done["Location"] == back
+    page = client.get(back).content.decode()
+    share = reverse("med_prescription:share", args=(organization, info.header.sysid))
+    assert f'action="{share}"' in page and "emitida às" in page
+    assert reverse("med_records:document_print", args=(organization, info.header.document_id)) in page
+    sign = client.get(reverse("med_records:encounter_sign", args=(organization, encounter.sysid))).content.decode()
+    assert "a assinatura do atendimento não a emite" not in sign
+
+
 def test_the_issued_prescription_is_signed_with_icp_from_the_document_panel(vault):
     item = prescribing(vault.clinic, registry=False)
     linked = vault.link()
@@ -458,7 +493,7 @@ def test_without_a_sender_for_the_channel_the_link_is_shown_once_in_the_page(cli
     client = client_for(item.side.doctor)
     document = client.get(reverse("med_records:document", args=(organization, prescription.header.document_id)))
     html = document.content.decode()
-    assert "Envio ao paciente" in html and "A receita ainda não foi enviada ao paciente." in html
+    assert "Entregar ao paciente" in html and "A receita ainda não foi enviada ao paciente." in html
     response = client.post(reverse("med_prescription:share", args=(organization, prescription.header.sysid)))
     page = response.content.decode()
     assert response.status_code == 200 and "no-store" in response["Cache-Control"]

@@ -95,6 +95,7 @@ class MedPrescriptionConfig(AppConfig):
                     "justification",
                     "document",
                     "issued_at",
+                    "encounter_id",
                     "link_expires_at",
                     "sent_at",
                     "sent_channel",

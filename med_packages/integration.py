@@ -371,7 +371,16 @@ def register_all() -> None:
             "cancelled": (gettext_lazy("Cancelado"), "neutral"),
         },
     )
-    register_setup_step(SetupStep("med_packages.book", gettext("Pacotes"), "med_packages:setup", setup_done, 64))
+    register_setup_step(
+        SetupStep(
+            "med_packages.book",
+            gettext("Pacotes"),
+            "med_packages:setup",
+            setup_done,
+            64,
+            description=gettext_lazy("Sessões pagas antes, planos com cobrança mensal e orçamentos de procedimentos."),
+        )
+    )
     register_navigation_visibility("med_packages:home", menu_visible)
     register_navigation_visibility("med_packages:counter", counter_visible)
     for item in contributions():

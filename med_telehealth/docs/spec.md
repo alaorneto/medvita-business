@@ -32,9 +32,16 @@ A teleconsulta conforme a Resolução CFM 2.314/2022 (#17), no grupo **Atendimen
 
 **A entrada.**
 
-- **Profissional:** só o profissional da agenda entra, pela ação "Entrar na teleconsulta" da consulta ou da página da sala.
+- **Profissional:** só o profissional da agenda entra, por "Entrar na teleconsulta" na página da sala, aonde a ação da consulta leva. O vídeo abre em outra janela e a página segue para o rascunho do atendimento (#230). Sem script, a página fica, com "Abrir atendimento".
 - **Paciente:** entra pelo link: vê a clínica, o horário e o termo, marca que concorda e entra.
-- **Fora da janela:** a página diz quando a sala abre ou que ela terminou.
+- **Fora da janela:** a página diz quando a sala abre, para voltar ao mesmo link, ou que ela terminou.
+- **Contato (#230):** toda página do link traz o telefone da clínica, do cadastro da Agenda. O sistema não guarda um número de WhatsApp da clínica. Com o servidor de vídeo fora do ar, a página diz que o problema não é do celular e oferece "Tentar de novo". Link desconhecido, vencido ou revogado recebe a página neutra do núcleo, sem o contato.
+
+**As telas da clínica (#230).**
+
+- **Teleconsultas** é uma aba da Agenda (`med_scheduling.tabs`): as salas do dia, com o dia anterior, hoje, amanhã e o próximo, e "Abrir sala" em cada linha. Antes da configuração, a aba diz o que falta.
+- **A página da sala** mostra as alergias e os documentos só a quem lê o prontuário; a recepção vê a sala, o termo e o link. Depois de o profissional entrar, a ação principal é "Continuar atendimento", que grava os fatos da chamada no rascunho e o abre.
+- **Configuração › Mensagens e portal › Teleconsultas** liga e desliga o envio do link.
 
 **O termo (#20).** É aceito a cada teleconsulta, antes de entrar, e guardado:
 
@@ -45,7 +52,7 @@ A teleconsulta conforme a Resolução CFM 2.314/2022 (#17), no grupo **Atendimen
 **O prontuário (#21).**
 
 - A seção "Teleconsulta" vai para o rascunho do profissional, criado pela consulta quando preciso. Ela traz a plataforma, o aceite do termo com a hora e a versão, e as entradas.
-- Ela é escrita quando ele entra e atualizada pela página da sala.
+- Ela é escrita quando ele entra, ou pela página da sala a caminho do rascunho, e atualizada por "Continuar atendimento". A entrada feita pela página da sala não escreve no rascunho por conta própria, para não mudá-lo enquanto o profissional digita.
 - O profissional a assina com o atendimento.
 
 **Os documentos (#22).**
@@ -66,7 +73,8 @@ A teleconsulta conforme a Resolução CFM 2.314/2022 (#17), no grupo **Atendimen
 - os links públicos `patient`, `professional` e `document`;
 - os consumidores `med_telehealth.room_on_<evento>`;
 - o job `med_telehealth.send_links`;
-- as ações da consulta "Entrar na teleconsulta" e "Sala da teleconsulta";
+- a aba "Teleconsultas" da Agenda (`med_scheduling.tabs`, #230);
+- as ações da consulta "Entrar na teleconsulta" (na janela da sala, a quem atende) e "Sala da teleconsulta" (fora dela, a quem lê a sala), que levam à página da sala;
 - o quadro do portal;
 - o tipo de seção, a finalidade de consentimento, o domínio de situação `med_telehealth.room` e o passo do assistente;
 - a nota de documento `med_telehealth.issued_remotely`.

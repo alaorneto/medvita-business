@@ -44,6 +44,15 @@ def _zone(request: HttpRequest) -> ZoneInfo:
     return ZoneInfo(clinic_timezone(actor=request.user).name)
 
 
+def _clinics(request: HttpRequest) -> tuple[Any, ...]:
+    """The foot of every page of the portal, "Falar com a clínica": the practices, as the agenda has them.
+
+    All of them: the portal is of the organization, and the agenda does not say here which practice an
+    appointment or a schedule is of.
+    """
+    return SchedulingService().clinic_contacts(actor=request.user)
+
+
 def _panel(organization_id: UUID, appointment: Any, eyebrow: str, **known: Any) -> dict[str, Any]:
     patients = known["patients"]
     return home_page.panel(
@@ -96,6 +105,7 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         "med_portal/portal_home.html",
         {
             "organization_id": organization_id,
+            "clinics": _clinics(request),
             "greeting": home_page.greeting(request.user, patients),
             "patients": patients,
             "followed": [patient for patient in patients if not patient.is_self],
@@ -143,6 +153,7 @@ def appointment(request: HttpRequest, organization_id: UUID, appointment_id: UUI
         "med_portal/portal_appointment.html",
         {
             "organization_id": organization_id,
+            "clinics": _clinics(request),
             "panel": panel,
             "code": found.code,
             "tasks": [row for row in rows if row.get("action")],
@@ -188,6 +199,7 @@ def companions(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         "med_portal/portal_companions.html",
         {
             "organization_id": organization_id,
+            "clinics": _clinics(request),
             "companions": service.portal_companions(actor=request.user),
             "scope_labels": SCOPE_LABELS,
             "status_domain": LINK_STATUS,
@@ -217,7 +229,12 @@ METHODS = {
 def receipts(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The receipts of the person's patients, newest first: the second copy the patient asks for."""
     rows = FinanceService().portal_receipts(actor=request.user)
-    context = {"organization_id": organization_id, "receipts": rows, "zone": _zone(request)}
+    context = {
+        "organization_id": organization_id,
+        "clinics": _clinics(request),
+        "receipts": rows,
+        "zone": _zone(request),
+    }
     return render(request, "med_portal/portal_receipts.html", context)
 
 
@@ -231,6 +248,7 @@ def receipt(request: HttpRequest, organization_id: UUID, receipt_id: UUID) -> Ht
         "med_portal/portal_receipt.html",
         {
             "organization_id": organization_id,
+            "clinics": _clinics(request),
             "receipt": row,
             "method": METHODS.get(row.method, row.method),
             "zone": _zone(request),
@@ -249,6 +267,7 @@ def documents(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         "med_portal/portal_documents.html",
         {
             "organization_id": organization_id,
+            "clinics": _clinics(request),
             "documents": [(row, names.get(row.patient_id, "")) for row in rows],
             "zone": _zone(request),
         },
@@ -290,6 +309,7 @@ def booking(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         "med_portal/portal_booking.html",
         {
             "organization_id": organization_id,
+            "clinics": _clinics(request),
             "schedules": schedules,
             "steps": booking_steps(organization_id, 1),
         },
@@ -394,6 +414,7 @@ def slots(request: HttpRequest, organization_id: UUID, schedule_id: UUID, type_i
         "med_portal/portal_slots.html",
         {
             "organization_id": organization_id,
+            "clinics": _clinics(request),
             "schedule": schedule,
             "kind": kind,
             "steps": booking_steps(organization_id, 2),
@@ -449,5 +470,10 @@ def term(request: HttpRequest, organization_id: UUID, term_id: UUID, patient_id:
             else:
                 messages.success(request, _("Aceite registrado. A clínica recebe o consentimento no cadastro."))
                 return redirect("med_portal_portal:home", organization_id)
-    context = {"organization_id": organization_id, "term": pending, "error": error}
+    context = {
+        "organization_id": organization_id,
+        "clinics": _clinics(request),
+        "term": pending,
+        "error": error,
+    }
     return render(request, "med_portal/portal_term.html", context, status=status)

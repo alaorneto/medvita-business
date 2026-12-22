@@ -486,13 +486,33 @@ def test_the_professional_page_and_the_psc_round_trip(vault):
     assert pki.CPF not in content
 
 
+def test_a_refused_authorization_signs_nothing_and_says_what_to_do(vault):
+    """#230: the way back is the person's own "Assinatura digital", with what to do next."""
+    org = vault.clinic.org_a.pk
+    client = client_for(vault.side.doctor)
+    mine = reverse("med_signature:mine", args=(org,))
+    linked = vault.link()
+    started = client.post(reverse("med_signature:mine_authorize", args=(org, linked.sysid)), {"lifetime": "3600"})
+    waiting = client.get(started["Location"]).content.decode()
+    assert f'href="{mine}"' in waiting and "Nenhum documento é assinado" in waiting
+    run_pending_jobs()
+    to_psc = client.get(started["Location"])
+    state = parse_qs(urlsplit(to_psc["Location"]).query)["state"][0]
+    back = client.get(reverse("med_signature:psc_return", args=(org,)), {"state": state, "error": "access_denied"})
+    ended = client.get(back["Location"], follow=True)
+    text = ended.content.decode()
+    assert "Nenhum documento foi assinado. Você não autorizou no provedor. Autorize de novo" in text
+    assert state not in text and "Sem sessão autorizada" in text
+
+
 def test_only_the_readers_see_the_pages(vault):
     org = vault.clinic.org_a.pk
     assert client_for(vault.side.finance).get(reverse("med_signature:mine", args=(org,))).status_code == 404
     # The core refuses its administration screens to who is not an administrator (403).
     assert client_for(vault.side.doctor).get(reverse("med_signature:settings", args=(org,))).status_code in {403, 404}
     admin = client_for(vault.side.admin)
-    assert admin.get(reverse("med_signature:settings", args=(org,))).status_code == 200
+    settings_page = admin.get(reverse("med_signature:settings", args=(org,)))
+    assert settings_page.status_code == 200 and "Prontuário" in settings_page.content.decode()
 
 
 def test_the_settings_page_takes_the_a1_file(keyed):

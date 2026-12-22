@@ -240,6 +240,7 @@
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.records",
           "url_name": "med_signature:settings"
         }
       ],

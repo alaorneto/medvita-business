@@ -16,6 +16,8 @@ from django.contrib import messages
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import gettext
 from django.views.decorators.http import require_GET, require_POST
 
@@ -23,8 +25,7 @@ from applications.med_patients.service_api import PatientService, clinic_page, c
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 
 from . import forms
-from .integration import ROOM_DOMAIN
-from .service_api import CLOSED_REASONS, TelehealthService
+from .service_api import TelehealthService
 
 REASONS = {
     "no_contact": gettext("o paciente não tem contato para o canal preferido"),
@@ -70,69 +71,141 @@ def _day(request: HttpRequest) -> Any:
         return today
 
 
+def _state(room: Any, now: datetime) -> dict[str, str]:
+    """Where the room is at ``now``, for the badge: closed, early (when it opens), open or ended."""
+    if not room.is_open:
+        return {"code": "closed", "tone": "withdrawn", "label": gettext("Encerrada")}
+    if now < room.opens_at:
+        opens = timezone.localtime(room.opens_at).strftime("%H:%M")
+        return {"code": "early", "tone": "pending", "label": gettext("Abre às %(hour)s") % {"hour": opens}}
+    if now > room.closes_at:
+        return {"code": "ended", "tone": "withdrawn", "label": gettext("Encerrada")}
+    return {"code": "open", "tone": "active", "label": gettext("Aberta")}
+
+
+def _setup_url(request: HttpRequest, organization_id: UUID) -> str:
+    """The setup step, for who may take it: whoever administers the clinic."""
+    from skeleton.service_api.access import AccessService
+
+    if "access.manage" not in AccessService().capabilities(actor=request.user):
+        return ""
+    return reverse("med_telehealth:setup", args=(organization_id,))
+
+
 @require_GET
 @clinic_page()
 def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """Teleconsultas: the rooms of a day, of the schedules the person reads."""
+    """Teleconsultas, a tab of the Agenda (#230): the rooms of a day, of the schedules the person reads."""
+    from applications.med_scheduling.service_api import SchedulingService
+
     service = _service()
     try:
         telehealth = service.telehealth(actor=request.user)
     except NotFound:
-        return render(request, "med_telehealth/empty.html", {"organization_id": organization_id})
-    day = _day(request)
+        is_set_up = service.is_set_up(actor=request.user)
+        return render(
+            request,
+            "med_telehealth/empty.html",
+            {
+                "organization_id": organization_id,
+                "is_set_up": is_set_up,
+                "setup_url": "" if is_set_up else _setup_url(request, organization_id),
+            },
+        )
+    day, today = _day(request), clinic_today(actor=request.user)
     zone = ZoneInfo(clinic_timezone(actor=request.user).name)
     start = datetime.combine(day, time.min, tzinfo=zone)
     rows = service.rooms(actor=request.user, start=start, end=start + timedelta(days=1))
-    patients = PatientService()
-    names: dict[UUID, str] = {}
-    for row in rows:
-        if row.patient_id not in names:
-            try:
-                header = patients.header(actor=request.user, patient_id=row.patient_id)
-                names[row.patient_id] = header.display_name or header.full_name
-            except NotFound:
-                names[row.patient_id] = "—"
+    patients: dict[UUID, Any] = {}
+    ids = tuple(dict.fromkeys(row.patient_id for row in rows))
+    for first in range(0, len(ids), 200):
+        for item in PatientService().summaries(actor=request.user, patient_ids=ids[first : first + 200]):
+            patients[item.sysid] = item
+    schedules = {item.sysid: item.name for item in SchedulingService().schedules(actor=request.user)} if rows else {}
+    now, step = timezone.now(), timedelta(days=1)
     return render(
         request,
         "med_telehealth/home.html",
         {
             "organization_id": organization_id,
             "telehealth": telehealth,
-            "rooms": [(row, names[row.patient_id]) for row in rows],
+            "rooms": [
+                {
+                    "room": row,
+                    "patient": patients.get(row.patient_id),
+                    "schedule": schedules.get(row.schedule_id, ""),
+                    "state": _state(row, now),
+                }
+                for row in rows
+            ],
             "day": day,
-            "previous": (day - timedelta(days=1)).isoformat(),
-            "following": (day + timedelta(days=1)).isoformat(),
-            "domain": ROOM_DOMAIN,
-            "reasons": CLOSED_REASONS,
+            "previous_url": f"?dia={(day - step).isoformat()}",
+            "following_url": f"?dia={(day + step).isoformat()}",
+            "today_url": request.path,
+            "is_today": day == today,
+            "tomorrow_url": f"?dia={(today + step).isoformat()}",
+            "is_tomorrow": day == today + step,
         },
     )
 
 
+def _encounter_url(request: HttpRequest, organization_id: UUID, room: Any) -> str:
+    """The signed encounter of the teleconsultation; "" while it is a draft, which "Continuar atendimento" opens."""
+    from applications.med_records.service_api import RecordsService
+
+    if room.encounter_id is None:
+        return ""
+    records = RecordsService()
+    try:
+        if records.appointment_drafts(actor=request.user, appointment_id=room.appointment_id).own_id is not None:
+            return ""
+        header = records.encounter(actor=request.user, encounter_id=room.encounter_id).header
+    except (NotFound, Forbidden):
+        return ""
+    return reverse("med_records:encounter", args=(organization_id, header.sysid)) if header.signed else ""
+
+
 def _room_context(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> dict[str, Any]:
-    from applications.med_scheduling.service_api import SchedulingService
+    from applications.med_records.service_api import RecordsService
 
     service = _service()
     try:
         telehealth = service.telehealth(actor=request.user)
         room = service.room(actor=request.user, appointment_id=appointment_id)
-        appointment = SchedulingService().appointment(actor=request.user, appointment_id=appointment_id).appointment
         header = PatientService().header(actor=request.user, patient_id=room.patient_id)
     except (NotFound, Forbidden):
         raise Http404 from None
+    state = _state(room, timezone.now())
+    # Allergies, documents and the encounter only for who reads the chart (#230); the reception sees the room alone.
+    chart_id, allergies, documents = None, (), ()
+    records = RecordsService()
     try:
-        documents = service.documents(actor=request.user, appointment_id=appointment_id)
+        charts = records.charts_for_patient(actor=request.user, patient_id=room.patient_id)
+        if charts:
+            chart_id = charts[0].sysid
+            allergies = tuple(
+                item for item in records.allergies(actor=request.user, chart_id=chart_id) if item.status == "active"
+            )
+            documents = service.documents(actor=request.user, appointment_id=appointment_id)
     except (NotFound, Forbidden):
-        documents = ()
+        chart_id, allergies, documents = None, (), ()
+    attends = service.attends(actor=request.user, appointment_id=appointment_id)
     return {
         "organization_id": organization_id,
         "telehealth": telehealth,
         "room": room,
-        "appointment": appointment,
+        "state": state,
+        "patient": header,
         "patient_name": header.display_name or header.full_name,
-        "can_enter": service.can_enter(actor=request.user, appointment_id=appointment_id),
+        "chart_id": chart_id,
+        "strip_allergies": allergies,
+        "attends": attends,
+        "can_enter": attends and state["code"] == "open",
+        # The professional was in the call: what comes next is the encounter.
+        "called": room.professional_joined_at is not None,
+        "can_link": telehealth.writable and state["code"] in ("early", "open"),
+        "encounter_url": _encounter_url(request, organization_id, room) if attends and chart_id else "",
         "documents": documents,
-        "domain": ROOM_DOMAIN,
-        "reasons": CLOSED_REASONS,
     }
 
 
@@ -146,7 +219,11 @@ def room(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> H
 @require_POST
 @clinic_page()
 def enter(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
-    """ "Entrar na teleconsulta": the record in the draft (when the chart is there), then the room."""
+    """ "Entrar na teleconsulta": the record in the draft (when the chart is there), then the room.
+
+    With ``follow``, the room's page, which stays in the other window, writes the record itself on its
+    way to the draft (#230): written here too, it would change the draft under who is typing in it.
+    """
     service = _service()
     try:
         with transaction.atomic():
@@ -159,12 +236,13 @@ def enter(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> 
     except Conflict as error:
         messages.error(request, conflict_text(error))
         return redirect("med_telehealth:room", organization_id, appointment_id)
-    try:
-        with transaction.atomic():
-            service.record(actor=request.user, appointment_id=appointment_id)
-    except (NotFound, Forbidden, Conflict, InvalidInput):
-        # Without a chart or a writable draft, the professional registers it from the room's page.
-        pass
+    if request.POST.get("follow") != "1":
+        try:
+            with transaction.atomic():
+                service.record(actor=request.user, appointment_id=appointment_id)
+        except (NotFound, Forbidden, Conflict, InvalidInput):
+            # Without a chart or a writable draft, the professional registers it from the room's page.
+            pass
     response = HttpResponseRedirect(issued.url, status=303)
     response["Cache-Control"] = "no-store"
     return response
@@ -194,10 +272,10 @@ def patient_link(request: HttpRequest, organization_id: UUID, appointment_id: UU
 @require_POST
 @clinic_page()
 def record(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
-    """ "Registrar no prontuário": the teleconsultation's section in the professional's draft, with the facts of now."""
+    """ "Abrir atendimento": the teleconsultation's section in the professional's draft, with the facts of now, then the draft."""
     try:
         with transaction.atomic():
-            _service().record(actor=request.user, appointment_id=appointment_id)
+            recorded = _service().record(actor=request.user, appointment_id=appointment_id)
     except NotFound:
         messages.error(request, gettext("O paciente não tem prontuário que você possa escrever."))
     except Forbidden as error:
@@ -208,6 +286,7 @@ def record(request: HttpRequest, organization_id: UUID, appointment_id: UUID) ->
         messages.error(request, _errors(error))
     else:
         messages.success(request, gettext("Teleconsulta registrada no rascunho do atendimento."))
+        return redirect("med_records:encounter_edit", organization_id, recorded.encounter_id)
     return redirect("med_telehealth:room", organization_id, appointment_id)
 
 
@@ -242,7 +321,7 @@ def send_document(request: HttpRequest, organization_id: UUID, appointment_id: U
 
 @clinic_page()
 def settings(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """Teleconsulta in the settings: whether the room's link goes to the patient before the appointment."""
+    """Configuração › Mensagens e portal › Teleconsultas: whether the room's link goes to the patient before the appointment."""
     service = _service()
     try:
         telehealth = service.telehealth(actor=request.user)

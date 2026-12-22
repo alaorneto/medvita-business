@@ -1,4 +1,0 @@
-{% load i18n med_patients_labels %}{% comment %}
-The clinic at the foot of a page the patient opens by a link (#228): its phone, from the agenda. Without
-a phone, nothing. The WhatsApp number of the clinic is not here: the app keeps only Meta's id of it.
-{% endcomment %}{% if clinic_phone %}<section class="mt-6 border-t border-default pt-4" aria-label="{% translate "Falar com a clínica" %}"><h2 class="text-sm/6 font-semibold text-heading">{% translate "Falar com a clínica" %}</h2><div class="mt-2 flex flex-wrap items-center justify-between gap-3"><p class="text-sm/6 text-body">{% translate "Telefone" %}<br><span class="text-heading" translate="no">{{ clinic_phone|patient_phone }}</span></p>{% if clinic_phone_url %}<a class="btn btn-secondary btn-sm" href="{{ clinic_phone_url }}">{% translate "Ligar" %}<span class="sr-only"> {% translate "para a clínica" %}</span></a>{% endif %}</div></section>{% endif %}

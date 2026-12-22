@@ -4,4 +4,5 @@
 {% elif closed %}<p class="mt-4 text-sm/6 text-body" role="status">{{ closed }}</p>
 {% else %}<p class="mt-1.5 text-sm/6 text-body">{% if clinic %}{% blocktranslate %}Toque no botão para não receber mais divulgação de {{ clinic }}. Os lembretes das suas consultas continuam.{% endblocktranslate %}{% else %}{% translate "Toque no botão para não receber mais divulgação da clínica. Os lembretes das suas consultas continuam." %}{% endif %}</p>
 <form method="post" class="mt-4">{% csrf_token %}<button type="submit" class="btn btn-primary w-full">{% translate "Não quero mais receber" %}</button></form>{% endif %}
+{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}
 {% endblock %}

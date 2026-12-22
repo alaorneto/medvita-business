@@ -21,4 +21,4 @@
 {% if confirmed %}<p class="mt-4 text-sm/6 text-body">{% translate "Se não puder ir, avise por aqui." %}</p>{% endif %}
 <form method="post" class="mt-5 grid gap-2">{% csrf_token %}<input type="hidden" name="inicio" value="{{ starts_at }}">{% if not confirmed %}<button type="submit" name="acao" value="confirmar" class="btn btn-primary w-full">{% translate "Confirmar consulta" %}</button>{% endif %}<a class="btn btn-secondary w-full" href="?acao=cancelar">{% translate "Cancelar consulta" %}</a>{% if can_move %}<a class="btn btn-secondary w-full" href="?acao=remarcar">{% translate "Remarcar" %}</a>{% elif clinic_phone_url %}<a class="btn btn-secondary w-full" href="{{ clinic_phone_url }}">{% translate "Ligar para remarcar" %}</a>{% endif %}</form>
 {% endif %}
-{% if not moving and not cancelling %}{% include "med_messages/_clinic_contact.html" %}{% endif %}{% endblock %}
+{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}{% endblock %}

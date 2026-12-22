@@ -34,7 +34,8 @@ def test_the_day_lists_the_rooms_and_the_room_page_shows_no_secret(scenario):
     booked = scenario.book(9)
     client = client_for(scenario, scenario.side.reception)
     page = client.get(f"{base(scenario)}/?dia={scenario.monday.isoformat()}").content.decode()
-    assert "Maria Aparecida da Silva" in page and "09:00–09:30" in page and "Aberta" in page
+    assert "Maria Aparecida da Silva" in page and "09:00–09:30" in page and "Abre às 08:45" in page
+    assert f'href="{base(scenario)}/appointments/{booked.sysid}/"' in page and "Dia anterior" in page
     room = client.get(f"{base(scenario)}/appointments/{booked.sysid}/").content.decode()
     assert "Sala da teleconsulta" in room and "A chamada não é gravada." in room and "/l/" not in room
     assert "mv-" not in room and "Gerar novo link do paciente" in room
@@ -57,6 +58,58 @@ def test_the_professional_enters_from_the_page_and_the_call_goes_to_the_draft(sc
         assert Client().get(urlsplit(entered["Location"]).path)["Location"].endswith("as=professional")
     with scenario.clinic.as_user(scenario.side.doctor) as doctor:
         assert TelehealthService().room(actor=doctor, appointment_id=booked.sysid).recorded_at is not None
+
+
+def test_the_video_opens_apart_and_the_page_goes_on_to_the_encounter(scenario):
+    """#230: one writer of the draft: the room's page, on its way to it; after the call, the encounter comes first."""
+    booked = scenario.book(9)
+    client = client_for(scenario, scenario.side.doctor)
+    room, enter = f"{base(scenario)}/appointments/{booked.sysid}/", "enter/"
+    with scenario.on_monday(8, 50):
+        page = client.get(room).content.decode()
+        form = page[page.index(f'action="{room}{enter}"') :].split(">")[0]
+        assert 'target="_blank"' in form and 'data-then-submit="encounter-form"' in form
+        assert "Abrir atendimento" in page and "<script>" not in page
+        assert client.post(f"{room}{enter}", {"follow": "1"}).status_code == 303
+        assert scenario.room(booked, scenario.side.doctor).recorded_at is None
+        opened = client.post(f"{room}record/")
+    encounter = scenario.room(booked, scenario.side.doctor).encounter_id
+    assert opened.status_code == 302
+    assert opened["Location"] == reverse("med_records:encounter_edit", args=(scenario.clinic.org_a.pk, encounter))
+    with scenario.on_monday(9, 25):
+        after = client.get(room).content.decode()
+        assert "Continuar atendimento" in after and "Entrar de novo" in after and "Você entrou às 08:50." in after
+    with scenario.on_monday(11):
+        ended = client.get(room).content.decode()
+        assert "Encerrada" in ended and "Continuar atendimento" in ended and "/enter/" not in ended
+
+
+def test_the_room_shows_the_allergies_only_to_who_reads_the_chart(scenario):
+    booked = scenario.book(9)
+    with scenario.clinic.as_user(scenario.side.doctor) as doctor:
+        records = RecordsService()
+        (chart,) = records.charts_for_patient(actor=doctor, patient_id=scenario.patient.sysid)
+        records.add_allergy(
+            actor=doctor, chart_id=chart.sysid, substance="Penicilina", severity="severe", idempotency_key="a1"
+        )
+    room = f"{base(scenario)}/appointments/{booked.sysid}/"
+    seen = client_for(scenario, scenario.side.doctor).get(room).content.decode()
+    assert "Penicilina" in seen and "GRAVE" in seen
+    reception = client_for(scenario, scenario.side.reception).get(room).content.decode()
+    assert "Penicilina" not in reception and "Documentos da teleconsulta" not in reception
+    assert "encounter-form" not in reception and "Ver consulta" in reception
+
+
+def test_the_teleconsultations_are_a_tab_of_the_agenda(scenario):
+    organization = scenario.clinic.org_a.pk
+    day = reverse("med_scheduling:day", args=(organization,))
+    doctor = client_for(scenario, scenario.side.doctor)
+    assert f'href="{base(scenario)}/"' in doctor.get(day).content.decode()
+    page = doctor.get(f"{base(scenario)}/").content.decode()
+    assert f'href="{base(scenario)}/" aria-current="page"' in page and f'href="{day}"' in page
+    finance = client_for(scenario, scenario.side.finance)
+    assert f'href="{base(scenario)}/"' not in finance.get(day).content.decode()
+    assert finance.get(f"{base(scenario)}/").status_code == 403  # The core's page for who has no access to the app.
 
 
 def test_a_document_of_the_teleconsultation_reaches_the_patient_by_its_link(scenario):
@@ -101,12 +154,13 @@ def test_the_setup_step_and_the_link_setting(scenario):
     found, clinic = scenario, scenario.clinic
     client = client_for(found, found.side.admin)
     page = client.get(reverse("med_telehealth:setup", args=(clinic.org_a.pk,))).content.decode()
-    assert "A telemedicina está configurada." in page
+    assert "A telemedicina está ligada." in page
     settings_page = client.get(reverse("med_telehealth:settings", args=(clinic.org_a.pk,))).content.decode()
     assert "O link é enviado automaticamente." in settings_page
     revision = re.search(r'name="expected_revision" value="(\d+)"', settings_page).group(1)
     client.post(
         reverse("med_telehealth:settings", args=(clinic.org_a.pk,)), {"enabled": "0", "expected_revision": revision}
     )
+    assert "Mensagens e portal" in settings_page
     with clinic.as_user(found.side.admin) as admin:
         assert TelehealthService().telehealth(actor=admin).send_link is False

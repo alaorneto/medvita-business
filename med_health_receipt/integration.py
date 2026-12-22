@@ -488,7 +488,14 @@ def register_all() -> None:
     register_retention_guard("med_health_receipt.fiscal_keeping", keeps_patient)
     register_patient_data_provider("med_health_receipt.receipts", patient_data)
     register_setup_step(
-        SetupStep("med_health_receipt.book", gettext("Receita Saúde"), "med_health_receipt:setup", setup_done, 48)
+        SetupStep(
+            "med_health_receipt.book",
+            gettext("Receita Saúde"),
+            "med_health_receipt:setup",
+            setup_done,
+            48,
+            description=gettext_lazy("O recibo da Receita Federal de cada consulta paga a um profissional autônomo."),
+        )
     )
     declare_slots()
     register_navigation_visibility("med_health_receipt:home", in_menu)

@@ -3,4 +3,5 @@
 {% block content %}{% if clinic %}<p class="text-sm/6 text-body">{{ clinic }}</p>{% endif %}<h1>{% if late %}{% translate "O prazo para responder terminou" %}{% else %}{% if step == "done" %}{% translate "Respostas enviadas. Obrigado." %}{% elif step == "review" %}{% translate "Confira antes de enviar" %}{% else %}{% translate "Pré-consulta" %}{% endif %}{% endif %}</h1>
 {% if date and step != "done" %}<p class="mt-1.5 text-sm/6 text-body">{% blocktranslate %}Consulta de {{ date }} às {{ time }}{% endblocktranslate %}{% if step == "review" %}. {% translate "Depois de enviadas, as respostas não mudam." %}{% endif %}</p>{% endif %}
 {% include "med_intake/_answer_steps.html" %}
+{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}
 {% endblock %}

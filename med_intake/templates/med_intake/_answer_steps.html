@@ -24,4 +24,3 @@ way on is the first button of each form (Enter goes on) and the CSS draws it at 
 <dl class="mt-1">{% for label, text in part.rows %}<div class="py-2"><dt class="text-xs/5 text-body-subtle">{{ label }}</dt><dd class="intake-answer text-sm/6 text-heading">{{ text }}</dd></div>{% endfor %}</dl></section>{% endfor %}
 <form method="post">{% csrf_token %}{% if not portal %}<input type="hidden" name="birth_date" value="{{ birth_date }}">{% endif %}<input type="hidden" name="step" value="submit"><div class="intake-actions"><button type="submit" class="btn btn-primary">{% translate "Enviar respostas" %}</button></div></form>
 {% endif %}
-{% include "med_intake/_clinic_contact.html" %}

@@ -480,7 +480,12 @@ def register_all() -> None:
     )
     register_setup_step(
         SetupStep(
-            "med_online_payments.account", gettext("Pagamento online"), "med_online_payments:setup", setup_done, 47
+            "med_online_payments.account",
+            gettext("Pagamento online"),
+            "med_online_payments:setup",
+            setup_done,
+            47,
+            description=gettext_lazy("O paciente paga por Pix ou cartão, pelo link ou no portal, e o caixa registra."),
         )
     )
     register_status(

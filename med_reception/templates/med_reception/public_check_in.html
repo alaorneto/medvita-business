@@ -10,5 +10,5 @@
 <p class="mt-4 text-body"{% if refused %} role="alert"{% endif %}>{% blocktranslate with day=day|date:"d/m/Y" %}Sua consulta é em {{ day }}, às {{ time }}. Abra esta página de novo no dia, quando chegar à clínica.{% endblocktranslate %}</p>
 {% else %}<h1>{% translate "Fale com a recepção" %}</h1>
 <p class="mt-4 text-body"{% if refused %} role="alert"{% endif %}>{% translate "Não foi possível registrar a sua chegada por aqui. A recepção resolve para você." %}</p>{% endif %}
-{% include "med_reception/_clinic_contact.html" %}
+{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}
 {% endblock %}

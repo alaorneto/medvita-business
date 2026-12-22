@@ -74,3 +74,4 @@ A app ainda não publica eventos. A página de verificação (#98) chega num pr�
 
 - 0.1.0: primeira versão (epic #93).
 - 0.4.0: `sign_digests(algorithm="sha1")` e `tls_identity` para o A1, usados pela NFS-e (epic #9).
+- 0.6.0: sem mudança no contrato; a página do A1 vai para Configuração › Prontuário (#230).

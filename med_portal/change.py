@@ -56,6 +56,17 @@ def _appointment(link: PortalLink, value: str) -> Any:
     return next((row for row in rows if row.sysid == pk and row.status in CHANGEABLE), None)
 
 
+def clinics_of(notice: Any) -> tuple[Any, ...]:
+    """The clinic at the foot of the page: the practice of the appointment when there are several, or all of them."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    found = SchedulingService().clinic_contacts(actor=None)
+    if notice is None or len(found) < 2:
+        return found
+    wanted = tuple(" ".join(text.split()) for text in (notice.clinic_name, notice.clinic_address, notice.clinic_phone))
+    return tuple(item for item in found if (item.name, item.address, item.phone) == wanted)[:1] or found
+
+
 def _published(appointment: Any) -> bool:
     """Whether the clinic lets the patient choose another time: the schedule and the kind still published."""
     from applications.med_scheduling.service_api import SchedulingService
@@ -82,7 +93,7 @@ def change(visit: PublicLinkVisit) -> PublicLinkPage:
     asked = visit.form if visit.method == "POST" else visit.query
     appointment = _appointment(link, asked.get("consulta", "")) if link is not None else None
     if appointment is None:
-        return _page({**base, "closed": GONE}, status=404)
+        return _page({**base, "closed": GONE, "clinics": clinics_of(None)}, status=404)
     notice = SchedulingService().appointment_notice(actor=None, appointment_id=appointment.sysid)
     zone = ZoneInfo(notice.timezone)
     context = {
@@ -90,7 +101,7 @@ def change(visit: PublicLinkVisit) -> PublicLinkPage:
         "appointment_id": appointment.sysid,
         "starts_at": appointment.starts_at.isoformat(),
         "moment": timetable.with_whom(timetable.when(appointment.starts_at, zone), notice.professional_name),
-        "clinic_phone": notice.clinic_phone,
+        "clinics": clinics_of(notice),
         "can_move": _published(appointment),
     }
     # The time the page showed: an answer to another time is never taken.
