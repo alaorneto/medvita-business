@@ -15,6 +15,7 @@ urlpatterns = [
     path("favorites/", views.favorite_list, name="favorites"),
     path("renewals/", views.renewals, name="renewals"),
     path("renewals/<uuid:request_id>/refuse/", views.renewal_refuse, name="renewal_refuse"),
+    path("documents/<uuid:document_id>/", views.document_editor, name="document_editor"),
     path("<uuid:prescription_id>/", views.edit, name="edit"),
     path("<uuid:prescription_id>/issue/", views.issue, name="issue"),
     path("<uuid:prescription_id>/share/", views.share, name="share"),

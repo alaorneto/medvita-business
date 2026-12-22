@@ -81,7 +81,8 @@ def draft_rows(*, request: Any, actor: Any, organization_id: Any) -> dict[str, A
     try:
         if not prescribes(actor=actor, organization_id=organization_id):
             return None
-        rows = PrescriptionService().own_drafts(actor=actor)
+        # One already reviewed has its draft document among the documents of the same page, leading here too.
+        rows = tuple(row for row in PrescriptionService().own_drafts(actor=actor) if row.document_id is None)
     except (NotFound, Forbidden):
         return None
     return {"rows": rows} if rows else None
@@ -378,6 +379,8 @@ def register_all() -> None:
                 "Receita da Prescrição: os itens são escritos na receita estruturada, que também emite a receita "
                 "de controle especial em duas vias."
             ),
+            # Only these pages know the rules of the controlled lists: no common page writes the kind.
+            editor="med_prescription:document_editor",
         )
     )
     register_status(

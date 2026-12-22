@@ -233,6 +233,8 @@ class DraftInfo:
     patient_name: str
     item_count: int
     updated_at: datetime
+    # Its draft document in the chart, made at the review or by a replacement: the Prontuário lists that one itself.
+    document_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -377,6 +379,16 @@ def _own_draft(actor: Any, prescription_id: Any, expected_revision: Any) -> tupl
     if row.revision != revision:
         raise Conflict("stale_revision", gettext("A receita mudou desde que a página abriu."))
     return row, chart
+
+
+def _replacement_id(actor: Any, pad: PrescriptionPad, document_id: UUID) -> UUID:
+    """The one replacement the actor writes of an issued document: asking twice goes on with the same draft."""
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"med-prescription:replacement:{pad.pk}:{actor.pk}:{document_id}")
+
+
+def _replaced(actor: Any, document_id: UUID | None) -> str:
+    """The code of the issued document that took the place of this one; empty while it stands."""
+    return _records().document_header(actor=actor, document_id=document_id).replaced_by_code if document_id else ""
 
 
 def _favorite_info(row: PrescriptionFavorite) -> FavoriteInfo:
@@ -1046,10 +1058,85 @@ class PrescriptionService(ServiceAPI):
                 names.get(row.patient_id, ""),
                 len(row.items or ()),
                 row.updated_at,
+                row.document_id,
             )
             for row in rows
             if row.patient_id in charted
         )
+
+    @service_method(read_only=True, since="0.6.0")
+    def draft_for_document(self, *, actor: Any, document_id: UUID) -> PrescriptionHeader | None:
+        """The actor's own draft that writes a clinical document of the chart, for the editor of the kind (#230).
+
+        De um documento em rascunho, a receita que o escreve; de um emitido, a substituição que o ator
+        já começou. ``None`` sem nenhuma: o rascunho foi escrito no editor comum, ou nada foi começado.
+        Autorização: leitura do receituário e do arquivo do prontuário; só o rascunho do próprio ator.
+        Erros: NotFound para receituário ou documento ilegível, ou de outra organização.
+        Efeitos: nenhum (sem itens, nada vai para a trilha).
+        """
+        from django.db.models import Q
+
+        pad = _pad(actor)
+        document = _records().document_header(actor=actor, document_id=as_uuid(document_id, field="document_id"))
+        row = Prescription.objects.filter(
+            Q(document_id=document.sysid) | Q(pk=_replacement_id(actor, pad, document.sysid)),
+            pad=pad,
+            author=actor.pk,
+            status=Prescription.Status.DRAFT,
+        ).first()
+        return None if row is None else _header(row)
+
+    @service_method(read_only=False, since="0.6.0")
+    def replace_prescription(self, *, actor: Any, document_id: UUID) -> PrescriptionInfo:
+        """Start the draft that replaces an issued prescription document, with the same items (#230).
+
+        A receita emitida não muda: a nova passa por revisão e emissão, com os mesmos avisos e regras,
+        e só então o documento antigo consta como substituído. Um documento emitido pelo editor comum
+        não tem itens: a substituição começa em branco.
+        Autorização: alteração no receituário e no arquivo do prontuário, e o que o Prontuário pede para
+        substituir (``DocumentInfo.can_replace``): ser o autor ou gerir o acesso do arquivo.
+        Erros: NotFound para documento ilegível, de outra organização ou de outro tipo; Forbidden para
+        quem não prescreve ou não pode substituir; Conflict("not_issued") para rascunho;
+        Conflict("already_replaced") quando outro documento já o substituiu.
+        Efeitos: cria a receita e o rascunho do documento, que cita o substituído. Pedir de novo devolve o
+        mesmo rascunho.
+        """
+        pad = _pad(actor, write=True)
+        original = _records().document(actor=actor, document_id=as_uuid(document_id, field="document_id"))
+        header = original.header
+        if header.kind != DOCUMENT_KIND:
+            raise NotFound()
+        if not header.issued:
+            raise Conflict("not_issued", gettext("Só um documento emitido é substituído."))
+        if header.replaced_by_code:
+            raise Conflict("already_replaced", gettext("Este documento já foi substituído por outro."))
+        if not original.can_replace:
+            raise Forbidden(gettext("Só o autor ou quem gere o arquivo substitui o documento."))
+        chart = _records().chart(actor=actor, chart_id=header.chart_id)
+        sysid = _replacement_id(actor, pad, header.sysid)
+        row = Prescription.objects.filter(pk=sysid).first()
+        if row is None:
+            source = Prescription.objects.filter(
+                pad=pad, document_id=header.sysid, status=Prescription.Status.ISSUED
+            ).first()
+            draft = _records().replace_document(
+                actor=actor, document_id=header.sysid, idempotency_key=f"med_prescription:{sysid}"
+            )
+            row = Prescription(
+                sysid=sysid,
+                organization_id=pad.organization_id,
+                pad=pad,
+                chart_id=header.chart_id,
+                patient_id=header.patient_id,
+                author=actor.pk,
+                encounter_id=header.encounter_id,
+                document_id=draft.header.sysid,
+                items=[dict(item) for item in source.items or ()] if source else [],
+                kind=source.kind if source else Prescription.Kind.COMMON,
+                justification=source.justification if source else "",
+            )
+            row.save()
+        return _info(actor, pad, row, chart)
 
     @service_method(read_only=True, since="0.1.0")
     def prescription(self, *, actor: Any, prescription_id: UUID) -> PrescriptionInfo:
@@ -1165,9 +1252,10 @@ class PrescriptionService(ServiceAPI):
         Erros: os de ``review_prescription``; Conflict("limit_unconfirmed") com item de limite de adendo
         sem ``limits_confirmed``; Conflict("allergy") quando o texto cita uma alergia ativa que não está
         em ``confirmed_allergy_ids`` (o detalhe leva só os ``sysid``); Conflict("professional_required")
-        sem ficha de profissional com conselho.
+        sem ficha de profissional com conselho; Conflict("already_replaced") quando outro documento já
+        substituiu o que esta receita substitui.
         Efeitos: emite o documento, publica o ``document_issued`` do Prontuário e marca a receita
-        emitida, com o tipo.
+        emitida, com o tipo. O link que levava a receita substituída ao paciente é revogado (0.6.0).
         """
         row, _ = _own_draft(actor, prescription_id, expected_revision)
         controls = _controls(row.items or [])
@@ -1179,6 +1267,9 @@ class PrescriptionService(ServiceAPI):
                 gettext("Confirme que cada item com limite de adendo está dentro dele para emitir."),
             )
         document = _sync_document(actor, row, kind, address)
+        replaces = document.header.replaces_id
+        if _replaced(actor, replaces):
+            raise Conflict("already_replaced", gettext("Este documento já foi substituído por outro."))
         issued = _records().issue_document(
             actor=actor,
             document_id=document.header.sysid,
@@ -1190,6 +1281,10 @@ class PrescriptionService(ServiceAPI):
         row.kind = kind
         row.issued_at = issued.header.issued_at
         row.save(update_fields={"status", "kind", "issued_at"})
+        if replaces is not None:
+            # The patient must not go on reaching the prescription this one corrects.
+            for old in Prescription.objects.filter(pad_id=row.pad_id, document_id=replaces, link_id__isnull=False):
+                self.revoke_link(actor=actor, prescription_id=old.pk)
         pad, row, chart = _row(actor, row.pk)
         return _info(actor, pad, row, chart)
 
@@ -1224,6 +1319,7 @@ class PrescriptionService(ServiceAPI):
         diagnóstico. Sem envio, o link aparece uma vez, para quem prescreve entregá-lo.
         Autorização: alteração no receituário e leitura do arquivo do prontuário e do cadastro.
         Erros: NotFound; Forbidden para quem não prescreve; Conflict("not_issued") para rascunho;
+        Conflict("already_replaced") para a receita que outra substituiu (0.6.0);
         Conflict("pdf_pending") sem PDF disponível (o PDF é pedido ao núcleo);
         Conflict("link_unavailable") sem endereço público da organização.
         Efeitos: grava o link, anexa o PDF, revoga o link anterior, pede o aviso ao Medvita Core e
@@ -1240,6 +1336,8 @@ class PrescriptionService(ServiceAPI):
             raise Forbidden(gettext("Você não prescreve nesta organização."))
         if row.status != Prescription.Status.ISSUED or row.document_id is None:
             raise Conflict("not_issued")
+        if _replaced(actor, row.document_id):
+            raise Conflict("already_replaced", gettext("Este documento já foi substituído por outro."))
         pdf_id, signed = _patient_pdf(actor, row)
         links = PublicLinkService()
         now = timezone.now()

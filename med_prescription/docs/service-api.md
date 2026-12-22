@@ -13,6 +13,8 @@
 | `catalog_version(*, actor) -> str` | O mês dos arquivos da Anvisa do catálogo carregado |
 | `start_prescription(*, actor, chart_id, encounter_id=None, idempotency_key) -> PrescriptionInfo` | Começa a receita do prontuário; `encounter_id` (0.6.0) a liga a um atendimento do mesmo prontuário; o de outro é `InvalidInput` |
 | `own_drafts(*, actor, limit=50) -> tuple[DraftInfo, ...]` | As receitas em rascunho do ator com algum medicamento, nos prontuários que ele lê, da mais recente à mais antiga (0.6.0, #230) |
+| `draft_for_document(*, actor, document_id) -> PrescriptionHeader \| None` | O rascunho do ator que escreve um documento do prontuário: a receita do documento em rascunho, ou a substituição já começada do emitido. `None` quando nenhuma o escreve (0.6.0, #230) |
+| `replace_prescription(*, actor, document_id) -> PrescriptionInfo` | Começa a receita que substitui um documento emitido, com os mesmos itens, para quem `DocumentInfo.can_replace` deixa; pedir de novo devolve o mesmo rascunho (0.6.0, #230) |
 | `prescriptions(*, actor, chart_id) -> tuple[PrescriptionHeader, ...]` | As receitas emitidas do prontuário e os rascunhos do ator |
 | `prescription(*, actor, prescription_id) -> PrescriptionInfo` | Uma receita com os itens; a leitura vai para a trilha |
 | `update_prescription(*, actor, prescription_id, items, expected_revision, kind=None, justification=None) -> PrescriptionInfo` | Troca os itens do rascunho e, quando dados, o tipo escolhido (`common` ou `special`) e a justificativa do art. 60 da Portaria 344 |
@@ -43,7 +45,7 @@
 | `MedicationOption` | `sysid`, `product`, `active_ingredient`, `category`, `therapeutic_class`, `forms`, `restriction`, `hospital_only` |
 | `PrescriptionItem` | `medication`, `product_ref`, `presentation`, `quantity`, `route`, `dosage` |
 | `PrescriptionHeader` | `sysid`, `chart_id`, `status`, `kind` (o escolhido no rascunho; o emitido depois), `author_id`, `item_count`, `document_id`, `issued_at`, `created_at`, `encounter_id` e `sent_at` (0.6.0, com padrão) |
-| `DraftInfo` | `sysid`, `chart_id`, `patient_id`, `patient_name`, `item_count`, `updated_at` (0.6.0): quantos medicamentos, nunca quais |
+| `DraftInfo` | `sysid`, `chart_id`, `patient_id`, `patient_name`, `item_count`, `updated_at`, `document_id` (0.6.0): quantos medicamentos, nunca quais |
 | `PrescriptionInfo` | `header`, `patient_id`, `items`, `writable`, `revision`, `kind` (o tipo com que sai), `controls`, `justification`, `duplicates` (só no rascunho de quem o altera), `sharing` (só na receita emitida com link) |
 | `SharingInfo` | `active`, `expires_at`, `sent_at`, `channel` (`email`, ou vazio quando o link foi entregue na página) |
 | `FavoriteInfo` | `sysid`, `name`, `items`, `revision` (#134) |
@@ -57,14 +59,14 @@
 
 ## Erros
 
-`NotFound` para receituário, receita ou prontuário ilegível (e para o rascunho de outra pessoa); `Forbidden` para quem não prescreve, não escreve no prontuário ou não é o autor; `InvalidInput` com os campos `items.<n>.<campo>` ou `items` (receita sem item); `Conflict` com `issued`, `stale_revision`, `allergy`, `professional_required`, `already_set_up`, `not_issued`, `pdf_pending` e `link_unavailable` (#104), `renewal_decided` (#131), e, na receita de controle especial (#101), `notification_required`, `proscribed`, `address_required` e `limit_unconfirmed`. As mensagens citam o número do item, nunca a substância. `InvalidInput` também traz `items` (receita longa demais), `items.<n>.quantity` (quantidade sem extenso), `justification` (mais de três substâncias da C1 sem ela, ou mais de 500 caracteres) e `kind`.
+`NotFound` para receituário, receita ou prontuário ilegível (e para o rascunho de outra pessoa); `Forbidden` para quem não prescreve, não escreve no prontuário ou não é o autor; `InvalidInput` com os campos `items.<n>.<campo>` ou `items` (receita sem item); `Conflict` com `issued`, `stale_revision`, `allergy`, `professional_required`, `already_set_up`, `not_issued`, `pdf_pending` e `link_unavailable` (#104), `renewal_decided` (#131), `already_replaced` (0.6.0: substituir, emitir no lugar ou enviar a receita que outro documento já substituiu), e, na receita de controle especial (#101), `notification_required`, `proscribed`, `address_required` e `limit_unconfirmed`. As mensagens citam o número do item, nunca a substância. `InvalidInput` também traz `items` (receita longa demais), `items.<n>.quantity` (quantidade sem extenso), `justification` (mais de três substâncias da C1 sem ela, ou mais de 500 caracteres) e `kind`.
 
 ## Pontos de extensão usados
 
-- **Registries de `med_records`:** `register_document_kind("med_prescription.prescription")`.
+- **Registries de `med_records`:** `register_document_kind("med_prescription.prescription")`, com o editor próprio `med_prescription:document_editor` (alaorneto/medvita-core#477): as páginas comuns do Prontuário não escrevem, emitem nem substituem a receita, e levam a ele.
 - **Registries de `med_patients`:** `register_setup_step("med_prescription.pad", order 75)`.
 - **Encaixes:** `med_records.chart_overview` (`med_prescription.prescriptions`), `med_records.document_panels` (`med_prescription.document`, #104) e, desde a 0.6.0 (#230), `med_records.chart_actions` (`med_prescription.new`), `med_records.encounter_draft_panels` (`med_prescription.encounter`), `med_records.sign_review` (`med_prescription.sign_review`), `med_records.drafts` (`med_prescription.drafts`), `med_records.work_tabs` (`med_prescription.renewals_tab`), `med_records.template_tabs` (`med_prescription.favorites_tab`) e `med_patients.home_to_finish` (`med_prescription.home_renewals`).
-- **Serviços do Prontuário:** `chart`, `medications`, `allergies`, `draft_document`, `update_document`, `document`, `document_allergy_alerts`, `issue_document`, `document_pdfs`, `issue_document_pdf` e `record_read`.
+- **Serviços do Prontuário:** `chart`, `medications`, `allergies`, `draft_document`, `update_document`, `replace_document`, `document`, `document_header`, `document_allergy_alerts`, `issue_document`, `document_pdfs`, `issue_document_pdf` e `record_read`.
 - **Pacientes:** `contact_for` com `med_patients.contact` e `clinic_timezone` (#104).
 - **Núcleo (#104):** `PublicLinkService` (`issue`, `attach_document`, `revoke`) e `register_public_link("med_prescription.download")`; `DocumentService().get` para achar o PDF derivado (assinado); `MailService().send`.
 
@@ -77,4 +79,4 @@ A app não oferece registries.
 
 - 0.1.0: primeira versão (epic #99).
 - 0.4.0: a renovação pelo portal do paciente (#131): `portal_renewables`, `request_renewal`, `renewal_requests`, `approve_renewal`, `refuse_renewal`, `RenewableInfo` e `RenewalInfo`, e o evento `med_prescription.renewal_requested`.
-- 0.6.0: o cartão "Renovar receita" na página inicial do portal (#227). Prescrever de dentro do atendimento (#230): `start_prescription(encounter_id=)`, `own_drafts` (`DraftInfo`), `renewal_request`, `pending_renewals`, e, com padrão, `encounter_id` e `sent_at` em `PrescriptionHeader` e `source_issued_at` em `RenewalInfo`. "Renovações de receita" sai do menu e vira aba do Prontuário.
+- 0.6.0: o cartão "Renovar receita" na página inicial do portal (#227). Prescrever de dentro do atendimento (#230): `start_prescription(encounter_id=)`, `own_drafts` (`DraftInfo`), `renewal_request`, `pending_renewals`, e, com padrão, `encounter_id` e `sent_at` em `PrescriptionHeader` e `source_issued_at` em `RenewalInfo`. O editor próprio do documento "Receita" (alaorneto/medvita-core#477): `draft_for_document` e `replace_prescription`; emitir a substituta revoga o link da substituída, que não é mais enviada (`already_replaced`). "Renovações de receita" sai do menu e vira aba do Prontuário.
