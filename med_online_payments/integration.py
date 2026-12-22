@@ -178,6 +178,7 @@ def register_jobs() -> None:
     for event, name in (
         ("med_finance.charge_paid", "dunning_on_paid"),
         ("med_finance.charge_cancelled", "dunning_on_cancelled"),
+        ("med_finance.charge_written_off", "dunning_on_written_off"),
     ):
         register_consumer(event, f"{APP_LABEL}.{name}", dunning.on_charge_closed, owner_app=APP_LABEL)
     register_consumer(

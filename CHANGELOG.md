@@ -2,6 +2,24 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.5.0](https://github.com/alaorneto/medvita-business/compare/v0.4.0...v0.5.0) — 2026-12-22
+
+### ⚠ Mudanças incompatíveis
+
+- **insurance:** aceitar a glosa e baixar o saldo da conta da guia (PR [#255](https://github.com/alaorneto/medvita-business/pull/255)) — BREAKING CHANGE em 57b6dfe: the apps need Medvita Core 0.31.x; both go up in the; `!` em título do PR: aceitar a glosa e baixar o saldo da conta da guia; label `breaking-change`; Aceite da glosa nos Convênios; a suíte passa a exigir Medvita Core 0.31.x, e os dois sobem no mesmo plano
+
+### Funcionalidades
+
+- Pedir autorização prévia à operadora pelo webservice TISS ([#241](https://github.com/alaorneto/medvita-business/issues/241)) — PR [#253](https://github.com/alaorneto/medvita-business/pull/253)
+
+### Melhorias
+
+- Aceitar a glosa e baixar o saldo da conta da guia ([#254](https://github.com/alaorneto/medvita-business/issues/254)) — PR [#255](https://github.com/alaorneto/medvita-business/pull/255)
+
+### Manutenção
+
+- Dar folga de memória ao PostgreSQL dos testes no CI ([#252](https://github.com/alaorneto/medvita-business/issues/252)) — PR [#253](https://github.com/alaorneto/medvita-business/pull/253)
+
 ## [0.4.0](https://github.com/alaorneto/medvita-business/compare/v0.3.0...v0.4.0) — 2026-12-22
 
 ### ⚠ Mudanças incompatíveis

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -41,8 +41,10 @@ from skeleton.service_api import (
 
 from . import services
 from .models import (
+    Authorization,
     Batch,
     BatchGuide,
+    ClinicalIndication,
     EligibilityCheck,
     Gloss,
     Guide,
@@ -232,6 +234,10 @@ class GuideInfo:
     glossed_amount: int = 0
     analysed_on: date | None = None
     received_amount: int = 0
+    authorization_code: str = field(default="", repr=False)
+    authorized_on: date | None = None
+    authorization_valid_until: date | None = None
+    operator_guide_number: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,6 +361,8 @@ class WebserviceInfo:
     has_password: bool
     is_active: bool
     revision: int
+    authorization_url: str = ""
+    authorization_status_url: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -391,9 +399,60 @@ class EligibilityPanel:
 
 
 @dataclass(frozen=True, slots=True)
+class AuthorizationInfo:
+    """The prior authorization of an appointment's procedure (#241): never the clinical indication.
+
+    ``has_indication`` only says that the professional sent one. ``waiting`` is true while the last
+    call to the operator (the request or its situation) has no answer yet;
+    ``authorization_code`` is the ``senha`` of an approval.
+    """
+
+    sysid: UUID
+    appointment_id: UUID
+    operator_id: UUID
+    status: str
+    reason: str
+    reason_label: str
+    procedure_code: str
+    procedure_term: str
+    guide_number: str
+    operator_guide_number: str
+    authorization_code: str
+    authorized_on: date | None
+    valid_until: date | None
+    has_indication: bool
+    waiting: bool
+    asked_at: datetime
+    answered_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorizationPanel:
+    """The prior authorization as the panel of the appointment shows it to the actor.
+
+    ``blocked`` says why it cannot be asked (``not_insurance``, ``no_card``, ``no_operator``,
+    ``no_webservice``, ``no_procedure``, ``no_billing_data``, ``guide_issued``, ``already_open``), empty when it can.
+    ``writes_indication`` is true only for the professional of the appointment; ``indication`` is what
+    that professional sent, and empty for anyone else.
+    """
+
+    organization_id: UUID
+    operator_name: str
+    blocked: str
+    latest: AuthorizationInfo | None
+    can_refresh: bool
+    writes_indication: bool
+    indication: str = field(default="", repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class ReceiptLine:
     """A guide of a statement to receive: what the statement released, what was received, the charge's
-    balance and the amount proposed (``min(max(released - received, 0), balance)``), in centavos."""
+    balance and the amount proposed (``min(max(released - received, 0), balance)``), in centavos.
+
+    ``acceptable`` is what is left to accept of the guide's glosa (#254): what its latest statement glossed
+    less what the Finance already wrote off, up to the balance. ``charge_revision`` is the CAS of ``accept_gloss``.
+    """
 
     guide: GuideInfo
     released: int
@@ -401,6 +460,10 @@ class ReceiptLine:
     balance: int
     proposed: int
     done: bool
+    glossed: int = 0
+    written_off: int = 0
+    acceptable: int = 0
+    charge_revision: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -590,6 +653,10 @@ def guide_info(row: Guide, operators: dict[UUID, str] | None = None) -> GuideInf
         row.glossed_amount,
         row.analysed_on,
         row.received_amount,
+        row.authorization_code,
+        row.authorized_on,
+        row.authorization_valid_until,
+        row.operator_guide_number,
     )
 
 
@@ -749,6 +816,7 @@ def complete_guide(
             terms=_term_views({row.procedure_code}),
         )
         row.tried_at = timezone.now()
+        approval = _open_authorization(row, result) if not isinstance(result, str) else None
         if not isinstance(result, str):
             try:
                 with transaction.atomic():
@@ -766,7 +834,9 @@ def complete_guide(
             "reason": "",
             "tried_at": row.tried_at,
             "kind": result.kind,
-            "number": row.number or SequenceService().next_number(actor=actor, key=GUIDE_SEQUENCE).formatted,
+            "number": row.number
+            or (approval.guide_number if approval is not None else "")
+            or SequenceService().next_number(actor=actor, key=GUIDE_SEQUENCE).formatted,
             "operator_id": result.operator.sysid,
             "operator_name": result.operator.name[:120],
             "coverage_id": result.coverage_id,
@@ -779,12 +849,67 @@ def complete_guide(
             "charge_id": charge_id,
             "issued_at": timezone.now(),
             "issued_by": actor.pk if actor is not None else None,
+            **(_authorization_values(approval, row.performed_on) if approval is not None else {}),
         }
         for field, value in values.items():
             setattr(row, field, value)
         row.save(update_fields=set(values))
         publish_guide(actor, row, ISSUED_EVENT)
         return "issued"
+
+
+def _open_authorization(row: Guide, result: services.Assembly) -> Authorization | None:
+    """The authorization asked for this visit, of the same operator, card and procedure (#241)."""
+    from .jobs import OPEN
+
+    return Authorization.objects.filter(
+        book_id=row.book_id,
+        appointment_id=row.appointment_id,
+        operator_id=result.operator.sysid,
+        card_number=result.card_number,
+        procedure_code=result.procedure_code,
+        status__in=OPEN,
+    ).first()
+
+
+def _authorization_values(approval: Authorization, performed_on: date) -> dict[str, Any]:
+    """What an approval valid on the day of the visit writes on the guide; nothing otherwise."""
+    if approval.status != Authorization.Status.APPROVED:
+        return {}
+    if approval.valid_until is not None and approval.valid_until < performed_on:
+        return {}
+    return {
+        "authorization_code": approval.authorization_code,
+        "authorized_on": approval.authorized_on,
+        "authorization_valid_until": approval.valid_until,
+        "operator_guide_number": approval.operator_guide_number,
+    }
+
+
+def apply_authorization(approval: Authorization) -> None:
+    """Write an approval that came after the guide was issued on that guide (#241).
+
+    Never on a guide that has been in a batch, even a cancelled one: a batch's file is rebuilt from
+    its guides and must match what was closed (ADR 7).
+    """
+    row = (
+        Guide.objects.select_for_update()
+        .filter(
+            appointment_id=approval.appointment_id,
+            status=Guide.Status.ISSUED,
+            operator_id=approval.operator_id,
+            card_number=approval.card_number,
+            procedure_code=approval.procedure_code,
+        )
+        .first()
+    )
+    if row is None or BatchGuide.objects.filter(guide=row).exists():
+        return
+    values = _authorization_values(approval, row.performed_on)
+    if values:
+        for name, value in values.items():
+            setattr(row, name, value)
+        row.save(update_fields=set(values))
 
 
 def _clinic_zone() -> Any:
@@ -843,6 +968,10 @@ def _batch_data(batch: Batch, links: list[BatchGuide], guides: list[Guide]) -> A
                 council_number=row.council_number,
                 council_uf=ufs.get(row.council_state, ""),
                 cbos=link.cbos,
+                operator_guide_number=row.operator_guide_number,
+                authorized_on=row.authorized_on,
+                authorization_code=row.authorization_code,
+                authorization_valid_until=row.authorization_valid_until,
             )
             for link, row in zip(links, guides, strict=True)
         ),
@@ -2027,9 +2156,21 @@ class InsuranceService(ServiceAPI):
             guide = link.guide
             charge = charges.get(guide.charge_id)
             balance = charge.balance if charge is not None else 0
+            written_off = charge.written_off_total if charge is not None else 0
             proposed = 0 if link.pk in done else min(max(link.released - guide.received_amount, 0), balance)
             lines.append(
-                ReceiptLine(guide_info(guide), link.released, guide.received_amount, balance, proposed, link.pk in done)
+                ReceiptLine(
+                    guide_info(guide),
+                    link.released,
+                    guide.received_amount,
+                    balance,
+                    proposed,
+                    link.pk in done,
+                    guide.glossed_amount,
+                    written_off,
+                    services.acceptable_gloss(guide.glossed_amount, written_off, balance),
+                    charge.revision if charge is not None else 0,
+                )
             )
         return tuple(lines)
 
@@ -2131,6 +2272,52 @@ class InsuranceService(ServiceAPI):
             total += amount
         return ReceiptResult(len(wanted), len(amounts) - len(wanted), total)
 
+    @service_method(read_only=False, since="0.5.0")
+    def accept_gloss(
+        self, *, actor: Any, statement_id: UUID, guide_id: UUID, amount: int, expected_revision: int
+    ) -> ReceiptLine:
+        """Accept the glosa of a guide, or ``amount`` of it: the Finance writes it off the guide's charge (#254).
+
+        The clinic will not receive it, so it leaves the open charges and is never counted as received.
+        The Finance keeps who wrote it off and the reason (the statement's number, nothing of the
+        patient); nothing is copied here, and undoing it is the reversal in the charge's page.
+        Autorização: alteração no livro; alteração no caixa da conta.
+        Erros: NotFound (demonstrativo ou guia fora dele); Forbidden; InvalidInput (``amount``: valor
+        inválido, ou acima da glosa ainda não baixada ou do saldo); Conflict("stale_revision") com a
+        revisão da conta (``charge_revision``); Conflict("write_offs_not_enabled") sem a conta de baixas
+        no caixa.
+        Efeitos: registra a baixa no Financeiro (``write_off_charge``).
+        """
+        from applications.med_finance.service_api import FinanceService
+
+        _book(actor, write=True)
+        row = _row(actor, Statement, statement_id, "statement_id", write=True, lock=True)
+        lines = {line.guide.sysid: line for line in self.receipt_lines(actor=actor, statement_id=row.pk)}
+        line = lines.get(as_uuid(guide_id, field="guide_id"))
+        if line is None:
+            raise NotFound()
+        if line.guide.charge_id is None or line.charge_revision != expected_revision:
+            raise Conflict("stale_revision")
+        if type(amount) is not int or not 1 <= amount <= line.acceptable:
+            raise InvalidInput(
+                {
+                    "amount": [
+                        gettext("Guia %(number)s: informe até o valor da glosa ainda não baixado.")
+                        % {"number": line.guide.number}
+                    ]
+                }
+            )
+        FinanceService().write_off_charge(
+            actor=actor,
+            charge_id=line.guide.charge_id,
+            amount=amount,
+            reason=gettext("Glosa aceita, demonstrativo %(number)s") % {"number": row.number},
+            expected_revision=expected_revision,
+            idempotency_key=f"insurance-gloss-{line.guide.sysid}-{expected_revision}",
+        )
+        lines = {item.guide.sysid: item for item in self.receipt_lines(actor=actor, statement_id=row.pk)}
+        return lines[line.guide.sysid]
+
     @service_method(read_only=True, since="0.4.0")
     def reconciliation(
         self, *, actor: Any, start: date, end: date, operator_id: UUID | None = None
@@ -2139,7 +2326,7 @@ class InsuranceService(ServiceAPI):
 
         Each total adds up the guides: billed is the guide's amount, received what this app registered
         in the Finance (less reversals), glossed what the latest statement glossed, and pending
-        ``max(billed - received - glossed, 0)`` per guide. The glossed part stays open in the Finance.
+        ``max(billed - received - glossed, 0)`` per guide. The glossed part stays open in the Finance until ``accept_gloss``.
         Autorização: leitura do livro.
         Erros: NotFound; InvalidInput para período inválido ou acima de 366 dias.
         Efeitos: nenhum.
@@ -2197,37 +2384,34 @@ class InsuranceService(ServiceAPI):
         password: str,
         is_active: bool,
         expected_revision: int | None,
+        authorization_url: str | None = None,
+        authorization_status_url: str | None = None,
     ) -> WebserviceInfo:
-        """Set the address of the eligibility operation, the login and the password of the operator (ADR 6).
+        """Set the addresses of the operations, the login and the password of the operator (ADR 6).
 
-        The address is ``https://`` with a host and no credentials in it. The password is ciphered;
+        An address is ``https://`` with a host and no credentials in it. ``authorization_url`` and
+        ``authorization_status_url`` (#241) are for the operator that offers them: empty, it does not;
+        ``None`` keeps the current. The password is ciphered;
         an empty one keeps the current (it is required the first time). ``expected_revision`` is
         ``None`` to create. The host must also be in the app's manifest, by an issue after the
         operator's homologation: until then the check is refused by the core ("host_not_declared").
         Autorização: alteração no livro.
-        Erros: NotFound; Forbidden; InvalidInput (``eligibility_url``, ``login``, ``password``);
+        Erros: NotFound; Forbidden; InvalidInput (``eligibility_url``, ``authorization_url``,
+        ``authorization_status_url``, ``login``, ``password``);
         Conflict("stale_revision").
         Efeitos: grava o webservice; nada sai em evento.
         """
-        from urllib.parse import urlsplit
-
         book = _book(actor, write=True)
         operator = _row(actor, Operator, operator_id, "operator_id", write=True, lock=True)
-        url = eligibility_url.strip() if isinstance(eligibility_url, str) else ""
-        parts = urlsplit(url) if url else None
-        if (
-            parts is None
-            or len(url) > 300
-            or parts.scheme != "https"
-            or not parts.hostname
-            or "@" in parts.netloc
-            or any(char.isspace() for char in url)
+        addresses = {"eligibility_url": _operator_url(eligibility_url, "eligibility_url")}
+        for name, value in (
+            ("authorization_url", authorization_url),
+            ("authorization_status_url", authorization_status_url),
         ):
-            raise InvalidInput(
-                {"eligibility_url": [gettext("Use o endereço https:// da operadora, sem usuário nem senha.")]}
-            )
-        name = login.strip() if isinstance(login, str) else ""
-        if not 1 <= len(name) <= 20 or not name.isascii() or not name.isprintable():
+            if value is not None:
+                addresses[name] = _operator_url(value, name, required=False)
+        login_name = login.strip() if isinstance(login, str) else ""
+        if not 1 <= len(login_name) <= 20 or not login_name.isascii() or not login_name.isprintable():
             raise InvalidInput({"login": [gettext("Use de 1 a 20 caracteres, sem acento.")]})
         if not isinstance(password, str) or len(password) > 100:
             raise InvalidInput({"password": [gettext("Use até 100 caracteres.")]})
@@ -2242,7 +2426,9 @@ class InsuranceService(ServiceAPI):
             row = OperatorWebservice(organization_id=book.organization_id, operator=operator)
         else:
             _check_revision(row, expected_revision)
-        row.eligibility_url, row.login, row.is_active = url, name, is_active
+        for field_name, address in addresses.items():
+            setattr(row, field_name, address)
+        row.login, row.is_active = login_name, is_active
         if password:
             row.password = password
         row.save()
@@ -2310,6 +2496,136 @@ class InsuranceService(ServiceAPI):
             idempotency_key=f"insurance-eligibility:{appointment.sysid}:{key}",
         )
 
+    # ---------------------------------------------------------------- the prior authorization (#241)
+
+    @service_method(read_only=True, since="0.5.0")
+    def appointment_authorization(self, *, actor: Any, appointment_id: UUID) -> AuthorizationPanel:
+        """The prior authorization of the appointment's procedure, and what the actor can do about it.
+
+        The professional of the appointment gets it without reading the book: only the operator's name
+        and the situation of this appointment. The clinical indication comes only to who wrote it.
+        Autorização: leitura da consulta e do paciente, e do livro ou ser o profissional da consulta.
+        Erros: NotFound para consulta ilegível ou quem não é nem um nem outro.
+        Efeitos: nenhum.
+        """
+        from .jobs import WAITING, is_stale
+
+        target = _authorization_target(actor, appointment_id)
+        latest = target.latest
+        info = _authorization_info(latest) if latest is not None else None
+        text = ""
+        if latest is not None and latest.indication_id is not None:
+            text = (
+                _queryset(ClinicalIndication, actor).filter(pk=latest.indication_id).values_list("text", flat=True)
+            ).first() or ""
+        return AuthorizationPanel(
+            target.book.organization_id,
+            target.operator.name if target.operator is not None else "",
+            target.blocked,
+            info,
+            latest is not None
+            and latest.status in WAITING
+            and (not info.waiting or is_stale(latest))
+            and _webservice_url(latest.operator_id, "authorization_status_url") != "",
+            target.is_professional,
+            text,
+        )
+
+    @service_method(read_only=False, since="0.5.0")
+    def request_authorization(
+        self, *, actor: Any, appointment_id: UUID, idempotency_key: str, indication: str = ""
+    ) -> None:
+        """Ask the operator to authorize the appointment's procedure, by its webservice (ADR 11).
+
+        The reception asks without any clinical data. ``indication`` (up to 500 characters) is health
+        data that goes to the operator: only the professional of the appointment gives it, and it is
+        kept in a record only that person reads. The request is recorded and sent in system jobs of
+        the core; the same key asks once, and an appointment has one open authorization.
+        Autorização: leitura da consulta e do paciente, e do livro ou ser o profissional da consulta;
+        com ``indication``, ser o profissional da consulta e ``create`` na tabela da indicação.
+        Erros: NotFound; Forbidden para a indicação de quem não é o profissional; InvalidInput
+        (``indication``, a chave); Conflict("not_insurance", "no_card", "no_operator", "no_webservice",
+        "no_procedure", "no_billing_data", "guide_issued", "already_open").
+        Efeitos: grava a indicação e enfileira o job ``med_insurance.request_authorization``, que grava
+        o pedido e enfileira ``med_insurance.call_authorization``, que chama a operadora (efeito externo).
+        """
+        from skeleton.access.policies import has_table_permission
+        from skeleton.service_api.jobs import JobService
+
+        from .jobs import AUTHORIZATION_JOB
+
+        request = uuid.uuid5(uuid.NAMESPACE_URL, _key(idempotency_key)).hex
+        text = _text(indication, "indication", 500, required=False)
+        target = _authorization_target(actor, appointment_id)
+        if text and not (
+            target.is_professional and has_table_permission(ClinicalIndication, user=actor, action="create")
+        ):
+            raise Forbidden()
+        appointment = target.appointment
+        note_id = _sysid(actor, "indication", f"{appointment.sysid}:{request}") if text else None
+        if target.blocked == "already_open" and target.latest.pk == _authorization_id(
+            target.book, appointment, request
+        ):
+            return  # the same request again
+        if target.blocked:
+            raise Conflict(target.blocked)
+        with transaction.atomic():
+            if note_id is not None and not ClinicalIndication.objects.filter(pk=note_id).exists():
+                ClinicalIndication(
+                    sysid=note_id,
+                    organization_id=target.book.organization_id,
+                    owner_id=actor.pk,
+                    visibility="private",
+                    appointment_id=appointment.sysid,
+                    patient_id=appointment.patient_id,
+                    text=text,
+                ).save()
+            JobService().enqueue(
+                actor=actor,
+                job_type=AUTHORIZATION_JOB,
+                payload=(
+                    ("appointment_id", str(appointment.sysid)),
+                    ("patient_id", str(appointment.patient_id)),
+                    ("coverage_id", str(target.coverage.sysid)),
+                    ("operator_id", str(target.operator.sysid)),
+                    ("procedure_code", target.procedure_code),
+                    ("council_code", target.professional["council_code"]),
+                    ("council_number", target.professional["council_number"]),
+                    ("council_state", target.professional["council_state"]),
+                    ("cbos", target.cbos),
+                    ("indication_id", str(note_id or "")),
+                    ("requested_by", str(actor.pk)),
+                    ("request", request),
+                ),
+                idempotency_key=f"insurance-authorization:{appointment.sysid}:{request}",
+            )
+
+    @service_method(read_only=False, since="0.5.0")
+    def refresh_authorization(self, *, actor: Any, appointment_id: UUID, idempotency_key: str) -> None:
+        """Ask the operator the situation of the appointment's authorization, still to be decided (ADR 11).
+
+        Autorização: a de ``appointment_authorization``.
+        Erros: NotFound; InvalidInput para a chave; Conflict("not_waiting") quando não há autorização a
+        decidir, Conflict("no_webservice") quando a operadora não tem o endereço da situação.
+        Efeitos: enfileira o job ``med_insurance.refresh_authorization``, que chama a operadora (efeito externo).
+        """
+        from skeleton.service_api.jobs import JobService
+
+        from .jobs import REFRESH_JOB, WAITING
+
+        request = uuid.uuid5(uuid.NAMESPACE_URL, _key(idempotency_key)).hex
+        latest = _authorization_target(actor, appointment_id).latest
+        if latest is None or latest.status not in WAITING:
+            raise Conflict("not_waiting")
+        if not _webservice_url(latest.operator_id, "authorization_status_url"):
+            raise Conflict("no_webservice")
+        JobService().enqueue(
+            actor=actor,
+            job_type=REFRESH_JOB,
+            payload=(("authorization_id", str(latest.pk)), ("request", request)),
+            idempotency_key=f"insurance-authorization-refresh:{latest.pk}:{request}",
+        )
+
 
 ELIGIBILITY_REASONS = {
     "unavailable": gettext_lazy("A operadora não respondeu. Tente de novo mais tarde."),
@@ -2320,6 +2636,9 @@ ELIGIBILITY_REASONS = {
     "other_card": gettext_lazy("A resposta da operadora é de outra carteirinha."),
     "no_webservice": gettext_lazy("A operadora está sem webservice configurado."),
     "no_provider": gettext_lazy("Falta o CNPJ da clínica nos dados do faturamento."),
+    "invalid_request": gettext_lazy("O pedido não segue o padrão TISS: confira os dados do faturamento."),
+    "other_guide": gettext_lazy("A resposta da operadora é de outra guia."),
+    "other_operator": gettext_lazy("A resposta não é da operadora desta carteirinha."),
 }
 TISS_FAULTS = {
     "LoginInvalido": gettext_lazy("login ou senha do prestador recusados"),
@@ -2344,7 +2663,7 @@ def _reason_label(status: str, reason: str) -> str:
     codes = reason.removeprefix("refused:").split(",")
     text = "; ".join(str(TISS_FAULTS.get(code) or labels.get(code) or code) for code in codes if code)
     if refused:
-        return gettext("A operadora recusou a consulta: %(reason)s.") % {"reason": text}
+        return gettext("A operadora recusou o pedido: %(reason)s.") % {"reason": text}
     return text
 
 
@@ -2369,8 +2688,42 @@ def _eligibility_info(row: EligibilityCheck) -> EligibilityInfo:
 
 def _webservice_info(row: OperatorWebservice) -> WebserviceInfo:
     return WebserviceInfo(
-        row.pk, row.operator_id, row.eligibility_url, row.login, bool(row.password), row.is_active, row.revision
+        row.pk,
+        row.operator_id,
+        row.eligibility_url,
+        row.login,
+        bool(row.password),
+        row.is_active,
+        row.revision,
+        row.authorization_url,
+        row.authorization_status_url,
     )
+
+
+def _operator_url(value: object, field_name: str, *, required: bool = True) -> str:
+    """An operator's address: ``https://``, a host, no credentials; empty only when not ``required``."""
+    from urllib.parse import urlsplit
+
+    url = value.strip() if isinstance(value, str) else ""
+    if not url and not required and isinstance(value, str):
+        return ""
+    parts = urlsplit(url) if url else None
+    if (
+        parts is None
+        or len(url) > 300
+        or parts.scheme != "https"
+        or not parts.hostname
+        or "@" in parts.netloc
+        or any(char.isspace() for char in url)
+    ):
+        raise InvalidInput({field_name: [gettext("Use o endereço https:// da operadora, sem usuário nem senha.")]})
+    return url
+
+
+def _webservice_url(operator_id: UUID, field_name: str) -> str:
+    """The address of an operation of the operator's active webservice, or empty."""
+    row = OperatorWebservice.objects.filter(operator_id=operator_id, is_active=True).first()
+    return getattr(row, field_name) if row is not None and row.password else ""
 
 
 def _eligibility_target(actor: Any, book: InsuranceBook, appointment_id: object) -> tuple[Any, Any, Any, str]:
@@ -2402,3 +2755,120 @@ def _eligibility_target(actor: Any, book: InsuranceBook, appointment_id: object)
     if service is None or not service.password:
         return appointment, coverage, operator, "no_webservice"
     return appointment, coverage, operator, ""
+
+
+@dataclass(frozen=True, slots=True)
+class _AuthorizationTarget:
+    """An appointment, what its authorization request needs and why it cannot be asked (``blocked``)."""
+
+    book: InsuranceBook
+    appointment: Any
+    is_professional: bool
+    latest: Authorization | None
+    blocked: str
+    coverage: Any = None
+    operator: Operator | None = None
+    procedure_code: str = ""
+    professional: dict[str, str] = field(default_factory=dict)
+    cbos: str = ""
+
+
+def _authorization_id(book: InsuranceBook, appointment: Any, request: str) -> UUID:
+    from .jobs import check_id
+
+    return check_id(book.organization_id, appointment.sysid, f"authorization:{request}")
+
+
+def _is_professional(actor: Any, professional_id: UUID | None) -> bool:
+    """Whether the actor is the professional of the appointment and may hold a clinical indication."""
+    from applications.med_scheduling.service_api import SchedulingService
+    from skeleton.access.policies import has_table_permission
+
+    if professional_id is None or not has_table_permission(ClinicalIndication, user=actor, action="read"):
+        return False
+    mine = SchedulingService().my_professional(actor=actor)
+    return mine is not None and mine.sysid == professional_id
+
+
+def _authorization_target(actor: Any, appointment_id: object) -> _AuthorizationTarget:
+    """What the actor may ask of the operator about the appointment (ADR 11).
+
+    Who does not read the book passes only as the professional of the appointment: the book is then
+    read for this appointment alone, and nothing of it leaves but the operator's name.
+    """
+    from applications.med_scheduling.service_api import SchedulingService
+
+    from .jobs import OPEN, is_stale
+    from .tiss import domains
+
+    appointment = (
+        SchedulingService()
+        .appointment(actor=actor, appointment_id=as_uuid(appointment_id, field="appointment_id"))
+        .appointment
+    )
+    mine = _is_professional(actor, appointment.professional_id)
+    book = InsuranceBook.objects.order_by("created_at").first() if mine else _book(actor)
+    if book is None:
+        raise NotFound()
+    latest = Authorization.objects.filter(book=book, appointment_id=appointment.sysid).first()
+    _appointment, coverage, operator, blocked = _eligibility_target(actor, book, appointment.sysid)
+    del _appointment
+    code = (appointment.billing_code or "").strip()
+    professional: dict[str, str] = {}
+    cbos = ""
+    if not blocked:
+        professional = _professional(actor, appointment.professional_id)
+        cbos = (
+            ProfessionalCode.objects.filter(book=book, professional_id=appointment.professional_id)
+            .values_list("cbos", flat=True)
+            .first()
+            or ""
+        )
+        complete = (
+            book.provider_name
+            and cbos
+            and professional["council_code"]
+            and 1 <= len(professional["council_number"]) <= 15
+            and professional["council_state"] in domains.uf_codes()
+        )
+        if not _webservice_url(operator.pk, "authorization_url"):
+            blocked = "no_webservice"
+        elif latest is not None and latest.status in OPEN and not (latest.status == "queued" and is_stale(latest)):
+            blocked = "already_open"
+        elif Guide.objects.filter(appointment_id=appointment.sysid, status=Guide.Status.ISSUED).exists():
+            blocked = "guide_issued"
+        elif not services.is_tuss_code(code) or not TussProcedure.objects.filter(code=code).exists():
+            blocked = "no_procedure"
+        elif not complete:
+            blocked = "no_billing_data"
+    return _AuthorizationTarget(book, appointment, mine, latest, blocked, coverage, operator, code, professional, cbos)
+
+
+def _authorization_info(row: Authorization) -> AuthorizationInfo:
+    from .jobs import is_stale
+
+    status, reason = row.status, row.reason
+    waiting = row.answered_at is None or row.answered_at < row.asked_at
+    if waiting and is_stale(row):
+        waiting, reason = False, "unavailable"  # the core stopped trying long ago
+        if status == Authorization.Status.QUEUED:
+            status = Authorization.Status.FAILED
+    return AuthorizationInfo(
+        row.pk,
+        row.appointment_id,
+        row.operator_id,
+        status,
+        reason,
+        _reason_label(status, reason),
+        row.procedure_code,
+        row.procedure_term,
+        row.guide_number,
+        row.operator_guide_number,
+        row.authorization_code,
+        row.authorized_on,
+        row.valid_until,
+        row.indication_id is not None,
+        waiting,
+        as_utc(row.asked_at),
+        as_utc(row.answered_at) if row.answered_at else None,
+    )

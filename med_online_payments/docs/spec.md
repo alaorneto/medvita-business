@@ -76,7 +76,7 @@ Só os jobs e o verificador do webhook os leem, em `system_context`. Nenhum apar
 
 1. Um job diário (9h no fuso da clínica) roda como quem salvou a régua e lê as contas em aberto que essa pessoa lê. Cada conta vencida com paciente recebe o passo mais recente que alcançou, se ele e nenhum posterior já foi enviado: nunca dois avisos no mesmo dia nem o mesmo passo de novo.
 2. O aviso usa o link vivo da conta ou pede um novo, do saldo; com a página do Mercado Pago pronta, o Mensagens envia o link (`send_link`, tipos `med_online_payments.dunning_1` a `_3`, um modelo por passo, que a clínica edita em Mensagens › Modelos) pelo canal e pelo consentimento de contato do paciente.
-3. Um pagamento, a conta paga ou cancelada param o aviso que ainda espera o link; como só a conta em aberto é lida, os passos seguintes também param. Link recusado pelo Mercado Pago, sem o Mensagens ou sem a central configurada, o aviso fica como não enviado, com o motivo.
+3. Um pagamento, a conta paga ou cancelada e o saldo baixado no Financeiro param o aviso que ainda espera o link; como só a conta em aberto é lida, os passos seguintes também param. Link recusado pelo Mercado Pago, sem o Mensagens ou sem a central configurada, o aviso fica como não enviado, com o motivo.
 4. O texto não leva valor nem procedimento: só que há uma conta em aberto e o link.
 
 **Maquininha (#115).** A Point do Mercado Pago, no modo PDV, pela Orders API (ADR 1, "Maquininha"):

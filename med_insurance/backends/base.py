@@ -21,3 +21,9 @@ class Answer:
 
 class TissBackend(Protocol):
     def eligibility(self, *, url: str, message: bytes) -> Answer: ...
+
+    def authorization(self, *, url: str, message: bytes) -> Answer:
+        """Send a ``solicitacaoProcedimentoWS`` (#241); with an indication, the message has health data."""
+        ...
+
+    def authorization_status(self, *, url: str, message: bytes) -> Answer: ...

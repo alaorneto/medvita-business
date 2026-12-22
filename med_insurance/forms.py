@@ -233,12 +233,26 @@ class ReconciliationForm(forms.Form):
 
 
 class WebserviceForm(forms.Form):
-    """The operator's TISS webservice (#111): the address of the eligibility operation, the login and the password."""
+    """The operator's TISS webservice (#111): the address of each operation, the login and the password."""
 
     eligibility_url = forms.CharField(
         label=gettext_lazy("Endereço da elegibilidade"),
         max_length=300,
         help_text=gettext_lazy("O endereço https:// do pedidoElegibilidadeWS, publicado no Portal TISS da operadora."),
+        widget=forms.URLInput(attrs={"autocomplete": "off", "placeholder": "https://"}),
+    )
+    authorization_url = forms.CharField(
+        label=gettext_lazy("Endereço do pedido de autorização"),
+        max_length=300,
+        required=False,
+        help_text=gettext_lazy("O do solicitacaoProcedimentoWS. Em branco se a operadora não oferece."),
+        widget=forms.URLInput(attrs={"autocomplete": "off", "placeholder": "https://"}),
+    )
+    authorization_status_url = forms.CharField(
+        label=gettext_lazy("Endereço da situação da autorização"),
+        max_length=300,
+        required=False,
+        help_text=gettext_lazy("O do solicitacaoStatusAutorizacaoWS. Em branco se a operadora não oferece."),
         widget=forms.URLInput(attrs={"autocomplete": "off", "placeholder": "https://"}),
     )
     login = forms.CharField(

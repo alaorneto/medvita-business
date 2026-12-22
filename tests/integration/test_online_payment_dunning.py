@@ -127,3 +127,29 @@ def test_a_step_waits_for_the_link_and_a_refused_link_skips_it(scale):
     assert whatsapp.sent == []
     (link,) = links(ready, charges["late"])
     assert link.status == "failed"
+
+
+def test_a_balance_written_off_stops_the_step_that_waits_for_the_link(scale, monkeypatch):
+    ready, charges, whatsapp = scale
+    service = OnlinePaymentsService()
+    late = charges["late"]
+    with ready.clinic.as_user(ready.side.reception) as actor:
+        service.configure_dunning(actor=actor, days=(5,), expected_revision=service.account(actor=actor).revision)
+    with outbound_double() as outbound:
+        outbound.respond("POST", PREFERENCES, status=503, json={"message": "unavailable"})
+        run_pending_jobs()  # The provider is down: the step waits for the link's next try.
+    assert whatsapp.sent == []
+    with ready.clinic.as_user(ready.side.reception) as actor:
+        FinanceService().write_off_charge(
+            actor=actor,
+            charge_id=late.sysid,
+            amount=4_000,
+            reason="Não será recebido",
+            expected_revision=late.revision,
+            idempotency_key="write-off",
+        )
+    real = timezone.now
+    monkeypatch.setattr(timezone, "now", lambda: real() + timedelta(hours=2))
+    run(answers=1)
+    assert [link.status for link in links(ready, late)] == ["open"]
+    assert whatsapp.sent == []

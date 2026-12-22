@@ -57,7 +57,7 @@ def test_the_deposit_of_a_statement_settles_the_charges_of_the_guides(scenario):
     assert [guides[n].received_amount for n in sorted(guides)] == [15_000, 10_000, 0]
     charges = {charge.sysid: charge for charge in scenario.charges()}
     states = [(charges[guides[n].charge_id].status, charges[guides[n].charge_id].balance) for n in sorted(guides)]
-    # The glossed part stays open in the Finance (a write-off is a Core issue).
+    # The glossed part stays open in the Finance until someone accepts the glosa (#254).
     assert states == [("paid", 0), ("partially_paid", 5_000), ("open", 15_000)]
     with scenario.as_finance() as actor:
         payments = FinanceService().payments(actor=actor, charge_id=guides["00000001"].charge_id)

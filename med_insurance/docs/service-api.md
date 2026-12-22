@@ -52,11 +52,15 @@ A autorização de cada método está na docstring dele e no resumo de [spec.md]
 | `appeal_gloss(*, actor, gloss_id, text, expected_revision) -> GlossInfo` | Registra o recurso de uma glosa |
 | `receipt_lines(*, actor, statement_id) -> tuple[ReceiptLine, ...]` | As guias de um demonstrativo a receber e o valor proposto de cada uma |
 | `receive_statement(*, actor, statement_id, amounts, method, idempotency_key) -> ReceiptResult` | Registra no Financeiro o que a operadora depositou por guia, tudo ou nada |
+| `accept_gloss(*, actor, statement_id, guide_id, amount, expected_revision) -> ReceiptLine` | Aceita a glosa da guia, ou parte dela: baixa o valor da conta no Financeiro (#254) |
 | `reconciliation(*, actor, start, end, operator_id) -> ReconciliationReport` | Faturado, recebido, glosado e pendente por operadora no período |
 | `webservice(*, actor, operator_id) -> WebserviceInfo \| None` | O webservice TISS da operadora, sem a senha |
-| `configure_webservice(*, actor, operator_id, eligibility_url, login, password, is_active, expected_revision) -> WebserviceInfo` | O endereço, o login e a senha (cifrada) do webservice |
+| `configure_webservice(*, actor, operator_id, eligibility_url, login, password, is_active, expected_revision, authorization_url, authorization_status_url) -> WebserviceInfo` | Os endereços (os da autorização, `None` mantém), o login e a senha (cifrada) do webservice |
 | `appointment_eligibility(*, actor, appointment_id) -> EligibilityPanel` | A última consulta de elegibilidade da consulta e se outra pode ser pedida |
 | `request_eligibility(*, actor, appointment_id, idempotency_key) -> None` | Pede à operadora a elegibilidade da carteirinha da consulta (job de sistema) |
+| `appointment_authorization(*, actor, appointment_id) -> AuthorizationPanel` | A autorização prévia da consulta e o que quem pede pode fazer; a indicação clínica só a quem a escreveu |
+| `request_authorization(*, actor, appointment_id, idempotency_key, indication) -> None` | Pede à operadora a autorização do procedimento da consulta (job de sistema); `indication` só do profissional da consulta |
+| `refresh_authorization(*, actor, appointment_id, idempotency_key) -> None` | Consulta na operadora a situação da autorização ainda não decidida (job de sistema) |
 
 ## DTOs
 
@@ -69,7 +73,8 @@ Os DTOs são congelados, e as datas e horas estão em UTC:
 - `ProviderInput`, `ProfessionalCodeInfo`, `BatchInfo`, `BatchDetail` e `BatchFile`;
 - `StatementInfo`, `StatementGuideInfo`, `StatementDetail`, `StatementImport` e `GlossInfo`. `GuideInfo` ganha `analysis`, `released_amount`, `glossed_amount` e `analysed_on`;
 - `ReceiptLine`, `ReceiptResult`, `ReconciliationRow` e `ReconciliationReport` (#110). `GuideInfo` ganha `received_amount`;
-- `WebserviceInfo`, `EligibilityInfo` e `EligibilityPanel` (#111).
+- `WebserviceInfo`, `EligibilityInfo` e `EligibilityPanel` (#111);
+- `AuthorizationInfo` e `AuthorizationPanel` (#241). `WebserviceInfo` ganha `authorization_url` e `authorization_status_url`; `GuideInfo` ganha `authorization_code` (a senha), `authorized_on`, `authorization_valid_until` e `operator_guide_number`.
 
 ## Eventos
 
@@ -96,6 +101,7 @@ Nunca saem o paciente, a carteirinha, o profissional, o procedimento nem o núme
 A app consome:
 
 - `med_scheduling.appointment_completed`: sem ator, lê `SchedulingService.appointment_notice` (forma de pagamento, código de faturamento, profissional e carteirinha) e `PatientService.coverage`, cria a guia e a emite com a conta de `FinanceService.create_charge_by_origin`;
+- `med_scheduling.appointment_cancelled` (#241): a consulta remarcada para outra agenda leva para a nova a autorização em aberto;
 - `med_finance.payment_reversed` (#110): o pagamento que esta app registrou, achado pelo `sysid` entre os recebimentos dela, sai do `received_amount` da guia; um pagamento que não é dela não muda nada.
 
 ## Pontos de extensão usados
@@ -103,10 +109,12 @@ A app consome:
 - **Financeiro:** `register_charge_origin` (com `third_party`), `FinanceService.create_charge`, `create_charge_by_origin`, `charges_by_id`, `register_payment` (sem recibo) e o evento `payment_reversed`.
 - **Agenda médica:** o evento `appointment_completed`, `SchedulingService.appointment_notice`, `appointment` e `professional`.
 - **Pacientes:** o painel em `med_patients.summary`, `PatientService.coverages`, `coverage`, `summaries` e `setup_flow`, `register_setup_step`, `register_retention_guard`, `register_patient_data_provider`, `clinic_today` e `clinic_timezone`.
-- **Agenda médica (#111):** o painel `med_insurance.eligibility` em `med_scheduling.appointment_panels`.
-- **Núcleo:** os jobs de sistema `med_insurance.check_eligibility` e `call_eligibility`, o `OutboundService` (hosts do manifesto, hoje nenhum), o `AppSecretField` da senha, os eventos `med_insurance.guide_issued` e `guide_reconciled`, as numerações `med_insurance.guide` e `med_insurance.batch` e a tabela global `TussProcedure`.
+- **Agenda médica (#111, #241):** os painéis `med_insurance.eligibility` e `med_insurance.authorization` em `med_scheduling.appointment_panels`, `SchedulingService.my_professional` e o evento `appointment_cancelled`.
+- **Núcleo:** os jobs de sistema `med_insurance.check_eligibility`, `call_eligibility`, `request_authorization`, `refresh_authorization` e `call_authorization`, o `OutboundService` (hosts do manifesto, hoje nenhum), o `AppSecretField` da senha, os eventos `med_insurance.guide_issued` e `guide_reconciled`, as numerações `med_insurance.guide` e `med_insurance.batch` e a tabela global `TussProcedure`.
 - **Bibliotecas:** a `lxml` do núcleo, para o XSD do TISS (`tiss/validation.py`).
 
 ## Histórico de versões
 
+- 0.5.0: o aceite da glosa (#254): `accept_gloss` e, no fim de `ReceiptLine`, com padrão, `glossed`, `written_off`, `acceptable` e `charge_revision`.
+- 0.5.0: a autorização prévia (#241): `appointment_authorization`, `request_authorization` e `refresh_authorization`, os endereços da autorização em `configure_webservice` e os campos da autorização na guia.
 - 0.4.0: a app nasce, com todos os métodos e eventos acima (#106–#111).

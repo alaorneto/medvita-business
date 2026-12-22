@@ -99,6 +99,10 @@ class MedInsuranceConfig(AppConfig):
                     "glossed_amount",
                     "analysed_on",
                     "received_amount",
+                    "authorization_code",
+                    "authorized_on",
+                    "authorization_valid_until",
+                    "operator_guide_number",
                 ),
                 ("card_number",),
                 "book",
@@ -240,13 +244,68 @@ class MedInsuranceConfig(AppConfig):
                 "book",
                 gettext_lazy("Consultas de elegibilidade"),
             ),
+            (
+                models.Authorization,
+                (
+                    "book",
+                    "operator",
+                    "appointment",
+                    "patient",
+                    "coverage_id",
+                    "card_number",
+                    "guide_number",
+                    "procedure_code",
+                    "procedure_term",
+                    "professional_name",
+                    "council_code",
+                    "council_number",
+                    "council_state",
+                    "cbos",
+                    "indication",
+                    "status",
+                    "reason",
+                    "operator_guide_number",
+                    "authorization_code",
+                    "authorized_on",
+                    "valid_until",
+                    "requested_by",
+                    "asked_at",
+                    "answered_at",
+                ),
+                ("card_number",),
+                "book",
+                gettext_lazy("Autorizações prévias"),
+            ),
+        )
+        # Apart from the book (#241, ADR 11): private to the professional who wrote it, and closed to
+        # the organization's administrator too.
+        register(
+            TableSpec(
+                model=models.ClinicalIndication,
+                description=gettext_lazy(
+                    "A indicação clínica que o profissional manda à operadora com o pedido de autorização; só ele a lê."
+                ),
+                label=gettext_lazy("Indicações clínicas"),
+                read_fields=("appointment", "patient", "text", "owner", "visibility"),
+                write_fields=(),
+                personal_fields=("text",),
+                expose_api=True,
+                admin_reads=False,
+            )
         )
         register(
             TableSpec(
                 model=models.OperatorWebservice,
-                description=gettext_lazy("O webservice TISS de cada operadora: endereço e login; a senha é cifrada."),
+                description=gettext_lazy("O webservice TISS de cada operadora: endereços e login; a senha é cifrada."),
                 label=gettext_lazy("Webservices das operadoras"),
-                read_fields=("operator", "eligibility_url", "login", "is_active"),
+                read_fields=(
+                    "operator",
+                    "eligibility_url",
+                    "authorization_url",
+                    "authorization_status_url",
+                    "login",
+                    "is_active",
+                ),
                 write_fields=(),
                 sensitive_fields=("password",),
                 access_parent="operator",

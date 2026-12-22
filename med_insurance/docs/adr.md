@@ -310,7 +310,7 @@ A operadora deposita, de uma vez, o que liberou nos demonstrativos. A conta de c
 ### Consequences
 
 - As contas das guias pagas ficam quitadas no Financeiro, e as glosadas em parte ficam parcialmente pagas.
-- **A parte glosada fica em aberto no Financeiro.** O Core não tem a baixa parcial (abatimento) de uma conta por origem, então a conta glosada não fecha sozinha. A conciliação mostra a glosa, e o abatimento é uma issue do Medvita Core.
+- **A parte glosada fica em aberto no Financeiro** até a clínica aceitar a glosa (ADR 12). A conciliação mostra a glosa.
 - O pagamento da operadora chega à NFS-e e à Receita Saúde pelo `payment_registered`, como qualquer pagamento:
   - a NFS-e, quando a clínica emite pelo CNPJ, vai à operadora, que é a pagadora da conta;
   - a Receita Saúde recusa o pagador com CNPJ (`payer_is_company`).
@@ -319,7 +319,7 @@ A operadora deposita, de uma vez, o que liberou nos demonstrativos. A conta de c
 ### Fora do escopo
 
 - O demonstrativo de pagamento (`demonstrativoPagamento`) e a leitura do extrato bancário.
-- O abatimento da glosa no Financeiro (issue do Core).
+- O abatimento da glosa no Financeiro (depois, no ADR 12).
 - A NFS-e por fatura da operadora, em vez de uma por recebimento de guia.
 
 ### Perguntas abertas
@@ -368,7 +368,7 @@ O ADR 6 decidiu o webservice TISS: configuração por operadora, senha cifrada, 
 
 ### Fora do escopo
 
-- A solicitação de procedimento e a situação da autorização (#241).
+- A solicitação de procedimento e a situação da autorização: ADR 11 (#241).
 - O `codValidacao` e o `ausenciaCodValidacao` (token do beneficiário), que o XSD tem como opcionais.
 - O tempo-limite da chamada: vale o padrão do núcleo. Se uma operadora responder devagar, o `timeout_seconds` do `OutboundService` aumenta a espera.
 
@@ -376,3 +376,86 @@ O ADR 6 decidiu o webservice TISS: configuração por operadora, senha cifrada, 
 
 - As do ADR 6, conferidas na homologação de cada operadora: o certificado de cliente, o TLS, o tempo de resposta e a codificação do resumo.
 
+
+## 11. A autorização prévia pelo webservice da operadora (#241)
+
+## Context
+
+O ADR 6 decidiu as quatro operações do webservice TISS, e o ADR 10 fez só a elegibilidade. A solicitação de procedimento (`solicitacaoProcedimentoWS`) tem um campo de texto para a **indicação clínica**, dado de saúde que vai à operadora. No XSD ele é opcional. Quem pede a autorização é, no dia a dia, a recepção, que não lê o prontuário.
+
+## Decision
+
+- **A recepção pede sem dado clínico:**
+  - O pedido leva a carteirinha, o procedimento do tipo da consulta, o profissional (nome, conselho, CBO-S) e a clínica. Nada disso é novo para quem lê o livro e a consulta.
+  - A indicação clínica fica de fora, porque o XSD a dispensa.
+- **A indicação é do profissional da consulta, e só dele:**
+  - Só quem é o profissional da consulta (`SchedulingService.my_professional`) pode mandá-la. Outra pessoa que a mande recebe `Forbidden`, mesmo que altere o livro.
+  - Ela fica em `ClinicalIndication`, um registro à parte do livro, com visibilidade privada e `admin_reads=False`: nem o faturamento nem o administrador da organização a leem. É o modelo do demonstrativo do Repasse.
+  - O painel diz a quem não a escreveu apenas que o pedido foi com indicação.
+  - O texto nunca vai para o payload de um job, evento, log nem erro: o job recebe o `sysid` e a lê para a mensagem.
+  - **Registro do acesso:** o pedido guarda quem pediu, quando e que indicação foi (`requested_by`, `asked_at`, `indication`). A leitura não entra na trilha, porque só o autor lê o que escreveu.
+  - Copiar a indicação da evolução ou do CID do atendimento foi descartado: seria mandar à operadora um dado que o profissional não escolheu mandar.
+- **O profissional não precisa ler o livro:** ele chega à autorização da própria consulta, e do livro só saem o nome da operadora e a situação.
+- **Só o procedimento da consulta, um por pedido:**
+  - É uma guia de solicitação SP/SADT (`solicitacaoSP-SADT`), etapa de autorização prévia, caráter eletivo, quantidade 1.
+  - Internação, quimioterapia, radioterapia, prorrogação e odontologia ficam fora.
+- **O número da guia nasce no pedido:**
+  - `numeroGuiaPrestador` vem da mesma numeração das guias, e a guia da consulta é emitida com ele. É o que liga a autorização ao faturamento na operadora.
+  - Um pedido que falhou, ou que ficou sem resposta, deixa o número para o pedido seguinte. Se a operadora recebeu o primeiro e só a resposta se perdeu, ela vê a mesma guia.
+- **Os jobs são os da elegibilidade (ADR 10):**
+  - `med_insurance.request_authorization` grava o pedido e enfileira `med_insurance.call_authorization`; `med_insurance.refresh_authorization` pede a situação pela mesma chamada.
+  - Valem as mesmas novas tentativas e o mesmo prazo de 30 minutos.
+  - Uma consulta de situação que falha mantém a situação conhecida e só guarda o motivo.
+  - Há uma autorização em aberto por consulta (restrição do banco). A negada, a cancelada e a sem resposta ficam como histórico, e a clínica pode pedir outra.
+- **As situações do TISS (`dm_statusSolicitacao`):** autorizada, em análise, negada, aguarda justificativa, aguarda documentos e cancelada. "Autorizado parcialmente" vira autorizada quando o próprio procedimento tem quantidade autorizada; senão, negada.
+- **O que é guardado da resposta:**
+  - A situação, o número da guia na operadora, a senha com as datas e os códigos da negativa.
+  - Nunca o XML, o nome do beneficiário nem o texto livre da operadora (`observacao`), que pode trazer dado clínico.
+  - A `senha` do TISS é o código da autorização, que a clínica usa na guia. Não é uma credencial, e a tela a mostra.
+- **A autorização na guia e no lote:**
+  - A guia emitida leva a senha, as datas e o número na operadora, se a autorização valia no dia da consulta.
+  - A aprovação que chega depois da emissão atualiza a guia só se ela nunca entrou num lote: o arquivo do lote é refeito dos dados da guia e conferido pelo SHA-256 (invariante 6).
+  - No XML, a guia SP/SADT leva `dadosAutorizacao`; a de consulta só tem lugar para `numeroGuiaOperadora`.
+- **A consulta remarcada para outra agenda** é uma consulta nova. A autorização em aberto segue para ela pelo evento `med_scheduling.appointment_cancelled` (`rescheduled_to`).
+- **Os endereços são por operação:** o da autorização e o da situação ficam em branco quando a operadora não os oferece, e o painel não aparece. Nenhum host é declarado, como no ADR 10.
+
+### Consequences
+
+- A clínica pede e acompanha a autorização no painel da consulta, e o número e a senha chegam à guia sem digitação.
+- Um procedimento que a operadora só autoriza com indicação clínica depende do profissional: a recepção vê a negativa ou o "aguarda justificativa".
+- A resposta à justificativa e aos documentos continua no portal da operadora.
+
+### Fora do escopo
+
+- A consulta periódica da situação sem que alguém peça.
+- A senha digitada à mão, para a operadora sem webservice, e o cancelamento da guia (`cancelaGuiaWS`).
+- Procedimentos além do da consulta (a autorização de um exame pedido na Prescrição, por exemplo).
+- O envio de documentos (`envioDocumentoWS`).
+
+### Perguntas abertas
+
+- As do ADR 6 e, na homologação de cada operadora: se ela aceita o pedido sem indicação clínica, se devolve a senha na própria resposta e se aceita de novo o mesmo número de guia.
+
+## 12. A glosa aceita é uma baixa no Financeiro (#254)
+
+## Context
+
+A conta de uma guia glosada ficava em aberto para sempre (ADR 9). O Medvita Core 0.31 tem a baixa do saldo que não será recebido (`write_off_charge`, `alaorneto/medvita-core#468`).
+
+## Decision
+
+- **Uma pessoa aceita, por guia, na tela do demonstrativo.** Importar o demonstrativo não baixa nada: a clínica pode recorrer.
+- **O limite é a glosa do demonstrativo mais recente da guia menos o já baixado, até o saldo da conta.** Um demonstrativo antigo aberto na tela não aceita uma glosa que a operadora já reviu.
+- **O Convênios não guarda a baixa.** O saldo e o baixado são lidos da conta a cada tela, então o estorno no Financeiro não precisa de consumidor. Uma cópia foi descartada: o evento do estorno identifica a conta, não a baixa, e a cópia poderia divergir.
+- **A revisão da conta é o CAS e faz parte da chave da baixa.** Dois cliques, ou duas pessoas, baixam uma vez.
+- **O motivo leva só o número do demonstrativo,** sem paciente nem guia.
+
+### Consequences
+
+- A conta da guia recebida em parte com a glosa aceita fica "Encerrada com baixa" no Financeiro.
+- O recebido, o repasse, os Indicadores e a conciliação não mudam: a glosa já era mostrada à parte.
+- Os caixas antigos precisam da conta de baixas no livro, ativada uma vez em Configurações › Financeiro › Caixas.
+
+### Fora do escopo
+
+- Aceitar item por item: o valor é por guia, e a pessoa o diminui.

@@ -202,6 +202,12 @@ class Guide(OrganizationRecord):
     analysed_on = models.DateField(null=True, blank=True)
     # What this app registered as received from the operator in the Finance, less what was reversed (#110).
     received_amount = models.PositiveIntegerField(default=0)
+    # The prior authorization of the procedure at the operator (#241): the code (``senha``), its
+    # dates and the operator's own number of the guide. Frozen once the guide has been in a batch.
+    authorization_code = models.CharField(max_length=20, blank=True)
+    authorized_on = models.DateField(null=True, blank=True)
+    authorization_valid_until = models.DateField(null=True, blank=True)
+    operator_guide_number = models.CharField(max_length=20, blank=True)
     immutable_fields = ("book_id", "appointment_id", "patient_id", "performed_on")
 
     class Meta(OrganizationRecord.Meta):
@@ -493,7 +499,10 @@ class GuideReceipt(OrganizationRecord):
 
 
 class OperatorWebservice(OrganizationRecord):
-    """The operator's TISS webservice for the eligibility check (#111, ADR 6): its address, login and password.
+    """The operator's TISS webservice (ADR 6): the address of each operation, the login and the password.
+
+    The eligibility (#111) always has an address; the authorization request and its situation (#241)
+    have theirs when the operator offers them.
 
     The password is ciphered (``AppSecretField``) and only the system job reads it; it never shows
     on a page, nor goes to a log, an event, an error or a URL. One per operator (database constraint).
@@ -501,6 +510,8 @@ class OperatorWebservice(OrganizationRecord):
 
     operator = models.ForeignKey(Operator, on_delete=models.PROTECT, related_name="+")
     eligibility_url = models.CharField(max_length=300)
+    authorization_url = models.CharField(max_length=300, blank=True)
+    authorization_status_url = models.CharField(max_length=300, blank=True)
     login = models.CharField(max_length=20)
     password = AppSecretField(blank=True, default="")
     is_active = models.BooleanField(default=True)
@@ -548,4 +559,94 @@ class EligibilityCheck(OrganizationRecord):
     immutable_fields = ("book_id", "operator_id", "appointment_id", "patient_id", "coverage_id", "card_number")
 
     class Meta(OrganizationRecord.Meta):
+        ordering = ("-created_at", "sysid")
+
+
+class ClinicalIndication(SecuredRecord):
+    """The clinical indication a professional sends with an authorization request (#241, ADR 11).
+
+    Health data, apart from the book on purpose: private to its owner, the professional of the
+    appointment, who wrote it. The reception and who bills never read it (not even the
+    organization's administrator, ``admin_reads=False``); the system job reads it once, for the message.
+    """
+
+    appointment = models.ForeignKey("med_scheduling.Appointment", on_delete=models.PROTECT, related_name="+")
+    patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
+    text = models.CharField(max_length=500)
+    immutable_fields = ("appointment_id", "patient_id", "text")
+
+    class Meta(SecuredRecord.Meta):
+        ordering = ("-created_at", "sysid")
+
+
+class Authorization(OrganizationRecord):
+    """The prior authorization of the procedure of an appointment at the operator (#241, ADR 11).
+
+    Made by the system job the person's request enqueues, like the eligibility check. ``guide_number``
+    is the ``numeroGuiaPrestador`` of the request, taken from the sequence of the guides: the guide
+    of the visit is issued with it. ``asked_at`` is the last call asked of the operator (the request
+    or its situation) and ``answered_at`` its last answer. ``indication`` only points at the
+    professional's record: its text never comes here. One open authorization per appointment
+    (database constraint); the denied, the cancelled and the failed stay as history.
+    """
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", gettext_lazy("Pedida")
+        ANALYSIS = "analysis", gettext_lazy("Em análise")
+        JUSTIFICATION = "justification", gettext_lazy("Aguarda justificativa")
+        DOCUMENTS = "documents", gettext_lazy("Aguarda documentos")
+        APPROVED = "approved", gettext_lazy("Autorizada")
+        DENIED = "denied", gettext_lazy("Negada")
+        CANCELLED = "cancelled", gettext_lazy("Cancelada")
+        FAILED = "failed", gettext_lazy("Sem resposta")
+
+    book = models.ForeignKey(InsuranceBook, on_delete=models.PROTECT, related_name="+")
+    operator = models.ForeignKey(Operator, on_delete=models.PROTECT, related_name="+")
+    # Follows the appointment moved to another schedule, which is a new one.
+    appointment = models.ForeignKey("med_scheduling.Appointment", on_delete=models.PROTECT, related_name="+")
+    patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
+    coverage_id = models.UUIDField()
+    card_number = models.CharField(max_length=20)
+    guide_number = models.CharField(max_length=20)
+    procedure_code = models.CharField(max_length=8)
+    procedure_term = models.CharField(max_length=300)
+    professional_name = models.CharField(max_length=200, blank=True)
+    council_code = models.CharField(max_length=2)
+    council_number = models.CharField(max_length=20)
+    council_state = models.CharField(max_length=2)
+    cbos = models.CharField(max_length=6)
+    indication = models.ForeignKey(
+        ClinicalIndication, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.QUEUED)
+    # The codes of a denial or refusal, or the app's reason of a failure, as in ``EligibilityCheck``.
+    reason = models.CharField(max_length=120, blank=True)
+    operator_guide_number = models.CharField(max_length=20, blank=True)
+    # ``senha`` of the TISS: the code of the approval the clinic uses in the guide, not a credential.
+    authorization_code = models.CharField(max_length=20, blank=True)
+    authorized_on = models.DateField(null=True, blank=True)
+    valid_until = models.DateField(null=True, blank=True)
+    requested_by = models.UUIDField(null=True, blank=True)
+    asked_at = models.DateTimeField()
+    answered_at = models.DateTimeField(null=True, blank=True)
+    immutable_fields = (
+        "book_id",
+        "operator_id",
+        "patient_id",
+        "coverage_id",
+        "card_number",
+        "guide_number",
+        "procedure_code",
+        "indication_id",
+    )
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "appointment"),
+                condition=Q(deleted_at__isnull=True)
+                & Q(status__in=("queued", "analysis", "justification", "documents", "approved")),
+                name="med_insurance_one_open_authorization",
+            ),
+        ]
         ordering = ("-created_at", "sysid")
