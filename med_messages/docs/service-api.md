@@ -72,7 +72,7 @@
   - a app não tem passo no assistente de configuração (#228): a central e a caixa são ligadas em Configurações › Mensagens e portal;
   - `register_patient_data_provider("med_messages.messages")`.
 - **Medvita Core, desde 0.6.0 (#228):** `register_row_marks` da agenda, com `med_messages.reminder` (a situação do lembrete na Recepção de outro dia) e `med_messages.offer` (a oferta já enviada, na lista de espera e na vaga aberta).
-- **Encaixe:** `med_patients.tabs` (`med_messages.history_tab`).
+- **Encaixes:** `med_patients.tabs` (`med_messages.history_tab`) e, desde 0.6.0, `med_patients.home_pending` (`med_messages.home_waiting`, ordem 220).
 - **Núcleo, desde 0.6.0 (#228):** `NotificationService` (o aviso `med_messages.conversation_forwarded`), `register_navigation_visibility` e `register_navigation_count` (a entrada "Mensagens" de cada perfil) e o job diário `med_messages.check_whatsapp`.
 
 ## Pontos de extensão oferecidos

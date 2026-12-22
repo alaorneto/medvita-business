@@ -19,7 +19,7 @@ def _use(actor: Any) -> str:
     def load() -> str:
         service = InboxService()
         if not service.is_set_up(actor=actor):
-            return "answer" if "access.manage" in AccessService().capabilities(actor=actor) else ""
+            return "start" if "access.manage" in AccessService().capabilities(actor=actor) else ""
         try:
             service.inbox(actor=actor)
         except NotFound:
@@ -30,11 +30,16 @@ def _use(actor: Any) -> str:
 
 
 def inbox_visible(*, actor: Any) -> bool:
-    return _use(actor) == "answer"
+    return _use(actor) in ("answer", "start")
 
 
 def forwarded_visible(*, actor: Any) -> bool:
     return _use(actor) == "forwarded"
+
+
+def answers_patients(*, actor: Any, organization_id: Any = None) -> bool:
+    """Whether the start page may ask the person to answer: who reads the inbox, once it exists."""
+    return _use(actor) == "answer"
 
 
 def waiting(*, actor: Any) -> int | None:
@@ -42,6 +47,29 @@ def waiting(*, actor: Any) -> int | None:
     from .service_api import InboxService
 
     return InboxService().waiting_count(actor=actor) or None
+
+
+def waiting_rows(*, request: Any, actor: Any, organization_id: Any) -> dict[str, Any] | None:
+    """The line of "Precisa de você": how many conversations wait, with no name; None when nobody waits."""
+    from django.urls import reverse
+    from django.utils.translation import gettext, ngettext
+
+    count = waiting(actor=actor)
+    if count is None:
+        return None
+    title = ngettext("%(count)d conversa sem resposta", "%(count)d conversas sem resposta", count) % {"count": count}
+    url = reverse("med_messages:inbox", args=(organization_id,))
+    return {
+        "rows": [
+            {
+                "title": title,
+                "detail": gettext("No WhatsApp da clínica"),
+                "icon": "email",
+                "tone": "warning",
+                "action": {"label": gettext("Responder"), "url": url, "subject": title},
+            }
+        ]
+    }
 
 
 def register_menu() -> None:

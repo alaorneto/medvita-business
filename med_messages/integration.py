@@ -99,7 +99,19 @@ def reads_appointment(*, actor: Any, appointment_id: UUID) -> bool:
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
+    from . import menu
+
     return (
+        SlotContribution(
+            slot="med_patients.home_pending",
+            name="med_messages.home_waiting",
+            owner_app=APP_LABEL,
+            label=gettext("Conversas sem resposta"),
+            order=220,
+            visible=menu.answers_patients,
+            context=menu.waiting_rows,
+            template="skeleton/web/components/action-list.html",
+        ),
         SlotContribution(
             slot="med_scheduling.appointment_panels",
             name="med_messages.appointment_panel",

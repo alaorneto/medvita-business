@@ -119,6 +119,7 @@ Nada é apagado fisicamente.
 
 **Pontos de extensão.**
 
+- Encaixe `med_patients.home_pending`: "Conversas sem resposta" (`med_messages.home_waiting`, ordem 220, #228) no Início de quem lê a caixa, só com a contagem, e nada quando ninguém espera.
 - Encaixe `med_patients.tabs`: a aba "Mensagens" (`med_messages.history_tab`, ordem 60, depois das abas do cadastro).
 - Encaixe `med_scheduling.appointment_panels`: o painel "Mensagens" da consulta (`med_messages.appointment_panel`, ordem 60, #92).
 - `register_notice_sender("whatsapp")` do Medvita Core (#184): os avisos que outras apps pedem pelo `send_notice`.

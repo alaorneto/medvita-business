@@ -215,6 +215,41 @@ def test_the_menu_shows_one_entry_by_use(talk):
     }
 
 
+def test_the_start_page_asks_who_reads_the_inbox_to_answer(talk, subtests):
+    """ "Precisa de você" (#228): the count, only while somebody waits, for who reads the inbox of the organization."""
+    from skeleton.testing.slots import resolve_slot_for
+
+    box, patient, item = talk
+
+    def shown(person, organization=None):
+        organization = organization or box.clinic.org_a
+        found = resolve_slot_for(
+            "med_patients.home_pending", actor=person, organization=organization, organization_id=organization.pk
+        )
+        return [row.data for row in found if row.contribution.name == "med_messages.home_waiting"]
+
+    with subtests.test("who reads the inbox"):
+        (data,) = shown(box.side.reception)
+        (row,) = data["rows"]
+        assert row["title"] == "1 conversa sem resposta" and row["action"]["url"] == url(box, "inbox")
+        assert "Maria" not in repr(data) and WA_PATIENT not in repr(data)
+    with subtests.test("who does not"):
+        assert shown(box.side.doctor) == shown(box.side.finance) == []
+    with subtests.test("another organization"):
+        assert shown(box.clinic.b.reception, box.clinic.org_b) == []
+    with subtests.test("on the page"):
+        widget = reverse("web:dashboard-widget", args=(box.clinic.org_a.pk, "med_patients.home_pending_box"))
+        drawn = client_of(box.side.reception).get(widget, headers={"X-Skeleton-Fragment": "1"})
+        assert drawn.status_code == 200 and "1 conversa sem resposta" in drawn.content.decode()
+    with subtests.test("nobody waits"):
+        with box.clinic.as_user(box.side.reception) as actor:
+            revision = InboxService().conversation(actor=actor, conversation_id=item.sysid).revision
+            InboxService().set_status(
+                actor=actor, conversation_id=item.sysid, status="resolved", expected_revision=revision
+            )
+        assert shown(box.side.reception) == []
+
+
 def test_a_number_without_a_registry_and_a_closed_window(box, whatsapp):
     """Acceptance (#228): who is not a patient yet, and the way back after 24 hours."""
     old = timezone.now() - timedelta(hours=25)
