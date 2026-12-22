@@ -10,7 +10,7 @@
 <tbody>{% for row, patient, reason, cards in rows %}<tr>
 <td data-label="{% translate "Consulta" %}">{{ row.performed_on|moment:"date" }}{% if row.professional_name %}<span class="cell-secondary">{{ row.professional_name }}</span>{% endif %}</td>
 <td data-label="{% translate "Paciente" %}">{% if patient %}{{ patient.display_name }}<span class="cell-secondary">{{ patient.code }}</span>{% else %}—{% endif %}</td>
-<td data-label="{% translate "Guia" %}">{{ row.number|default:"—" }}<span class="cell-secondary">{% if row.kind == "consultation" %}{% translate "Guia de consulta" %}{% else %}{% translate "Guia SP/SADT" %}{% endif %}</span></td>
+<td data-label="{% translate "Guia" %}">{{ row.number|default:"—" }}<span class="cell-secondary">{% if row.kind == "consultation" %}{% translate "Guia de consulta" %}{% else %}{% translate "Guia SP/SADT" %}{% endif %}</span>{% if row.authorization_code %}<span class="cell-secondary">{% translate "Senha" %} <span translate="no">{{ row.authorization_code }}</span></span>{% endif %}</td>
 <td data-label="{% translate "Procedimento" %}"><span translate="no">{{ row.procedure_code|default:"—" }}</span>{% if row.procedure_term %}<span class="cell-secondary">{{ row.procedure_term }}</span>{% endif %}</td>
 <td data-label="{% translate "Operadora" %}">{{ row.operator_name|default:"—" }}{% if row.card_number %}<span class="cell-secondary">{% translate "Carteirinha" %} <span translate="no">{{ row.card_number }}</span>{% if row.plan_name %} · {{ row.plan_name }}{% endif %}</span>{% endif %}</td>
 <td class="amount col-num" data-label="{% translate "Valor" %}">{% if row.amount %}{{ row.amount|reais }}{% else %}—{% endif %}</td>

@@ -59,7 +59,7 @@ jobs:
           # locks comporta um worker por vCPU recriando o schema ao mesmo tempo a partir do modelo.
           POSTGRES_INITDB_ARGS: >-
             -c fsync=off -c synchronous_commit=off -c full_page_writes=off
-            -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=4GB
+            -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=1GB
             -c max_locks_per_transaction=2048
         ports: ["5432:5432"]
         # O /dev/shm padrão do Docker (64 MB) não comporta recriar o schema a partir do modelo

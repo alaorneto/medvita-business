@@ -67,6 +67,13 @@ def conflict_text(error: Conflict) -> str:
         "no_card": gettext("A consulta não tem carteirinha válida do paciente."),
         "no_operator": gettext("A operadora da carteirinha não está cadastrada nos Convênios."),
         "no_webservice": gettext("A operadora não tem webservice configurado."),
+        "no_procedure": gettext("O tipo desta consulta não tem um código TUSS para pedir a autorização."),
+        "no_billing_data": gettext(
+            "Faltam dados do faturamento: o nome da clínica, o conselho ou o CBO-S do profissional."
+        ),
+        "guide_issued": gettext("A guia desta consulta já foi emitida."),
+        "already_open": gettext("A autorização desta consulta já foi pedida."),
+        "not_waiting": gettext("A operadora já decidiu esta autorização. Atualize a página."),
     }
     return texts.get(error.code) or str(error.detail)
 
@@ -371,6 +378,8 @@ def operator(request: HttpRequest, organization_id: UUID, operator_id: UUID) -> 
             "webservice_form": forms.WebserviceForm(
                 initial={
                     "eligibility_url": current.eligibility_url,
+                    "authorization_url": current.authorization_url,
+                    "authorization_status_url": current.authorization_status_url,
                     "login": current.login,
                     "is_active": current.is_active,
                 }
@@ -984,7 +993,7 @@ def reconciliation(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 @require_POST
 @clinic_page()
 def webservice(request: HttpRequest, organization_id: UUID, operator_id: UUID) -> HttpResponse:
-    """Save the operator's TISS webservice: the address, the login and, when typed, the password."""
+    """Save the operator's TISS webservice: the addresses, the login and, when typed, the password."""
     back = redirect("med_insurance:operator", organization_id, operator_id)
     form = forms.WebserviceForm(request.POST)
     if not form.is_valid():
@@ -1001,6 +1010,8 @@ def webservice(request: HttpRequest, organization_id: UUID, operator_id: UUID) -
                 password=form.cleaned_data["password"],
                 is_active=form.cleaned_data["is_active"],
                 expected_revision=int(revision) if revision.isdigit() else None,
+                authorization_url=form.cleaned_data["authorization_url"],
+                authorization_status_url=form.cleaned_data["authorization_status_url"],
             )
     except NotFound:
         raise Http404 from None
@@ -1029,4 +1040,47 @@ def check_eligibility(request: HttpRequest, organization_id: UUID, appointment_i
         _fail(request, error)
     else:
         messages.success(request, gettext("Consulta pedida à operadora. A resposta aparece no painel da consulta."))
+    return target
+
+
+@require_POST
+@clinic_page()
+def request_authorization(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
+    """Ask the operator to authorize the appointment's procedure; the clinical indication only from its professional."""
+    target = redirect("med_scheduling:appointment", organization_id, appointment_id)
+    try:
+        with transaction.atomic():
+            _service().request_authorization(
+                actor=request.user,
+                appointment_id=appointment_id,
+                idempotency_key=request.POST.get("idempotency_key", "")[:190] or "page",
+                indication=request.POST.get("indication", ""),
+            )
+    except NotFound:
+        raise Http404 from None
+    except (InvalidInput, Conflict, Forbidden) as error:
+        _fail(request, error)
+    else:
+        messages.success(request, gettext("Autorização pedida à operadora. A resposta aparece no painel da consulta."))
+    return target
+
+
+@require_POST
+@clinic_page()
+def refresh_authorization(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
+    """Ask the operator the situation of the appointment's authorization."""
+    target = redirect("med_scheduling:appointment", organization_id, appointment_id)
+    try:
+        with transaction.atomic():
+            _service().refresh_authorization(
+                actor=request.user,
+                appointment_id=appointment_id,
+                idempotency_key=request.POST.get("idempotency_key", "")[:190] or "page",
+            )
+    except NotFound:
+        raise Http404 from None
+    except (InvalidInput, Conflict, Forbidden) as error:
+        _fail(request, error)
+    else:
+        messages.success(request, gettext("Situação pedida à operadora. A resposta aparece no painel da consulta."))
     return target
