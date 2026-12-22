@@ -9,9 +9,9 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.31.0,<0.32.0",
-    "io.medvita.patients": ">=0.31.0,<0.32.0",
-    "io.medvita.scheduling": ">=0.31.0,<0.32.0"
+    "io.medvita.finance": ">=0.32.0,<0.33.0",
+    "io.medvita.patients": ">=0.32.0,<0.33.0",
+    "io.medvita.scheduling": ">=0.32.0,<0.33.0"
   },
   "description": "Pacotes de sessões pré-pagos, planos recorrentes com a conta de cada ciclo e orçamentos de procedimentos convertidos em conta.",
   "files": [],
@@ -75,9 +75,18 @@
       {
         "action": "read",
         "label": "Pacotes",
-        "subject": "Gestão",
         "table_key": "med_packages.packagebook",
+        "order": 430,
+        "subject": "Financeiro",
         "url_name": "med_packages:home"
+      },
+      {
+        "action": "read",
+        "label": "Pacotes",
+        "table_key": "med_packages.packagebook",
+        "order": 320,
+        "subject": "Balcão",
+        "url_name": "med_packages:counter"
       }
     ],
     "service_api": {
@@ -88,5 +97,5 @@
     },
     "urls": "applications.med_packages.urls"
   },
-  "version": "0.5.0"
+  "version": "0.5.2"
 }

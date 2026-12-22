@@ -163,8 +163,12 @@ class BatchForm(forms.Form):
         label=gettext_lazy("Guias"),
         choices=(("consultation", gettext_lazy("Guias de consulta")), ("sadt", gettext_lazy("Guias SP/SADT"))),
     )
-    period_start = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(attrs={"type": "date"}))
-    period_end = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(attrs={"type": "date"}))
+    period_start = forms.DateField(
+        label=gettext_lazy("De"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"})
+    )
+    period_end = forms.DateField(
+        label=gettext_lazy("Até"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"})
+    )
     consultation_type = forms.ChoiceField(
         label=gettext_lazy("Tipo de consulta"),
         required=False,
@@ -223,8 +227,8 @@ class ReceiptForm(forms.Form):
 
 
 class ReconciliationForm(forms.Form):
-    start = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(attrs={"type": "date"}))
-    end = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(attrs={"type": "date"}))
+    start = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
+    end = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
     operator = forms.ChoiceField(label=gettext_lazy("Operadora"), required=False)
 
     def __init__(self, *args: Any, operators: Any = (), **kwargs: Any) -> None:

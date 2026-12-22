@@ -1,0 +1,54 @@
+# Publicação
+
+As apps do Medvita Business andam num só trem de versão: têm sempre a mesma versão, escrita pela automação nos manifestos. Ninguém edita a versão nem o `CHANGELOG.md` à mão.
+
+## O que o responsável cadastra uma vez
+
+Em Settings → Secrets and variables → Actions deste repositório, com a mesma chave do publicador `katua-tech` usada no Medvita Core e no Nutri:
+
+| Onde | Nome | Conteúdo |
+|---|---|---|
+| Secrets | `SKAPP_SIGNING_KEY` | a chave privada, o arquivo PEM inteiro |
+| Variables | `SKAPP_PUBLIC_KEY` | a chave pública, o arquivo PEM inteiro |
+
+A chave privada fica numa máquina confiável, fora do Git. Uma chave diferente da usada nos outros repositórios faria a instância recusar os pacotes: ela confia num publicador por chave.
+
+## Como uma versão sai
+
+1. Um PR com o label `release` entra na `main`. O check "Verificação do PR" mostra antes a prévia da versão.
+2. O workflow **Versão e release** calcula o número, escreve a versão nos manifestos, atualiza o `CHANGELOG.md` e cria a tag `v<versão>` e a GitHub Release.
+3. O workflow **Publicação dos pacotes** (`.github/workflows/publish.yml`) roda quando o anterior termina. Ele pega a release final mais nova que ainda não tem `.skapp`, instala o núcleo que a tag fixa no `ci.yml` dela e chama `tools/publish_packages.py`, que monta um `.skapp` por app, assina, confere e gera o índice. No fim, anexa os pacotes, a chave pública e o índice.
+
+Sem a chave cadastrada, o passo 3 só avisa e a release fica sem pacotes. Depois de cadastrar, publique à mão: `gh workflow run publish.yml -f tag=v<versão>`. Uma pré-release também é publicada à mão, e entra no canal dela (`alpha`, `beta` ou `rc`).
+
+As versões v0.1.0 a v0.5.0 são anteriores a essa rotina e não têm pacotes.
+
+## O índice
+
+A instância instala e atualiza as apps pela aba "Fontes" de `/platform/updates/`, com este repositório cadastrado, o publicador `katua-tech` e o canal `stable`. As apps do Medvita Core, de que estas dependem, vêm da fonte do repositório do Core. O agente lê o `skeleton-index.json` da release marcada **Latest** no GitHub e baixa cada pacote da release que a entrada aponta (`<tag>/<arquivo>`). Por isso:
+
+- o índice é acumulado: o novo leva as entradas do anterior e vai sempre para a release Latest, mesmo quando a versão publicada é de manutenção;
+- um pacote publicado nunca é montado de novo nem trocado: numa release que já tem os `.skapp`, eles são baixados, conferidos e indexados;
+- o índice vale 120 dias e é renovado no dia 1 de cada mês. Para renovar à mão, `gh workflow run publish.yml` sem tag. O GitHub desliga o agendamento depois de 60 dias sem atividade no repositório, e um índice vencido bloqueia a fonte (`catalogue_verification_failed`).
+
+## Como conferir
+
+- `gh run list --workflow publish.yml --limit 1` termina com sucesso.
+- A release tem `med_<nome>-<versão>.skapp` para cada app e `katua-tech.pub.pem`, e a release Latest tem o `skeleton-index.json`.
+- Em `/platform/updates/`, a fonte deste repositório lista as apps na versão nova.
+
+Se a publicação parar no meio, rode-a de novo com a tag: ela monta só o que falta.
+
+## Ensaio
+
+O job `packages` do CI roda a mesma rotina em todo PR, com uma chave descartável: publica todas as apps, publica de novo sem remontar nenhuma e renova o índice. Nada sai do job. Na sua máquina (Linux, macOS ou WSL), com o núcleo instalado:
+
+```bash
+python -m skeleton.system.packages keygen --private-key var/ensaio.pem --public-key var/ensaio.pub.pem
+python tools/publish_packages.py publish --tag v<versão dos manifestos> --ref HEAD --work var/ensaio \
+  --private-key var/ensaio.pem --public-key var/ensaio.pub.pem
+```
+
+## Desfazer
+
+Uma versão publicada não é editada. Se um pacote saiu com defeito, corrija numa issue e publique a versão seguinte. A tag não é reaproveitada.

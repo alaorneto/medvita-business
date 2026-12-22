@@ -15,14 +15,14 @@ medvita-business/     <- raiz do repositório git; não é pacote Python
 Duas coisas vêm de fora, nunca por cópia de código:
 
 - **O núcleo (Skeleton)** entra no virtualenv pelos wheels anexados à release `SKELETON_REF` de `.github/workflows/ci.yml` (hoje `v0.42.0`): o do núcleo e o da biblioteca de protocolo (`skeleton-protocol`, fora do PyPI), conferidos contra o `SHA256SUMS` da release.
-- **As apps do Medvita Core** (Pacientes, Agenda médica, Prontuário, Financeiro) vêm de um checkout da tag `MEDVITA_CORE_REF` do mesmo arquivo (hoje `v0.31.0`) e entram como apps de desenvolvimento, como no CI.
+- **As apps do Medvita Core** (Pacientes, Agenda médica, Prontuário, Financeiro) vêm de um checkout da tag `MEDVITA_CORE_REF` do mesmo arquivo (hoje `v0.32.0`) e entram como apps de desenvolvimento, como no CI.
 - **As bibliotecas que uma app leva no pacote** (`python_dependencies` do `manifest.json`, hoje só o pyHanko da Assinatura digital) vêm do PyPI pelo `tools/app_wheels.py`, que baixa cada wheel pelo nome exato do arquivo e confere o SHA-256 do manifesto: os testes rodam com os mesmos bytes do pacote.
 
 ```bash
 uv venv --python 3.14 .venv
 . .venv/Scripts/activate        # no Linux e no macOS: . .venv/bin/activate
 bash tools/install_core.sh pytest==9.2.0 pytest-django==4.14.0 pytest-xdist==3.8.0 ruff==0.17.4
-git clone --depth 1 --branch v0.31.0 https://github.com/alaorneto/medvita-core var/medvita-core
+git clone --depth 1 --branch v0.32.0 https://github.com/alaorneto/medvita-core var/medvita-core
 ```
 
 Depois, os wheels das apps (de novo sempre que um `manifest.json` mudar a lista):
@@ -141,7 +141,7 @@ Com `-s`, ele mostra por app as páginas acima de 80 % do orçamento. Uma rota a
 |---|---|
 | `lint` | `ruff check .` e `ruff format --check .` |
 | `test` (Python 3.12 e 3.14) | PostgreSQL 16 descartável, o núcleo pelos wheels da release, o Medvita Core pelo checkout da tag em `var/medvita-core`, os wheels de `python_dependencies` das apps (`tools/app_wheels.py`), os bancos por worker, `tools/system_checks.py`, `makemigrations --check` e a suíte com `pytest -n 4`, em seis partes por versão do Python (`tools/test_shard.py` reparte os arquivos por tamanho e confere com `--check 6` que nenhum fica fora), com a memória do executor no log a cada minuto. Depois da parte 2 do Python 3.14, o orçamento das telas (`tests/test_page_budget.py`), sozinho e sem `-n` |
-| `packages` | Para cada app daqui e a de referência, a partir da árvore commitada: `doctor`, `build` com uma chave descartável do job e os wheels de `python_dependencies` conferidos pelo SHA-256, `tools/check_package.py`, `validate`, `inspect` e `extract` |
+| `packages` | Para cada app daqui e a de referência, a partir da árvore commitada: `doctor`, `build` com uma chave descartável do job e os wheels de `python_dependencies` conferidos pelo SHA-256, `tools/check_package.py`, `validate`, `inspect` e `extract`. Depois, o [ensaio da publicação](releasing.md#ensaio) com `tools/publish_packages.py` |
 | `CI` | O agregador que o ruleset da `main` exige: falha se qualquer job acima falhar |
 
 O CI nunca chama serviço externo real: as integrações usam um dublê do backend da app (`AGENTS.md`).
@@ -152,4 +152,4 @@ O CI nunca chama serviço externo real: as integrações usam um dublê do backe
 2. Acrescente o manifesto em `[[versioning.files]]` de `.github/dev-workflow.toml`, no epic da app: todas andam num só trem de versão.
 3. Siga o checklist de [pontos de extensão](extension-points.md#checklist-de-uma-app-nova) e acrescente a linha da app em [conformidade](compliance.md).
 4. Acrescente a app ao [orçamento das telas](#orçamento-das-telas): a montagem dela em `PREPARE` (o cenário dos testes dela e o mínimo de dados que faz as telas mostrarem algo) e o mínimo de rotas em `MIN_ROUTES`. Sem isso o teste reprova.
-5. `tools/devenv.py`, os testes e o job `packages` passam a incluí-la sozinhos.
+5. `tools/devenv.py`, os testes, o job `packages` e a [publicação](releasing.md) passam a incluí-la sozinhos.

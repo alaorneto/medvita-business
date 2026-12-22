@@ -34,8 +34,8 @@ class SetupForm(forms.Form):
 
 
 class FilterForm(forms.Form):
-    start = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(attrs={"type": "date"}))
-    end = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(attrs={"type": "date"}))
+    start = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
+    end = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
     schedule = forms.ChoiceField(label=gettext_lazy("Agenda"), required=False)
     professional = forms.ChoiceField(label=gettext_lazy("Profissional"), required=False)
 
@@ -50,8 +50,8 @@ class FilterForm(forms.Form):
 
 
 class ImportForm(forms.Form):
-    start = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(attrs={"type": "date"}))
-    end = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(attrs={"type": "date"}))
+    start = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
+    end = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
 
 
 class GoalForm(forms.Form):

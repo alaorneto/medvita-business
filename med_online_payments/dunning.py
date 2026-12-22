@@ -216,7 +216,9 @@ def send_job(*, notice_id: Any) -> None:
         _skip(notice, "no_messages")
         return
     notice.status, notice.message_id, notice.reason = DunningNotice.Status.SENT, message.sysid, ""
-    notice.save(update_fields={"status", "message_id", "reason"})
+    # A message refused on the spot (no consent, no contact) never reached the patient: no channel.
+    notice.channel = "" if message.status in ("blocked", "failed") else message.channel
+    notice.save(update_fields={"status", "message_id", "reason", "channel"})
 
 
 def _skip(notice: DunningNotice, reason: str) -> None:

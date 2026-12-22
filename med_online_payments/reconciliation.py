@@ -303,6 +303,28 @@ def import_statement(actor: Any, account: PaymentAccount, *, ledger_account_id: 
     return statement_info(imported)
 
 
+def imported_until(actor: Any, account: PaymentAccount, *, ledger_account_id: object) -> date | None:
+    """The last day covered by the statements imported for the ledger account, or ``None`` before the first.
+
+    A bank that leaves the period out of the file still dates its lines: the last one counts then.
+    """
+    from django.db.models import Max
+
+    from skeleton.access.policies import authorized_queryset
+
+    choice = ledger_account(actor, ledger_account_id)
+    rows = authorized_queryset(BankStatement, user=actor, action="read").filter(
+        account=account, ledger_account_id=choice.sysid
+    )
+    covered = rows.aggregate(last=Max("end"))["last"]
+    if covered is None and rows.exists():
+        lines = authorized_queryset(BankLine, user=actor, action="read").filter(
+            account=account, ledger_account_id=choice.sysid
+        )
+        covered = lines.aggregate(last=Max("posted_on"))["last"]
+    return covered
+
+
 def open_lines(actor: Any, account: PaymentAccount, *, ledger_account_id: object) -> tuple[BankLineInfo, ...]:
     """The open lines of the ledger account, oldest first (at most ``MAX_OPEN``), each with its suggestions."""
     from skeleton.access.policies import authorized_queryset

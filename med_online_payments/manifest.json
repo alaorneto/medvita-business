@@ -9,9 +9,9 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.31.0,<0.32.0",
-    "io.medvita.patients": ">=0.31.0,<0.32.0",
-    "io.medvita.scheduling": ">=0.31.0,<0.32.0",
+    "io.medvita.finance": ">=0.32.0,<0.33.0",
+    "io.medvita.patients": ">=0.32.0,<0.33.0",
+    "io.medvita.scheduling": ">=0.32.0,<0.33.0",
     "org.skeleton.ledger": ">=0.42.0,<0.43.0"
   },
   "description": "Link de pagamento da conta por Pix ou cartão na conta da própria clínica no Mercado Pago, registrado no caixa quando o provedor confirma.",
@@ -29,7 +29,7 @@
       "med_online_payments"
     ],
     "leaves": [
-      "0006_record_infrastructure"
+      "0008_record_infrastructure"
     ]
   },
   "name": "Pagamento online",
@@ -70,10 +70,11 @@
           "id": "settings",
           "kind": "custom",
           "label": "Pagamento online",
-          "order": 30,
+          "order": 20,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.finance",
           "url_name": "med_online_payments:settings"
         }
       ],
@@ -102,8 +103,9 @@
     "navigation": [
       {
         "action": "update",
-        "label": "Conciliação bancária",
-        "subject": "Gestão",
+        "label": "Conciliação",
+        "order": 450,
+        "subject": "Financeiro",
         "table_key": "med_online_payments.paymentaccount",
         "url_name": "med_online_payments:reconciliation"
       }
@@ -142,5 +144,5 @@
     },
     "urls": "applications.med_online_payments.urls"
   },
-  "version": "0.5.0"
+  "version": "0.5.2"
 }

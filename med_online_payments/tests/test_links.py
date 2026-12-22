@@ -101,6 +101,10 @@ def test_a_charge_has_one_live_link_and_a_refusal_fails_it(ready, settings, subt
     with subtests.test("cancelled, it gives room to another"):
         with ready.clinic.as_user(ready.side.reception) as actor:
             OnlinePaymentsService().cancel_link(actor=actor, link_id=link.sysid, expected_revision=link.revision)
+        page = Client()
+        page.force_login(ready.side.reception)
+        text = page.get(reverse("med_finance:charge", args=(ready.clinic.org_a.pk, ready.charge.sysid)))
+        assert "Refazer link de R$ 250,00" in text.content.decode()
         assert ready.link(key="fourth").status == "open"
 
 
@@ -180,6 +184,6 @@ def test_who_does_not_write_the_account_does_not_create_a_link(ready, settings, 
     with subtests.test("the settings page shows the webhook address"):
         page = Client()
         page.force_login(ready.side.admin)
-        response = page.get(reverse("med_online_payments:settings", args=(ready.clinic.org_a.pk,)))
+        response = page.get(reverse("med_online_payments:settings_account", args=(ready.clinic.org_a.pk,)))
         hook = f"/hooks/{ready.clinic.org_a.pk}/med_online_payments/mercadopago/"
         assert response.status_code == 200 and hook in response.content.decode()

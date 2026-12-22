@@ -9,9 +9,9 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.31.0,<0.32.0",
-    "io.medvita.patients": ">=0.31.0,<0.32.0",
-    "io.medvita.scheduling": ">=0.31.0,<0.32.0",
+    "io.medvita.finance": ">=0.32.0,<0.33.0",
+    "io.medvita.patients": ">=0.32.0,<0.33.0",
+    "io.medvita.scheduling": ">=0.32.0,<0.33.0",
     "io.medvita.signature": ">=0.3.0,<1.0.0"
   },
   "description": "NFS-e nacional de cada pagamento do consultório (CNPJ): conferência do pagamento, envio da DPS assinada ao emissor nacional, DANFSe, cancelamento no estorno e o relatório do mês para a contabilidade.",
@@ -57,11 +57,12 @@
         {
           "id": "settings",
           "kind": "custom",
-          "label": "NFS-e",
-          "order": 21,
+          "label": "Notas fiscais",
+          "order": 30,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.finance",
           "url_name": "med_nfse:settings"
         }
       ],
@@ -80,8 +81,9 @@
     "navigation": [
       {
         "action": "read",
-        "label": "NFS-e",
-        "subject": "Gestão",
+        "label": "Notas e recibos",
+        "order": 420,
+        "subject": "Financeiro",
         "table_key": "med_nfse.nfsebook",
         "url_name": "med_nfse:home"
       }
@@ -98,5 +100,5 @@
     },
     "urls": "applications.med_nfse.urls"
   },
-  "version": "0.5.0"
+  "version": "0.5.2"
 }

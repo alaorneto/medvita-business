@@ -1,4 +1,5 @@
-{% load i18n %}<nav class="link-tabs" aria-label="{% translate "NFS-e" %}">
-<a href="{% url 'med_nfse:home' organization_id %}"{% if section == "home" %} aria-current="page"{% endif %}>{% translate "Notas" %}</a>
-<a href="{% url 'med_nfse:report' organization_id %}"{% if section == "report" %} aria-current="page"{% endif %}>{% translate "Relatório do mês" %}</a>
+{% load i18n skeleton_format med_nfse_format %}{% comment %}The tabs of "Notas e recibos" (#231): the NFS-e, the ones of other fiscal apps and the report of the month. `section` names the current one (home, report).{% endcomment %}{% fiscal_tabs as other_tabs %}<nav class="link-tabs" aria-label="{% translate "Notas e recibos" %}">
+<a href="{% url 'med_nfse:home' organization_id %}"{% if section == "home" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="billing"|concept_icon class="size-4" only %}{% translate "NFS-e" %}</a>
+{% for tab in other_tabs %}<a href="{{ tab.url }}">{% include "skeleton/web/components/icon.html" with name="documentation"|concept_icon class="size-4" only %}{{ tab.label }}</a>
+{% endfor %}<a href="{% url 'med_nfse:report' organization_id %}"{% if section == "report" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="insights"|concept_icon class="size-4" only %}{% translate "Relatório do mês" %}</a>
 </nav>

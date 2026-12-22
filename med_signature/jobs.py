@@ -171,6 +171,9 @@ def _verification(actor: Any, row: Any, certificate: Any, content: bytes) -> tup
     ``(None, "", None)`` for a document already signed, or when the core has no public address for
     the organization (no ``SKELETON_PUBLIC_URL``): the signature is then made without the page.
     """
+    from zoneinfo import ZoneInfo
+
+    from applications.med_patients.service_api import clinic_timezone
     from skeleton.service_api.public_links import PublicLinkService
 
     from . import pades, verification
@@ -184,11 +187,12 @@ def _verification(actor: Any, row: Any, certificate: Any, content: bytes) -> tup
         PublicLinkService().revoke(actor=actor, link_id=link.sysid)
         return None, "", None
     code = verification.new_code()
+    zone = ZoneInfo(clinic_timezone(actor=actor).name)  # A job runs in the server's zone (#256).
     printed = pades.Verification(
         url=link.url,
         code=code,
         signer=certificate.subject_name,
-        signed_on=timezone.localtime(row.requested_at).strftime("%d/%m/%Y %H:%M"),
+        signed_on=timezone.localtime(row.requested_at, zone).strftime("%d/%m/%Y %H:%M"),
     )
     return link, code, printed
 

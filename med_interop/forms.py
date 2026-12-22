@@ -100,7 +100,9 @@ class DoseForm(forms.Form):
         label=gettext_lazy("Lote"), max_length=30, widget=forms.TextInput(attrs={"autocomplete": "off"})
     )
     expiry = forms.DateField(
-        label=gettext_lazy("Validade do lote"), required=False, widget=forms.DateInput(attrs={"type": "date"})
+        label=gettext_lazy("Validade do lote"),
+        required=False,
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
     dose = forms.ChoiceField(label=gettext_lazy("Dose"), choices=codes.DOSES)
     route = forms.ChoiceField(label=gettext_lazy("Via"), choices=codes.ROUTES)

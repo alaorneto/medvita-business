@@ -1,6 +1,6 @@
 {% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Pacotes" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0"><h1>{% translate "Pacotes" %}</h1></div></div>
-{% include "skeleton/web/components/empty-state.html" with message=_("Os pacotes ainda não foram configurados nesta organização, ou você não os consulta.") hint=_("A configuração cria o livro dos pacotes, planos e orçamentos e diz quem vende e quem consulta.") icon="tables"|concept_icon %}
-<p><a class="btn btn-secondary" href="{% url 'med_packages:setup' organization_id %}">{% translate "Configurar os pacotes" %}</a></p>
+{% if can_set_up %}{% url 'med_packages:setup' organization_id as setup_url %}{% include "skeleton/web/components/empty-state.html" with message=_("Pacotes ainda não configurados") hint=_("A configuração cria o livro dos pacotes, planos e orçamentos e diz quem vende e quem consulta.") icon="billing"|concept_icon action_url=setup_url action_label=_("Configurar pacotes") %}
+{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Você não consulta os pacotes desta clínica, ou eles ainda não foram configurados.") hint=_("Peça a quem administra a clínica para configurar os pacotes ou dar o acesso a você.") icon="billing"|concept_icon %}{% endif %}
 {% endblock %}

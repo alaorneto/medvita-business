@@ -1,0 +1,5 @@
+{% load i18n skeleton_format %}{% comment %}The tabs of Pacotes (#231); `section` names the current one (sold, products, quotes).{% endcomment %}<nav class="link-tabs" aria-label="{% translate "Pacotes" %}">
+<a href="{% url 'med_packages:home' organization_id %}"{% if section == "sold" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="people"|concept_icon class="size-4" only %}{% translate "Vendidos" %}</a>
+<a href="{% url 'med_packages:products' organization_id %}"{% if section == "products" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="billing"|concept_icon class="size-4" only %}{% translate "Produtos e planos" %}</a>
+<a href="{% url 'med_packages:quotes' organization_id %}"{% if section == "quotes" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="documents"|concept_icon class="size-4" only %}{% translate "Orçamentos" %}</a>
+</nav>

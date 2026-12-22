@@ -51,7 +51,9 @@ class QuantityField(forms.CharField):
 
 
 def _date_field(label: Any, *, required: bool = True) -> forms.DateField:
-    return forms.DateField(label=label, required=required, widget=forms.DateInput(attrs={"type": "date"}))
+    return forms.DateField(
+        label=label, required=required, widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"})
+    )
 
 
 def _choices(rows: Any, attribute: str = "name") -> list[tuple[str, str]]:
