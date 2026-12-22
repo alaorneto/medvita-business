@@ -1,10 +1,15 @@
-{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Recepção" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Painel de chamadas" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<meta http-equiv="refresh" content="{{ refresh }}">{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><h1>{% translate "Recepção" %}</h1><p class="page-description">{% translate "As chamadas de hoje no painel da sala de espera. Chame o paciente pela consulta, depois da chegada." %}</p></div>
-{% if desk.manages %}<div class="flex gap-2"><a class="btn btn-secondary" href="{% url 'med_reception:devices' organization_id %}">{% translate "Painéis e totens" %}</a></div>{% endif %}</div>
-<dl class="grid gap-4 sm:grid-cols-3 mb-6">{% for label, total in counts %}<div class="card"><dt class="text-sm text-body">{% blocktranslate %}Chegadas hoje por {{ label }}{% endblocktranslate %}</dt><dd class="text-2xl font-semibold text-heading">{{ total }}</dd></div>{% endfor %}</dl>
-<div class="table-scroll table-stack"><table><caption class="sr-only">{% translate "Chamadas de hoje" %}</caption>
-<thead><tr><th scope="col">{% translate "Hora" %}</th><th scope="col">{% translate "No painel" %}</th><th scope="col">{% translate "Sala" %}</th><th scope="col" class="col-number">{% translate "Chamadas" %}</th></tr></thead>
-<tbody>{% for row in calls %}<tr><td data-label="{% translate "Hora" %}">{{ row.called_at|time:"H:i" }}</td><td data-label="{% translate "No painel" %}">{{ row.label }}</td><td data-label="{% translate "Sala" %}">{{ row.room_name }}</td><td class="col-number" data-label="{% translate "Chamadas" %}">{{ row.times }}</td></tr>
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Ninguém foi chamado hoje.") icon="calendar"|concept_icon %}{% endfor %}</tbody></table></div>
+{% include "skeleton/web/components/breadcrumbs.html" %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Painel de chamadas" %}</h1><p class="page-description">{% translate "As chamadas de hoje no painel da sala de espera." %}</p></div>
+{% if desk.manages %}<div class="toolbar"><a class="btn btn-secondary" href="{% url 'med_reception:settings_devices' organization_id %}">{% translate "Painéis e totens" %}</a></div>{% endif %}</div>
+{% include "med_scheduling/_nav.html" with section="" %}
+<div class="mb-4">{% include "skeleton/web/components/live-status.html" with at=now %}</div>
+<dl class="stat-grid">{% for label, total in counts %}{% include "skeleton/web/components/stat.html" with label=label value=total hint=_("hoje") only %}{% endfor %}</dl>
+<h2 class="section-heading" id="calls-title">{% translate "Chamadas de hoje" %}</h2>
+<div class="table-scroll table-stack"><table aria-labelledby="calls-title">
+<thead><tr><th scope="col">{% translate "Hora" %}</th><th scope="col">{% translate "No painel" %}</th><th scope="col">{% translate "Sala" %}</th><th scope="col" class="col-num">{% translate "Chamadas" %}</th></tr></thead>
+<tbody>{% for row in calls %}<tr><td data-label="{% translate "Hora" %}">{{ row.called_at|time:"H:i" }}</td><td data-label="{% translate "No painel" %}"><span class="cell-primary">{{ row.label }}</span></td><td data-label="{% translate "Sala" %}">{{ row.room_name }}</td><td class="col-num" data-label="{% translate "Chamadas" %}">{{ row.times }}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Ninguém foi chamado hoje.") hint=_("Chame o paciente pela consulta, depois da chegada.") icon="calendar"|concept_icon %}{% endfor %}</tbody></table></div>
 {% endblock %}

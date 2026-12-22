@@ -29,6 +29,7 @@ from skeleton.service_api import (
     NotFound,
     ServiceAPI,
     as_uuid,
+    request_memo,
     service_method,
 )
 
@@ -154,6 +155,23 @@ def initials(name: str) -> str:
     """``M. A. S.`` for "Maria Aparecida da Silva": the panel's label, never the name (at most four)."""
     parts = [part for part in name.split() if part.lower() not in PARTICLES and part[:1].isalpha()]
     return " ".join(f"{part[0].upper()}." for part in parts[:4]) or "—"
+
+
+def panel_label(notice: Any) -> str:
+    """How the panel will call the patient of an ``AppointmentNotice`` (system context of a public link).
+
+    The initials, as ``call`` masks them; empty for an arrival-order session, whose number the
+    notice does not carry: the page then says the call is by the arrival number.
+    """
+    from applications.med_patients.service_api import PatientService
+
+    if notice.mode == "walk_in":
+        return ""
+    try:
+        patient = PatientService().summary(actor=None, patient_id=notice.patient_id)
+    except NotFound:
+        return ""
+    return initials(patient.display_name)[:24]
 
 
 def desk_info(actor: Any, row: Desk) -> DeskInfo:
@@ -282,6 +300,16 @@ class ReceptionService(ServiceAPI):
         Efeitos: nenhum.
         """
         return desk_info(actor, _desk(actor))
+
+    @service_method(read_only=True, since="0.6.0")
+    def follows(self, *, actor: Any) -> bool:
+        """Whether the actor reads the desk: who sees "Painel de chamadas" among the tabs of the agenda.
+
+        Autorização: vínculo ativo do ator; só diz se a recepção é legível para ele.
+        Erros: nenhum.
+        Efeitos: nenhum.
+        """
+        return request_memo("med_reception.follows", actor.pk, lambda: _queryset(Desk, actor).exists())
 
     @service_method(read_only=True, since="0.4.0")
     def is_set_up(self, *, actor: Any) -> bool:

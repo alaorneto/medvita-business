@@ -1,0 +1,13 @@
+{% extends "account/base_entrance.html" %}{% load i18n static %}{% block head_title %}{% if arrived %}{% translate "Chegada registrada" %}{% else %}{% translate "Avise que chegou" %}{% endif %}{% endblock %}
+{% block extrahead %}<script src="{% static 'med_reception/med_reception.js' %}" type="module"></script>{% endblock %}
+{% block content %}{% if arrived %}<h1>{% translate "Pronto, sua chegada está registrada" %}</h1>
+<p class="mt-4 text-lg font-semibold text-heading" role="status">{% include "med_reception/_panel_label.html" %}</p>
+<p class="mt-2 text-body">{% translate "Aguarde sentado, de olho no painel." %}</p>
+{% include "med_reception/_clinic_contact.html" %}
+{% else %}<h1>{% translate "Avise que chegou" %}</h1>
+{% if refused %}<div class="message error mt-4" role="alert">{% include "skeleton/web/components/icon.html" with name="error" %}<div class="min-w-0"><p class="font-semibold">{% translate "Não encontramos sua consulta de hoje" %}</p><p>{% if last %}{% translate "Fale com a recepção para registrar a sua chegada." %}{% else %}{% translate "Confira o CPF e a data de nascimento e tente de novo. Se preferir, fale com a recepção." %}{% endif %}</p></div></div>{% endif %}
+<form method="post" class="mt-4" autocomplete="off">{% csrf_token %}<div class="form-field"><label for="cpf">{% translate "CPF" %}</label><input id="cpf" name="cpf" inputmode="numeric" data-shape="cpf" placeholder="000.000.000-00" maxlength="14" autocomplete="off" required></div>
+<div class="form-field mt-4"><label for="birth_date">{% translate "Data de nascimento" %}</label><input id="birth_date" name="birth_date" inputmode="numeric" data-shape="date" placeholder="10/05/1984" maxlength="10" autocomplete="off" aria-describedby="birth-date-help" required><p class="helptext" id="birth-date-help">{% translate "Digite só os números: dia, mês e ano." %}</p></div>
+<p class="mt-4 text-sm/6 text-body">{% translate "Não tem CPF? Fale com a recepção." %}</p>
+<div class="mt-6 flex justify-end"><button type="submit" class="btn btn-primary">{% translate "Avisar que cheguei" %}</button></div></form>{% endif %}
+{% endblock %}

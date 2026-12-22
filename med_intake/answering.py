@@ -33,6 +33,8 @@ LIST_COLUMNS = {
     "medication_list": ("name", "dose", "frequency"),
 }
 _DATE_BR = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
+# Typed on a numeric keyboard, without the slashes.
+_DATE_DIGITS = re.compile(r"^(\d{2})(\d{2})(\d{4})$")
 _DATE_ISO = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 _NUMBER = re.compile(r"^-?\d{1,6}([.,]\d{1,2})?$")
 
@@ -48,11 +50,11 @@ __all__ = [
 
 
 def parse_date(text: object) -> dt.date | None:
-    """A date typed as dd/mm/aaaa (or the ISO a date input sends); ``None`` when it is not a real date."""
+    """A date typed as dd/mm/aaaa or ddmmaaaa (or the ISO a date input sends); ``None`` when it is not a real date."""
     if not isinstance(text, str):
         return None
     text = text.strip()
-    found = _DATE_BR.match(text)
+    found = _DATE_BR.match(text) or _DATE_DIGITS.match(text)
     if found:
         day, month, year = (int(part) for part in found.groups())
     else:

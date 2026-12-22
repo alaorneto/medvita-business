@@ -47,7 +47,11 @@ def answer(*, actor: Any, request_id: UUID, post: bool, form: Mapping[str, str])
             raise NotFound()
         row, appointment, _patients = found
         local = appointment.starts_at.astimezone(_zone(actor))
-        when = {"date": date_format(local, "d/m/Y"), "time": date_format(local, "H:i")}
+        when = {
+            "date": date_format(local, "d/m/Y"),
+            "time": date_format(local, "H:i"),
+            "appointment_code": appointment.code,
+        }
         if post and form.get("step") == "submit":
             sent = IntakeService().submit_in_portal(actor=actor, request_id=pk)
             if sent.answered:

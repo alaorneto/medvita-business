@@ -17,9 +17,7 @@ class SetupForm(forms.Form):
         label=gettext_lazy("Quem vê os formulários"),
         required=False,
         widget=forms.CheckboxSelectMultiple,
-        help_text=gettext_lazy(
-            "Para enviar a pré-consulta ao paciente. Só a administração da clínica cria e muda os formulários."
-        ),
+        help_text=gettext_lazy("Quem envia a pré-consulta ao paciente. Só a administração muda os formulários."),
     )
 
     def __init__(self, *args: Any, groups: Any = (), **kwargs: Any) -> None:

@@ -1,4 +1,5 @@
 {% extends "med_intake/settings_page.html" %}{% load i18n skeleton_format %}{% block title %}{{ form_row.name }} · {% translate "Pré-consulta" %} · {{ site_name }}{% endblock %}
+{% block eyebrow %} · <a href="{% url 'med_intake:settings_forms' organization_id %}">{% translate "Pré-consulta" %}</a>{% endblock %}
 {% block heading %}{{ form_row.name }}{% endblock %}
 {% block description %}{% if form_row.description %}<p class="page-description">{{ form_row.description }}</p>{% endif %}<p class="page-description">{% if form_row.is_active %}{{ "active"|status_badge }}{% else %}{{ "inactive"|status_badge }}{% endif %} {% if not form_row.published_version %}{% translate "Ainda não publicado: nenhum paciente recebe este formulário." %}{% elif form_row.draft_changed %}{% blocktranslate with number=form_row.published_version %}O rascunho tem mudanças que ainda não foram publicadas; os pedidos usam a versão {{ number }}.{% endblocktranslate %}{% else %}{% blocktranslate with number=form_row.published_version %}Os pedidos usam a versão {{ number }}, igual a este rascunho.{% endblocktranslate %}{% endif %}</p>{% endblock %}
 {% block body %}

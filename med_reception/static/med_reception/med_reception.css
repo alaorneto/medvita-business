@@ -1,0 +1,34 @@
+/* Recepção app: the panel of the waiting room, read from across the room, and the kiosk, used standing. */
+
+.panel-page { width: 100%; max-width: 80rem; min-height: 100dvh; margin: 0 auto; padding: 2rem 1.5rem; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1.5rem; margin-bottom: 1.5rem; }
+.panel-head h1 { font-size: clamp(1.5rem, 2.5vw, 2.5rem); }
+.panel-call { display: grid; gap: 1rem; padding: clamp(2rem, 6vh, 5rem) 1.5rem; text-align: center; }
+.panel-call-title { font-size: clamp(1.25rem, 2.5vw, 2.25rem); font-weight: 600; color: var(--color-fg-brand); }
+.panel-call-label { font-size: clamp(4rem, 17vw, 15rem); font-weight: 700; line-height: 1; color: var(--color-heading); overflow-wrap: anywhere; }
+.panel-call-room { font-size: clamp(2rem, 6vw, 5rem); font-weight: 600; line-height: 1.1; color: var(--color-fg-brand); overflow-wrap: anywhere; }
+.panel-previous { display: grid; gap: 1rem; margin: 1.5rem 0 0; padding: 0; list-style: none; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+.panel-previous > li { text-align: center; }
+.panel-previous-label { font-size: clamp(1.75rem, 3.5vw, 3rem); font-weight: 600; line-height: 1.2; color: var(--color-heading); }
+.panel-previous-room { margin-top: 0.25rem; font-size: clamp(1rem, 1.6vw, 1.5rem); color: var(--color-fg-brand); overflow-wrap: anywhere; }
+
+.kiosk-page { width: 100%; max-width: 48rem; min-height: 100dvh; margin: 0 auto; padding: 2.5rem 1.5rem; }
+.kiosk-page h1 { font-size: clamp(1.75rem, 4vw, 2.5rem); line-height: 1.2; }
+/* The question is the label of the field: it keeps the size of the title, not of a field label. */
+.kiosk-page h1 label { display: inline; margin: 0; font: inherit; letter-spacing: inherit; color: inherit; }
+.kiosk-lead { margin: 0.5rem 0 1.5rem; font-size: 1.25rem; line-height: 1.5; color: var(--color-body); }
+.kiosk-steps { margin-bottom: 1.5rem; }
+.kiosk-form { display: grid; gap: 1rem; width: 100%; max-width: 26rem; margin: 0 auto; }
+.kiosk-form .kiosk-display { width: 100%; height: 5rem; border-width: 2px; border-color: var(--color-brand); font-size: 2.25rem; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+.kiosk-keypad { display: grid; gap: 0.75rem; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.kiosk-keypad[hidden] { display: none; }
+.kiosk-key { min-height: 4.5rem; border: 1px solid var(--color-default-strong, var(--color-default)); border-radius: var(--radius-base); background: var(--color-neutral-primary-soft); color: var(--color-heading); font-size: 1.5rem; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+.kiosk-key:hover, .kiosk-key:active { background: var(--color-brand-softer); border-color: var(--color-brand); }
+.kiosk-key:focus-visible { outline: 3px solid var(--color-focus, var(--color-brand)); outline-offset: 2px; }
+.kiosk-key-word { font-size: 1.125rem; }
+.kiosk-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.75rem; margin-top: 0.5rem; padding-top: 1.25rem; border-top: 1px solid var(--color-default); }
+.kiosk-actions .btn { min-height: 3.5rem; padding-inline: 1.5rem; font-size: 1.125rem; }
+.kiosk-actions .btn-primary { margin-inline-start: auto; }
+.kiosk-answer { padding: 2rem; text-align: center; }
+.kiosk-answer-label { margin: 0.75rem 0; font-size: clamp(3rem, 12vw, 6rem); font-weight: 700; line-height: 1.1; color: var(--color-heading); }
+.kiosk-text { font-size: 1.25rem; color: var(--color-body); }

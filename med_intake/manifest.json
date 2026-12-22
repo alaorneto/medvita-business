@@ -78,10 +78,11 @@
           "id": "settings",
           "kind": "custom",
           "label": "Pré-consulta",
-          "order": 30,
+          "order": 20,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.records",
           "url_name": "med_intake:settings"
         }
       ],
@@ -101,6 +102,7 @@
       {
         "action": "read",
         "label": "Pré-consulta",
+        "order": 140,
         "subject": "Atendimento",
         "table_key": "med_intake.intakecenter",
         "url_name": "med_intake:pending"
