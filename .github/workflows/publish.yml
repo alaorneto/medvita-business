@@ -1,0 +1,166 @@
+# Publica os pacotes .skapp de todas as apps daqui numa tag de versão, assinados pela chave do publicador
+# katua-tech, com o índice que a fonte GitHub do núcleo lê (docs/releasing.md). A tag e a GitHub Release
+# são criadas pelo workflow "Versão e release" (dev-workflow); este só anexa os arquivos.
+#
+# A montagem é de tools/publish_packages.py, da própria tag e com o núcleo que ela fixa no ci.yml; o CI
+# ensaia a mesma rotina em todo PR. Uma tag anterior à rotina não é publicada.
+#
+# A release é criada com o GITHUB_TOKEN, e um evento criado por ele não dispara outro workflow: por isso
+# este roda quando "Versão e release" termina (workflow_run) e publica a release final mais nova que
+# ainda não tem pacotes. Sem a chave cadastrada, o disparo automático só avisa; a execução manual falha.
+#
+# O agente lê o skeleton-index.json da release marcada Latest no GitHub, e o índice novo vai sempre para
+# ela, mesmo quando a tag publicada é de manutenção. Ele é acumulado, vale 120 dias e é renovado todo mês.
+name: Publicação dos pacotes
+
+on:
+  workflow_run:
+    workflows: ["Versão e release"]
+    types: [completed]
+  release:
+    types: [published]
+  schedule:
+    - cron: "51 6 1 * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da versão a publicar (por exemplo, v0.4.0); vazio só renova o índice"
+        required: false
+        default: ""
+
+permissions:
+  contents: write # anexos da release
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+env:
+  INDEX: skeleton-index.json
+
+jobs:
+  publish:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Tag e modo
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          HAS_KEY: ${{ secrets.SKAPP_SIGNING_KEY != '' && vars.SKAPP_PUBLIC_KEY != '' }}
+          ASKED: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          # newest: a release final criada por último, que pode ser de manutenção. latest: a que o agente lê.
+          newest="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')"
+          latest="$(gh release list --exclude-drafts --limit 100 --json tagName,isLatest --jq '[.[] | select(.isLatest)][0].tagName // ""')"
+          latest="${latest:-${newest}}"
+          tag="${ASKED}"
+          mode="publish"
+          if [ "${EVENT}" = "schedule" ] || { [ "${EVENT}" = "workflow_dispatch" ] && [ -z "${tag}" ]; }; then
+            mode="renew"; tag="${latest}"
+          elif [ "${EVENT}" = "workflow_run" ]; then
+            tag="${newest}"
+            if [ -n "${tag}" ]; then
+              assets="$(gh release view "${tag}" --json assets --jq '.assets[].name')"
+              if grep -q '\.skapp$' <<< "${assets}"; then echo "Nenhuma release nova sem pacotes."; tag=""; fi
+            fi
+          fi
+          if [ -n "${tag}" ] && [ "${HAS_KEY}" != "true" ]; then
+            message="Falta o secret SKAPP_SIGNING_KEY ou a variável SKAPP_PUBLIC_KEY (docs/releasing.md)."
+            if [ "${EVENT}" = "workflow_dispatch" ]; then echo "::error::${message}"; exit 1; fi
+            echo "::warning::${message}"; tag=""
+          fi
+          { echo "tag=${tag}"; echo "latest=${latest}"; echo "mode=${mode}"; } >> "${GITHUB_OUTPUT}"
+          echo "Modo ${mode}, tag ${tag:-nenhuma}, release Latest ${latest:-nenhuma}."
+      - if: steps.tag.outputs.tag != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - if: steps.tag.outputs.tag != ''
+        name: Rotina de publicação da tag
+        id: routine
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if [ -f tools/publish_packages.py ]; then echo "found=true" >> "${GITHUB_OUTPUT}"; exit 0; fi
+          message="A tag ${TAG} é anterior a tools/publish_packages.py e não é publicada."
+          if [ "${EVENT}" = "workflow_dispatch" ]; then echo "::error::${message}"; exit 1; fi
+          echo "::notice::${message}"
+      - if: steps.routine.outputs.found == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+      - if: steps.routine.outputs.found == 'true'
+        name: Núcleo fixado pela tag
+        run: bash tools/install_core.sh
+      - if: steps.routine.outputs.found == 'true'
+        name: Pacotes já publicados e índice anterior
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          LATEST: ${{ steps.tag.outputs.latest }}
+          WORK: ${{ runner.temp }}/publish
+        run: |
+          set -euo pipefail
+          mkdir -p "${WORK}/published" "${WORK}/previous"
+          assets="$(gh release view "${TAG}" --json assets --jq '.assets[].name')"
+          if grep -q '\.skapp$' <<< "${assets}"; then
+            gh release download "${TAG}" --pattern '*.skapp' --dir "${WORK}/published"
+          fi
+          # O índice anterior é o da release Latest ou, se ela não tiver, o mais novo que existe. Uma falha ao
+          # baixar reprova: seguir sem ele tiraria do índice as versões já publicadas.
+          releases="$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName')"
+          for release in ${LATEST} ${releases}; do
+            assets="$(gh release view "${release}" --json assets --jq '.assets[].name')"
+            if grep -qx "${INDEX}" <<< "${assets}"; then
+              gh release download "${release}" --pattern "${INDEX}" --dir "${WORK}/previous"
+              echo "Índice anterior: ${release}."; break
+            fi
+          done
+          ls -l "${WORK}/published" "${WORK}/previous"
+      - if: steps.routine.outputs.found == 'true'
+        name: Pacotes assinados e índice
+        env:
+          SKAPP_SIGNING_KEY: ${{ secrets.SKAPP_SIGNING_KEY }}
+          SKAPP_PUBLIC_KEY: ${{ vars.SKAPP_PUBLIC_KEY }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          MODE: ${{ steps.tag.outputs.mode }}
+          WORK: ${{ runner.temp }}/publish
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          keys="$(mktemp -d)"
+          trap 'rm -rf "${keys}"' EXIT
+          printf '%s\n' "${SKAPP_SIGNING_KEY}" > "${keys}/private.pem"
+          printf '%s\n' "${SKAPP_PUBLIC_KEY}" > "${keys}/public.pem"
+          # Os processos da montagem não herdam a chave pelo ambiente.
+          unset SKAPP_SIGNING_KEY
+          python tools/publish_packages.py "${MODE}" --tag "${TAG}" --work "${WORK}" \
+            --private-key "${keys}/private.pem" --public-key "${keys}/public.pem"
+      - if: steps.routine.outputs.found == 'true'
+        name: Anexar à release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          LATEST: ${{ steps.tag.outputs.latest }}
+          WORK: ${{ runner.temp }}/publish
+        run: |
+          set -euo pipefail
+          # Só os pacotes montados agora e sem --clobber: um pacote publicado nunca é trocado. O índice vai por
+          # último, para nunca apontar um pacote que ainda não está na release.
+          shopt -s nullglob
+          new=("${WORK}"/upload/*.skapp)
+          if [ "${#new[@]}" -gt 0 ]; then gh release upload "${TAG}" "${new[@]}"; fi
+          gh release upload "${TAG}" "${WORK}/index/katua-tech.pub.pem" --clobber
+          gh release upload "${LATEST:-${TAG}}" "${WORK}/index/${INDEX}" --clobber
+          echo "${#new[@]} pacote(s) em ${TAG}; índice em ${LATEST:-${TAG}}."

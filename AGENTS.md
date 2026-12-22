@@ -5,7 +5,7 @@
 Valem integralmente aqui, e não são repetidos:
 
 - o `AGENTS.md` do Skeleton, na tag da release do núcleo instalada (`SKELETON_REF` em `.github/workflows/ci.yml`): <https://github.com/alaorneto/skeleton/blob/v0.42.0/AGENTS.md>;
-- o `AGENTS.md` do Medvita Core, na tag da release instalada (`MEDVITA_CORE_REF` em `.github/workflows/ci.yml`): <https://github.com/alaorneto/medvita-core/blob/v0.31.0/AGENTS.md>, e o sistema de design **v6** em `DESIGN.md` do Medvita Core (`alaorneto/medvita-core#329`). As regras da suíte (camadas, acesso por contêiner, relações entre apps, dinheiro, datas, texto visível, interface v6, dados pessoais e de saúde, retenção, testes) são as de lá.
+- o `AGENTS.md` do Medvita Core, na tag da release instalada (`MEDVITA_CORE_REF` em `.github/workflows/ci.yml`): <https://github.com/alaorneto/medvita-core/blob/v0.31.1/AGENTS.md>, e o sistema de design **v6** em `DESIGN.md` do Medvita Core (`alaorneto/medvita-core#329`). As regras da suíte (camadas, acesso por contêiner, relações entre apps, dinheiro, datas, texto visível, interface v6, dados pessoais e de saúde, retenção, testes) são as de lá.
 
 Em divergência, vale o do núcleo; depois, o do Medvita Core. Este arquivo guarda só o que é próprio do Medvita Business.
 
@@ -14,7 +14,7 @@ Em divergência, vale o do núcleo; depois, o do Medvita Core. Este arquivo guar
 1. `README.md` e este arquivo.
 2. `docs/architecture.md` e `docs/roadmap.md`, que diz a fase e a ordem dos epics.
 3. Os `AGENTS.md` acima e o `docs/extension-points.md` do Medvita Core, que diz por onde uma app se pluga.
-4. `docs/development.md` (ambiente, testes e o que o CI roda), `docs/extension-points.md` (o checklist de toda app nova e o que cada app vai oferecer) e `docs/compliance.md` (base legal e retenção de cada app).
+4. `docs/development.md` (ambiente, testes e o que o CI roda), `docs/extension-points.md` (o checklist de toda app nova e o que cada app vai oferecer), `docs/compliance.md` (base legal e retenção de cada app) e `docs/releasing.md` (como os pacotes são publicados).
 5. O `AGENTS.md` e a `docs/spec.md` da app em que vai trabalhar, quando ela existir. A app de referência `tests/apps/med_business_example/` é o modelo mínimo.
 
 ## Fronteiras do repositório

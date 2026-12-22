@@ -23,7 +23,7 @@ env:
   # referências do AGENTS.md e as versões mínimas dos manifestos.
   SKELETON_REF: v0.42.0
   SKELETON_REPOSITORY: alaorneto/skeleton
-  MEDVITA_CORE_REF: v0.31.0
+  MEDVITA_CORE_REF: v0.31.1
   RUFF_VERSION: "0.17.4"
 
 jobs:
@@ -178,6 +178,25 @@ jobs:
           done
           test "${built}" -gt 0
           ls -l "${RUNNER_TEMP}/dist"
+      - name: Ensaio da publicação (tools/publish_packages.py)
+        # A rotina do publish.yml, com a chave descartável e a versão atual dos manifestos: publica todas
+        # as apps, publica de novo sem remontar nenhuma e renova o índice. Nada sai do job.
+        run: |
+          tag="v$(python -c 'import json; print(json.load(open("med_messages/manifest.json"))["version"])')"
+          work="${RUNNER_TEMP}/publish"
+          rehearse() {
+            python tools/publish_packages.py "$1" --tag "${tag}" --ref HEAD --work "${work}" \
+              --private-key "${RUNNER_TEMP}/ci.pem" --public-key "${RUNNER_TEMP}/ci.pub.pem"
+          }
+          rehearse publish
+          mkdir -p "${work}/published" "${work}/previous"
+          mv "${work}"/upload/*.skapp "${work}/published/"
+          for command in publish renew; do
+            sleep 1  # A geração do índice é a hora em segundos e tem de crescer.
+            mv "${work}/index/skeleton-index.json" "${work}/previous/"
+            rehearse "${command}"
+            test -z "$(ls -A "${work}/upload")"
+          done
 
   # Agregador exigido pelo ruleset da main: falha se qualquer job acima falhar.
   ci:

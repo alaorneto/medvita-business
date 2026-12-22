@@ -9,8 +9,8 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.31.0,<0.32.0",
-    "io.medvita.scheduling": ">=0.31.0,<0.32.0"
+    "io.medvita.patients": ">=0.31.1,<0.32.0",
+    "io.medvita.scheduling": ">=0.31.1,<0.32.0"
   },
   "description": "Mensagens aos pacientes (lembrete, confirmação, lista de espera, pesquisa e retorno) pelo canal e pelo consentimento de contato do cadastro do Medvita Core, e campanhas a quem consentiu com marketing.",
   "files": [],
@@ -207,5 +207,5 @@
     },
     "urls": "applications.med_messages.urls"
   },
-  "version": "0.5.0"
+  "version": "0.5.2"
 }

@@ -9,9 +9,9 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.31.0,<0.32.0",
-    "io.medvita.patients": ">=0.31.0,<0.32.0",
-    "io.medvita.scheduling": ">=0.31.0,<0.32.0",
+    "io.medvita.finance": ">=0.31.1,<0.32.0",
+    "io.medvita.patients": ">=0.31.1,<0.32.0",
+    "io.medvita.scheduling": ">=0.31.1,<0.32.0",
     "io.medvita.signature": ">=0.3.0,<1.0.0"
   },
   "description": "NFS-e nacional de cada pagamento do consultório (CNPJ): conferência do pagamento, envio da DPS assinada ao emissor nacional, DANFSe, cancelamento no estorno e o relatório do mês para a contabilidade.",
@@ -98,5 +98,5 @@
     },
     "urls": "applications.med_nfse.urls"
   },
-  "version": "0.5.0"
+  "version": "0.5.2"
 }

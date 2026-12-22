@@ -85,6 +85,7 @@ def page(visit: Any) -> Any:
     """The handler of the link (``register_public_link``), in ``system_context`` of the organization."""
     from django.http import JsonResponse
 
+    from applications.med_patients.service_api import clinic_timezone
     from skeleton.service_api.public_links import PublicLinkDocument
 
     from .models import Certificate, DocumentSignature
@@ -116,5 +117,7 @@ def page(visit: Any) -> Any:
         not_before=certificate.not_before if certificate else None,
         not_after=certificate.not_after if certificate else None,
         signed_at=row.signed_at,
+        # A public link has no user, so the core leaves the server's zone active (#256).
+        zone=clinic_timezone(actor=None).name,
         download_url=f"{visit.url}?{query}",
     )
