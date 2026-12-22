@@ -76,7 +76,10 @@ def test_the_invitation_and_the_code_go_by_whatsapp_and_only_who_confirms_is_adm
     client.force_login(person)
     page = client.get(path).content.decode()
     assert "5678" in page and "91234" not in page
-    assert client.post(path, {"action": "confirm", "code": "000000"}).status_code == 400
+    # A refused code asks again on the same page (Skeleton 0.42) and admits nobody.
+    assert client.post(path, {"action": "confirm", "code": "000000"}).status_code == 200
+    with ready.clinic.as_user(ready.side.reception):
+        assert PortalLink.objects.get(pk=link.sysid).status == PortalLink.Status.INVITED
     with django_capture_on_commit_callbacks(execute=True):
         assert client.post(path, {"action": "send"}).status_code == 200
     code_message = whatsapp.sent[-1]
