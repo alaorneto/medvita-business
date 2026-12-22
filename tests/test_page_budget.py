@@ -112,7 +112,7 @@ MIN_ROUTES = {
     "med_equipment": 6,
     "med_health_receipt": 5,
     "med_insights": 3,
-    "med_insurance": 10,
+    "med_insurance": 11,
     "med_intake": 11,
     "med_interop": 10,
     "med_inventory": 7,

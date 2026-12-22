@@ -219,6 +219,25 @@ class Scenario:
         with self.clinic.as_user(user or self.side.finance) as actor:
             return InsuranceService().import_statement(actor=actor, operator_id=operator.sysid, content=content)
 
+    def open_desk(self) -> Any:
+        with self.as_finance() as actor:
+            return FinanceService().open_session(actor=actor, idempotency_key=self.key("session"))
+
+    def receive(self, statement_id: Any, amounts: Any = None, user: Any = None, **values: Any) -> Any:
+        """Confirm the deposit of a statement: ``amounts`` by guide, or the amounts the page proposes."""
+        service = InsuranceService()
+        with self.clinic.as_user(user or self.side.finance) as actor:
+            if amounts is None:
+                lines = service.receipt_lines(actor=actor, statement_id=statement_id)
+                amounts = tuple((line.guide.sysid, line.proposed) for line in lines)
+            return service.receive_statement(
+                actor=actor,
+                statement_id=statement_id,
+                amounts=tuple(amounts),
+                idempotency_key=values.pop("idempotency_key", self.key("receive")),
+                **values,
+            )
+
     def charges(self) -> list[Any]:
         with self.as_finance() as actor:
             rows = FinanceService().charges(actor=actor, page_size=100).items

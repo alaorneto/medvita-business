@@ -6,14 +6,14 @@ Regras do repositório: [`../AGENTS.md`](../AGENTS.md), e por ele as do núcleo 
 
 Faturamento de convênio no padrão TISS: operadoras, tabelas de preço TUSS, a carteirinha do paciente ligada à operadora e as guias de consulta e SP/SADT, cada uma com a conta no Financeiro.
 
-Também monta o lote XML TISS 04.03.00, validado pelo XSD oficial (#108, #224), e importa o demonstrativo de análise de conta, com as glosas e o recurso (#109).
+Também monta o lote XML TISS 04.03.00, validado pelo XSD oficial (#108, #224), e importa o demonstrativo de análise de conta, com as glosas e o recurso (#109). Registra no Financeiro o que a operadora depositou e concilia faturado, recebido, glosado e pendente (#110).
 
-**Não faz ainda:** conciliação (#110) e webservice da operadora (#111, decidido no ADR 6).
+**Não faz ainda:** webservice da operadora (#111, decidido no ADR 6).
 
 ## Tabelas
 
 - **Contêiner:** `InsuranceBook`.
-- **Derivadas:** `Operator`, `PriceTable`, `PriceItem`, `Guide`, `ProfessionalCode`, `Batch`, `BatchGuide`, `Statement`, `StatementGuide` e `Gloss`.
+- **Derivadas:** `Operator`, `PriceTable`, `PriceItem`, `Guide`, `ProfessionalCode`, `Batch`, `BatchGuide`, `Statement`, `StatementGuide`, `Gloss` e `GuideReceipt`.
 - **Global:** `TussProcedure`, gravada só por `load_insurance_tuss`.
 - **Dados pessoais:** o paciente por referência; o número da carteirinha copiado na guia emitida, em `personal_fields` (a guia TISS não leva o nome do titular). O procedimento da guia é dado de saúde: não vai para URL, log nem evento.
 
@@ -27,6 +27,8 @@ Também monta o lote XML TISS 04.03.00, validado pelo XSD oficial (#108, #224), 
 6. Um lote fechado nunca muda: o XML é refeito dos dados congelados e conferido pelo SHA-256 gravado. Uma guia está em um lote vivo só.
 7. Um demonstrativo é guardado uma vez por operadora e número, e nunca muda; a análise da guia é a do demonstrativo mais recente.
 8. Todo XML do TISS é lido por `tiss/validation.py` (sem DOCTYPE, entidade nem rede) e validado pelos XSD de `tiss/schemas/`, que nunca são editados (`SOURCE.md`). A `lxml` vem do núcleo e não entra no pacote.
+9. O recebimento é um pagamento do Financeiro feito como a pessoa, um por demonstrativo e guia (restrição do banco); o `received_amount` da guia é a soma dos recebimentos não estornados.
+10. Os eventos da guia levam só os campos de `GUIDE_EVENT_FIELDS`, o estado depois da mudança, e nunca o paciente, a carteirinha, o profissional, o procedimento nem o número da guia.
 
 ## Testes e especificação
 

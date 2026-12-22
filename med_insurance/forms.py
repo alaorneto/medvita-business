@@ -207,3 +207,26 @@ class AppealForm(forms.Form):
         widget=forms.Textarea(attrs={"rows": 3}),
         help_text=gettext_lazy("Até 500 caracteres; envie o recurso pelo portal da operadora."),
     )
+
+
+RECEIPT_METHODS = (
+    ("bank_transfer", gettext_lazy("Transferência")),
+    ("pix", gettext_lazy("Pix")),
+    ("other", gettext_lazy("Outro")),
+)
+
+
+class ReceiptForm(forms.Form):
+    """How the operator deposited the amounts of a statement (#110); the amounts come one per guide."""
+
+    method = forms.ChoiceField(label=gettext_lazy("Forma do depósito"), choices=RECEIPT_METHODS)
+
+
+class ReconciliationForm(forms.Form):
+    start = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(attrs={"type": "date"}))
+    end = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(attrs={"type": "date"}))
+    operator = forms.ChoiceField(label=gettext_lazy("Operadora"), required=False)
+
+    def __init__(self, *args: Any, operators: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["operator"].choices = [("", gettext_lazy("Todas")), *((str(o.sysid), o.name) for o in operators)]

@@ -80,6 +80,7 @@ class MedInsuranceConfig(AppConfig):
                     "card_chosen_at",
                     "number",
                     "operator",
+                    "operator_name",
                     "coverage_id",
                     "card_number",
                     "plan_name",
@@ -97,6 +98,7 @@ class MedInsuranceConfig(AppConfig):
                     "released_amount",
                     "glossed_amount",
                     "analysed_on",
+                    "received_amount",
                 ),
                 ("card_number",),
                 "book",
@@ -200,6 +202,22 @@ class MedInsuranceConfig(AppConfig):
                 (),
                 "statement",
                 gettext_lazy("Glosas e recursos"),
+            ),
+            (
+                models.GuideReceipt,
+                (
+                    "guide",
+                    "statement",
+                    "statement_guide",
+                    "amount",
+                    "method",
+                    "payment_id",
+                    "received_by",
+                    "reversed_at",
+                ),
+                (),
+                "guide",
+                gettext_lazy("Recebimentos das guias"),
             ),
         )
         for model, fields, personal, parent, label in derived:

@@ -95,6 +95,35 @@ def on_appointment_completed(envelope: Any) -> None:
     complete_guide(guide.pk, actor=None, coverage=coverage, professional=professional, views=_views(book))
 
 
+def on_payment_reversed(envelope: Any) -> None:
+    """``med_finance.payment_reversed``: a deposit of the operator reversed in the Finance leaves the guide (#110).
+
+    The payment is found by its ``sysid`` among the receipts this app registered; the receipt gets
+    ``reversed_at`` and the guide's ``received_amount`` drops by its amount. A payment that is not one
+    of this app's, or a repeated event, changes nothing.
+    """
+    from django.db import transaction
+    from django.utils import timezone
+
+    from .models import Guide, GuideReceipt
+    from .service_api import RECONCILED_EVENT, publish_guide
+
+    with transaction.atomic():
+        receipt = (
+            GuideReceipt.objects.select_for_update()
+            .filter(payment_id=envelope.record_sysid, reversed_at__isnull=True)
+            .first()
+        )
+        if receipt is None:
+            return
+        receipt.reversed_at = timezone.now()
+        receipt.save(update_fields={"reversed_at"})
+        guide = Guide.objects.select_for_update().get(pk=receipt.guide_id)
+        guide.received_amount = max(guide.received_amount - receipt.amount, 0)
+        guide.save(update_fields={"received_amount"})
+        publish_guide(None, guide, RECONCILED_EVENT)
+
+
 def keeps_patient(*, patient_id: UUID) -> str | None:
     """Retention guard: a guide issued in the last five years keeps the patient (billing to the operator)."""
     from datetime import date
@@ -181,12 +210,12 @@ def register_all() -> None:
         register_retention_guard,
         register_setup_step,
     )
-    from skeleton.events.registry import register_consumer
+    from skeleton.events.registry import EventType, register_consumer, register_event_type
     from skeleton.sequences.registry import SequenceSpec, register_sequence
     from skeleton.system.slots import contribute
     from skeleton.web.vocabulary import register_status
 
-    from .service_api import BATCH_SEQUENCE, GUIDE_SEQUENCE
+    from .service_api import BATCH_SEQUENCE, GUIDE_EVENT_FIELDS, GUIDE_SEQUENCE, ISSUED_EVENT, RECONCILED_EVENT
 
     register_consumer(
         "med_scheduling.appointment_completed",
@@ -194,6 +223,20 @@ def register_all() -> None:
         on_appointment_completed,
         owner_app=APP_LABEL,
     )
+    register_consumer(
+        "med_finance.payment_reversed",
+        "med_insurance.receipt_on_reversed",
+        on_payment_reversed,
+        owner_app=APP_LABEL,
+    )
+    # The guide's state for other apps (Indicadores, #28): never the patient, card, professional,
+    # procedure nor the guide's number (docs/service-api.md, "Eventos").
+    for code in (ISSUED_EVENT, RECONCILED_EVENT):
+        register_event_type(
+            EventType(
+                code=code, table_key="med_insurance.guide", payload_fields=GUIDE_EVENT_FIELDS, owner_app=APP_LABEL
+            )
+        )
     register_sequence(SequenceSpec(key=GUIDE_SEQUENCE, period="none", template="{number:08d}", owner_app=APP_LABEL))
     # ``numeroLote`` and ``sequencialTransacao`` (st_texto12) of the batch (#108).
     register_sequence(SequenceSpec(key=BATCH_SEQUENCE, period="none", template="{number:06d}", owner_app=APP_LABEL))

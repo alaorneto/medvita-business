@@ -11,13 +11,15 @@ A app fatura as consultas pagas por convênio no padrão TISS da ANS. Nesta etap
 
 - **Demonstrativo e glosas (#109):** o faturista importa o demonstrativo de análise de conta que a operadora devolve, vê o que cada guia teve liberado e glosado, com o motivo TISS por item, e registra o recurso de cada glosa.
 
-A conciliação (#110) e o webservice das operadoras (#111, decidido no ADR 6) vêm depois.
+- **Recebimento e conciliação (#110):** o faturista confirma, por guia de um demonstrativo, o que a operadora depositou; cada valor entra como pagamento da conta da guia no Financeiro. O relatório de conciliação mostra, por operadora e período, o faturado, o recebido, o glosado e o pendente.
+
+O webservice das operadoras (#111, decidido no ADR 6) vem depois.
 
 ## Contract
 
 - **Serviço:** `InsuranceService` em `service_api.py`, descrito em [service-api.md](service-api.md).
 - **Contêiner:** `InsuranceBook`, um por organização. O Financeiro lê e altera; a recepção só lê. Outros grupos são escolhidos no passo de configuração.
-- **Tabelas derivadas do livro:** operadoras, tabelas de preço, preços, guias, CBO-S dos profissionais, lotes e as guias de cada lote.
+- **Tabelas derivadas do livro:** operadoras, tabelas de preço, preços, guias, CBO-S dos profissionais, lotes e as guias de cada lote, demonstrativos, as guias e as glosas de cada um e os recebimentos das guias.
 - **Tabela global:** `TussProcedure` (código de 8 dígitos, termo, versão `AAAAMM`, `listed`).
 - **Autorização:** os métodos pedem a leitura ou a alteração do livro. As carteirinhas pedem a leitura do paciente (`PatientService.coverages`). A emissão por uma pessoa (`issue_guides`) pede também a leitura da consulta e do paciente e a alteração no caixa padrão, porque faz a conta pelo `FinanceService.create_charge`; a do evento roda sem ator, pelos métodos de sistema do Core.
 - **Operadora:**
@@ -65,6 +67,15 @@ A conciliação (#110) e o webservice das operadoras (#111, decidido no ADR 6) v
   - **Análise da guia:** paga (liberado todo, sem glosa), glosada em parte, glosada (nada liberado) ou em análise (nada liberado nem glosado, situação recebido, em análise, aguardando liberação ou aguardando informação). Vale o demonstrativo mais recente (pela data de emissão); um mais antigo importado depois não a muda.
   - **Situações da análise:** paga (`success`), glosada em parte (`warning`), glosada (`danger`) e em análise (`neutral`), por `register_status`.
 - **Recurso (`appeal_gloss`):** quem altera o livro registra, uma vez, a justificativa do recurso de cada glosa (até 500 caracteres, o `st_texto500` do TISS), com quem e quando. O recurso vai à operadora pelo portal dela; a resposta chega num demonstrativo novo da guia, que atualiza a análise.
+- **Recebimento (`receive_statement`, ADR 9):**
+  - Na tela do demonstrativo, quem altera o livro e o caixa confirma o que a operadora depositou por guia. O valor proposto é o liberado no demonstrativo menos o já recebido da guia, até o saldo da conta: `min(max(liberado - recebido, 0), saldo)`. A pessoa o muda (um demonstrativo depois de recurso pode trazer o valor todo ou só a diferença); 0 pula a guia.
+  - Cada valor vai ao Financeiro como a pessoa (`register_payment`, por transferência, Pix ou outro, sem recibo ao paciente), uma vez por demonstrativo e guia (restrição do banco): confirmar de novo não registra nada.
+  - Tudo ou nada: um valor acima do saldo da conta recusa a confirmação inteira, com o número da guia. Sem caixa aberto, a mensagem pede para abrir o caixa padrão no Financeiro.
+  - A guia guarda o `received_amount`, o que esta app registrou. O estorno do pagamento no Financeiro (`payment_reversed`) o tira da guia.
+  - **A parte glosada continua em aberto na conta do Financeiro:** o Core não tem a baixa parcial de uma conta por origem. A conta de uma guia glosada em parte fica parcialmente paga, e a glosada fica em aberto; o relatório de conciliação mostra a glosa à parte.
+  - O pagamento da operadora chega à NFS-e e à Receita Saúde como qualquer outro: a NFS-e, quando a clínica emite, vai à operadora (pagadora da conta, pelo CNPJ); a Receita Saúde, que é do paciente, recusa o pagador com CNPJ.
+- **Conciliação (`reconciliation`):** por operadora, as guias emitidas de consultas no período (até um ano): faturado (o valor da guia), recebido, glosado (pelo demonstrativo mais recente) e pendente (`max(faturado - recebido - glosado, 0)` por guia). Os totais somam as guias. O CSV (`;`, CRLF, UTF-8 com BOM) protege a célula que começaria uma fórmula com um apóstrofo; o nome é `convenios-conciliacao-<início>-<fim>.csv`, sem dado pessoal, com `Cache-Control: no-store`.
+- **Eventos:** `med_insurance.guide_issued` e `med_insurance.guide_reconciled`, com o estado da guia depois da mudança e sem dado pessoal ([service-api.md](service-api.md#eventos)).
 - **Retenção:** a guia emitida nos últimos 5 anos impede anonimizar o paciente (faturamento e demonstrativos, [conformidade](../../docs/compliance.md)).
 - **Dados do titular:** o relatório lista cada guia que quem pede lê, com o dia, o número, a situação e a operadora.
 - **Exclusão:** nada é excluído. A operadora e a tabela saem por `is_active`, o preço por exclusão lógica, a guia pela situação.
@@ -82,7 +93,8 @@ A conciliação (#110) e o webservice das operadoras (#111, decidido no ADR 6) v
 | Leitura na trilha | Não se aplica nesta etapa: a guia ainda não leva CID nem conteúdo do prontuário (ADR 1) |
 | Origem de conta | `register_charge_origin` (Convênios), de terceiro (`third_party`): fora do saldo do paciente |
 | Encaixes | O painel `med_insurance.cards` em `med_patients.summary` |
-| Consumidores de evento | `med_scheduling.appointment_completed` |
+| Consumidores de evento | `med_scheduling.appointment_completed` e `med_finance.payment_reversed` |
+| Eventos publicados | `med_insurance.guide_issued` e `med_insurance.guide_reconciled` (sem dado pessoal) |
 | Integração externa | Não nesta etapa (#111 começa por ADR) |
 | Conformidade | Linha em `docs/compliance.md` |
 
@@ -95,3 +107,5 @@ A conciliação (#110) e o webservice das operadoras (#111, decidido no ADR 6) v
 - O evento repetido e a emissão repetida não duplicam a guia nem a conta; a consulta particular não gera nada.
 - O lote gerado passa no XSD, nas guias de consulta e SP/SADT, com o hash MD5 das folhas; a guia já faturada não entra em outro lote; o lote só é baixado por quem altera o livro, na organização dele.
 - Importar o demonstrativo marca as guias pagas e glosadas; importar de novo não duplica; o de outra operadora ou de outro prestador é recusado.
+- Registrar o recebimento de um demonstrativo baixa as contas no Financeiro; o relatório soma as guias por operadora e período; o valor maior que o saldo recusa o recebimento inteiro; o estorno no Financeiro volta à guia.
+- O pagamento da operadora não vira Receita Saúde nem NFS-e do paciente.

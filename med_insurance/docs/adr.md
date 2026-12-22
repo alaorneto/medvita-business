@@ -278,3 +278,50 @@ Depois do lote, a operadora devolve o demonstrativo de análise de conta (`demon
 
 - Se as operadoras mandam um demonstrativo novo, com outro número, quando refazem a análise depois do recurso (o que esta decisão supõe), ou se reenviam o mesmo número.
 
+## 9. O recebimento da operadora e a conciliação (#110)
+
+## Context
+
+A operadora deposita, de uma vez, o que liberou nos demonstrativos. A conta de cada guia está no Financeiro, com a operadora como pagadora (ADR 1). O faturista precisa baixar essas contas, ver o que falta receber e o que foi glosado, e os Indicadores precisam saber da guia sem dado pessoal.
+
+## Decision
+
+- **O recebimento é confirmado por uma pessoa:**
+  - É confirmado por demonstrativo e guia, na tela do demonstrativo, porque o depósito da operadora não chega à app.
+  - O valor proposto é `min(max(liberado - recebido, 0), saldo da conta)`. A pessoa o muda, porque o demonstrativo depois de recurso pode trazer o valor todo ou só a diferença.
+- **Pelo Financeiro, como a pessoa:**
+  - Cada valor é um `register_payment` da conta da guia, com `issue_receipt=False`: o recibo do caixa é do paciente, e quem paga é a operadora.
+  - É preciso o caixa padrão aberto (`no_open_session`), como em qualquer recebimento.
+  - A chave é por demonstrativo e guia, e um registro `GuideReceipt` por demonstrativo e guia (restrição do banco) impede o segundo pagamento, mesmo de outra pessoa.
+- **Tudo ou nada:**
+  - Os valores são conferidos contra o saldo de cada conta antes de qualquer pagamento, e a recusa diz o número da guia.
+  - Tudo roda numa transação com o demonstrativo travado.
+- **O estorno é seguido pelo evento:**
+  - O payload de `med_finance.payment_reversed` tem a conta, e o registro do evento é o pagamento. O `GuideReceipt` guarda o `sysid` do pagamento: o consumidor o acha, marca `reversed_at` e tira o valor do `received_amount` da guia.
+  - Ler o total pago da conta a cada relatório foi descartado: misturaria o que outra pessoa recebeu no caixa com o que veio da operadora, e não daria o evento da guia.
+- **A conciliação soma as guias:**
+  - Por operadora e período da consulta: faturado, recebido, glosado (do demonstrativo mais recente) e pendente, `max(faturado - recebido - glosado, 0)` por guia.
+  - O CSV protege a célula que começaria uma fórmula, como as outras apps.
+- **Eventos da guia:**
+  - `guide_issued` e `guide_reconciled`, com o estado depois da mudança: operadora, nome da operadora (cópia congelada na emissão), dia, tipo, situação e os valores faturado, recebido e glosado.
+  - Nunca saem o paciente, a carteirinha, o profissional, o procedimento nem o número da guia.
+
+### Consequences
+
+- As contas das guias pagas ficam quitadas no Financeiro, e as glosadas em parte ficam parcialmente pagas.
+- **A parte glosada fica em aberto no Financeiro.** O Core não tem a baixa parcial (abatimento) de uma conta por origem, então a conta glosada não fecha sozinha. A conciliação mostra a glosa, e o abatimento é uma issue do Medvita Core.
+- O pagamento da operadora chega à NFS-e e à Receita Saúde pelo `payment_registered`, como qualquer pagamento:
+  - a NFS-e, quando a clínica emite pelo CNPJ, vai à operadora, que é a pagadora da conta;
+  - a Receita Saúde recusa o pagador com CNPJ (`payer_is_company`).
+  - Nenhuma das duas vira documento do paciente (teste `tests/integration/test_insurance_deposit.py`).
+
+### Fora do escopo
+
+- O demonstrativo de pagamento (`demonstrativoPagamento`) e a leitura do extrato bancário.
+- O abatimento da glosa no Financeiro (issue do Core).
+- A NFS-e por fatura da operadora, em vez de uma por recebimento de guia.
+
+### Perguntas abertas
+
+- Se a clínica prefere uma NFS-e por fatura (lote) à operadora a uma por recebimento de guia. Hoje a NFS-e no modo de conferência mostra cada uma antes do envio.
+

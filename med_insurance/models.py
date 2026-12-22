@@ -175,6 +175,8 @@ class Guide(OrganizationRecord):
     # Filled when issued, from the services of Medvita Core.
     number = models.CharField(max_length=20, blank=True)
     operator = models.ForeignKey(Operator, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    # The operator's name as it was when the guide was issued: a frozen copy, for the events (#110).
+    operator_name = models.CharField(max_length=120, blank=True)
     coverage_id = models.UUIDField(null=True, blank=True)
     # ``numeroCarteira`` of the TISS: up to 20 characters. The guide carries no beneficiary name.
     card_number = models.CharField(max_length=20, blank=True)
@@ -197,6 +199,8 @@ class Guide(OrganizationRecord):
     released_amount = models.PositiveIntegerField(default=0)
     glossed_amount = models.PositiveIntegerField(default=0)
     analysed_on = models.DateField(null=True, blank=True)
+    # What this app registered as received from the operator in the Finance, less what was reversed (#110).
+    received_amount = models.PositiveIntegerField(default=0)
     immutable_fields = ("book_id", "appointment_id", "patient_id", "performed_on")
 
     class Meta(OrganizationRecord.Meta):
@@ -454,3 +458,33 @@ class Gloss(OrganizationRecord):
 
     class Meta(OrganizationRecord.Meta):
         ordering = ("statement_guide", "item", "sysid")
+
+
+class GuideReceipt(OrganizationRecord):
+    """What the operator deposited for a guide of a statement, registered in the Finance as a payment (#110).
+
+    One per statement and guide (database constraint): confirming the statement again registers
+    nothing more. The payment is the Finance's; when it is reversed there (``payment_reversed``),
+    the receipt gets ``reversed_at`` and the guide's ``received_amount`` drops by its amount.
+    """
+
+    guide = models.ForeignKey(Guide, on_delete=models.PROTECT, related_name="+")
+    statement = models.ForeignKey(Statement, on_delete=models.PROTECT, related_name="+")
+    statement_guide = models.ForeignKey(StatementGuide, on_delete=models.PROTECT, related_name="+")
+    amount = models.PositiveIntegerField()
+    method = models.CharField(max_length=20)
+    payment_id = models.UUIDField()
+    received_by = models.UUIDField(null=True, blank=True)
+    reversed_at = models.DateTimeField(null=True, blank=True)
+    immutable_fields = ("guide_id", "statement_id", "statement_guide_id", "amount", "method", "payment_id")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "statement_guide"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_insurance_one_receipt_per_statement_guide",
+            ),
+            models.CheckConstraint(condition=Q(amount__gt=0), name="med_insurance_receipt_amount"),
+        ]
+        ordering = ("-created_at", "sysid")

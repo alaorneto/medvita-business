@@ -50,6 +50,9 @@ A autorização de cada método está na docstring dele e no resumo de [spec.md]
 | `statement(*, actor, statement_id) -> StatementDetail` | Um demonstrativo, as guias e as glosas |
 | `guide_glosses(*, actor, guide_id) -> tuple[GlossInfo, ...]` | As glosas de uma guia em todos os demonstrativos |
 | `appeal_gloss(*, actor, gloss_id, text, expected_revision) -> GlossInfo` | Registra o recurso de uma glosa |
+| `receipt_lines(*, actor, statement_id) -> tuple[ReceiptLine, ...]` | As guias de um demonstrativo a receber e o valor proposto de cada uma |
+| `receive_statement(*, actor, statement_id, amounts, method, idempotency_key) -> ReceiptResult` | Registra no Financeiro o que a operadora depositou por guia, tudo ou nada |
+| `reconciliation(*, actor, start, end, operator_id) -> ReconciliationReport` | Faturado, recebido, glosado e pendente por operadora no período |
 
 ## DTOs
 
@@ -60,20 +63,44 @@ Os DTOs são congelados, e as datas e horas estão em UTC:
 - `ProcedureInfo` e `CardInfo`;
 - `GuideInfo` e `IssueResult`;
 - `ProviderInput`, `ProfessionalCodeInfo`, `BatchInfo`, `BatchDetail` e `BatchFile`;
-- `StatementInfo`, `StatementGuideInfo`, `StatementDetail`, `StatementImport` e `GlossInfo`. `GuideInfo` ganha `analysis`, `released_amount`, `glossed_amount` e `analysed_on`.
+- `StatementInfo`, `StatementGuideInfo`, `StatementDetail`, `StatementImport` e `GlossInfo`. `GuideInfo` ganha `analysis`, `released_amount`, `glossed_amount` e `analysed_on`;
+- `ReceiptLine`, `ReceiptResult`, `ReconciliationRow` e `ReconciliationReport` (#110). `GuideInfo` ganha `received_amount`.
 
 ## Eventos
 
-A app não publica eventos. Ela consome `med_scheduling.appointment_completed` e, sem ator, lê `SchedulingService.appointment_notice` (forma de pagamento, código de faturamento, profissional e carteirinha) e `PatientService.coverage`, cria a guia e a emite com a conta de `FinanceService.create_charge_by_origin`.
+Publicados na mesma transação da mudança, com `EventService().publish`; o registro é a guia (`med_insurance.guide`). O payload é o estado da guia **depois** da mudança, nunca a diferença:
+
+| Evento | Quando |
+|---|---|
+| `med_insurance.guide_issued` | A guia é emitida (com a conta no Financeiro), pelo consumidor, por `issue_guides` ou por `choose_card` |
+| `med_insurance.guide_reconciled` | Um demonstrativo importado muda a guia, um recebimento é registrado (`receive_statement`) ou o estorno de um recebimento no Financeiro é seguido |
+
+| Campo | Conteúdo |
+|---|---|
+| `operator` | O `sysid` da operadora |
+| `operator_name` | O nome da operadora como estava na emissão (cópia congelada na guia) |
+| `performed_on` | O dia da consulta (ISO) |
+| `kind` | `consultation` ou `sadt` |
+| `status` | A situação da guia (`issued`) |
+| `amount` | O valor faturado, em centavos |
+| `received_amount` | O recebido da operadora registrado no Financeiro por esta app, menos os estornos |
+| `glossed_amount` | O glosado pelo demonstrativo mais recente |
+
+Nunca saem o paciente, a carteirinha, o profissional, o procedimento nem o número da guia. Não há `guide_cancelled`: uma guia emitida não se cancela (só a pendente se descarta, e ela nunca foi publicada).
+
+A app consome:
+
+- `med_scheduling.appointment_completed`: sem ator, lê `SchedulingService.appointment_notice` (forma de pagamento, código de faturamento, profissional e carteirinha) e `PatientService.coverage`, cria a guia e a emite com a conta de `FinanceService.create_charge_by_origin`;
+- `med_finance.payment_reversed` (#110): o pagamento que esta app registrou, achado pelo `sysid` entre os recebimentos dela, sai do `received_amount` da guia; um pagamento que não é dela não muda nada.
 
 ## Pontos de extensão usados
 
-- **Financeiro:** `register_charge_origin` (com `third_party`), `FinanceService.create_charge` e `create_charge_by_origin`.
+- **Financeiro:** `register_charge_origin` (com `third_party`), `FinanceService.create_charge`, `create_charge_by_origin`, `charges_by_id`, `register_payment` (sem recibo) e o evento `payment_reversed`.
 - **Agenda médica:** o evento `appointment_completed`, `SchedulingService.appointment_notice`, `appointment` e `professional`.
 - **Pacientes:** o painel em `med_patients.summary`, `PatientService.coverages`, `coverage`, `summaries` e `setup_flow`, `register_setup_step`, `register_retention_guard`, `register_patient_data_provider`, `clinic_today` e `clinic_timezone`.
-- **Núcleo:** as numerações `med_insurance.guide` e `med_insurance.batch` e a tabela global `TussProcedure`.
+- **Núcleo:** os eventos `med_insurance.guide_issued` e `guide_reconciled`, as numerações `med_insurance.guide` e `med_insurance.batch` e a tabela global `TussProcedure`.
 - **Bibliotecas:** a `lxml` do núcleo, para o XSD do TISS (`tiss/validation.py`).
 
 ## Histórico de versões
 
-- 0.4.0: a app nasce, com todos os métodos acima (#106, #107).
+- 0.4.0: a app nasce, com todos os métodos e eventos acima (#106–#110).

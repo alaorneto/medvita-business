@@ -7,19 +7,24 @@ from typing import Any
 from uuid import UUID
 
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
+from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.http import require_POST
 
 from applications.med_patients.service_api import PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 
-from . import forms
+from . import forms, services
 from .integration import ANALYSIS_DOMAIN, GUIDE_DOMAIN, OPERATOR_DOMAIN
 from .service_api import InsuranceService, OperatorInput
+from .templatetags.med_insurance_format import reais
 
+# The money columns of the reconciliation, in the order of the page and of the CSV.
+MONEY_COLUMNS = ("billed", "received", "glossed", "pending")
 # Why a guide waits, as the person who bills reads it.
 REASON_TEXTS = {
     "no_coverage": gettext_lazy("A consulta não foi marcada por uma carteirinha do paciente."),
@@ -58,6 +63,7 @@ def conflict_text(error: Conflict) -> str:
             "Já há um demonstrativo com este número desta operadora, com outro conteúdo. Confira com a operadora."
         ),
         "already_appealed": gettext("A glosa já tem recurso registrado."),
+        "no_open_session": gettext("Abra o caixa padrão no Financeiro antes de registrar o recebimento."),
     }
     return texts.get(error.code) or str(error.detail)
 
@@ -811,6 +817,9 @@ def statement(request: HttpRequest, organization_id: UUID, statement_id: UUID) -
             "rows": [(row, patients.get(row.guide.patient_id)) for row in detail.guides],
             "analysis_domain": ANALYSIS_DOMAIN,
             "appeal_form": forms.AppealForm(),
+            "receipt_lines": _receipt_lines(request.user, book, statement_id),
+            "receipt_form": forms.ReceiptForm(),
+            "idempotency_key": uuid.uuid4().hex,
         },
     )
 
@@ -843,3 +852,113 @@ def appeal(request: HttpRequest, organization_id: UUID, gloss_id: UUID) -> HttpR
     else:
         messages.success(request, gettext("Recurso registrado. Envie-o pelo portal da operadora."))
     return target
+
+
+# ------------------------------------------------------------------------------------ receipts (#110)
+
+
+def _receipt_lines(actor: Any, book: Any, statement_id: UUID) -> tuple[Any, ...]:
+    """The guides to receive, for who writes the book and reads the desk; nothing for anyone else."""
+    if not book.writable:
+        return ()
+    try:
+        return _service().receipt_lines(actor=actor, statement_id=statement_id)
+    except (NotFound, Forbidden):
+        return ()
+
+
+@require_POST
+@clinic_page()
+def receive(request: HttpRequest, organization_id: UUID, statement_id: UUID) -> HttpResponse:
+    """Register what the operator deposited for the guides of a statement, all or nothing."""
+    target = redirect("med_insurance:statement", organization_id, statement_id)
+    form = forms.ReceiptForm(request.POST)
+    amounts: list[tuple[UUID, int]] = []
+    for name, value in request.POST.items():
+        if not name.startswith("amount-") or not value.strip():
+            continue
+        try:
+            guide_id = UUID(name.removeprefix("amount-"))
+            cents = forms.to_cents(value)
+        except (ValueError, ValidationError):
+            messages.error(request, gettext("Use valores como 1.234,56."))
+            return target
+        amounts.append((guide_id, cents))
+    if not form.is_valid():
+        messages.error(request, gettext("Escolha a forma do depósito."))
+        return target
+    try:
+        with transaction.atomic():
+            result = _service().receive_statement(
+                actor=request.user,
+                statement_id=statement_id,
+                amounts=tuple(amounts),
+                method=form.cleaned_data["method"],
+                idempotency_key=request.POST.get("idempotency_key", "")[:190] or "page",
+            )
+    except NotFound:
+        raise Http404 from None
+    except (InvalidInput, Conflict, Forbidden) as error:
+        _fail(request, error)
+    else:
+        messages.success(
+            request,
+            gettext("Recebimento registrado: %(n)s guia(s), %(amount)s.")
+            % {"n": result.registered, "amount": reais(result.amount)},
+        )
+    return target
+
+
+@clinic_page()
+def reconciliation(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Billed, received, glossed and pending per operator in a period, on the page or as CSV."""
+    service = _service()
+    try:
+        book = service.book(actor=request.user)
+    except NotFound:
+        return _empty(request, organization_id)
+    today = timezone.localdate()
+    initial = {"start": today.replace(day=1), "end": today}
+    form = forms.ReconciliationForm(
+        request.GET or None, initial=initial, operators=service.operators(actor=request.user)
+    )
+    start, end, operator = initial["start"], initial["end"], None
+    if form.is_bound and form.is_valid():
+        start, end = form.cleaned_data["start"], form.cleaned_data["end"]
+        operator = UUID(form.cleaned_data["operator"]) if form.cleaned_data["operator"] else None
+    try:
+        report = service.reconciliation(actor=request.user, start=start, end=end, operator_id=operator)
+    except InvalidInput as error:
+        messages.error(request, _errors(error))
+        report = service.reconciliation(actor=request.user, start=initial["start"], end=initial["end"])
+    if request.GET.get("format") == "csv":
+        header = (
+            gettext("Operadora"),
+            gettext("Guias"),
+            gettext("Faturado"),
+            gettext("Recebido"),
+            gettext("Glosado"),
+            gettext("Pendente"),
+        )
+        rows = [
+            (row.operator_name, row.guides, *(services.reais(getattr(row, name)) for name in MONEY_COLUMNS))
+            for row in (*report.rows, report.total)
+        ]
+        content = services.csv_text(header, rows)
+        response = HttpResponse(content.encode("utf-8-sig"), content_type="text/csv; charset=utf-8")
+        filename = f"convenios-conciliacao-{report.start.isoformat()}-{report.end.isoformat()}.csv"
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        response["Cache-Control"] = "no-store"
+        return response
+    return render(
+        request,
+        "med_insurance/reconciliation.html",
+        {
+            "organization_id": organization_id,
+            "section": "reconciliation",
+            "book": book,
+            "form": form,
+            "report": report,
+            "query": request.GET.urlencode(),
+        },
+    )

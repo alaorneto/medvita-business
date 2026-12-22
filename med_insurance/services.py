@@ -8,8 +8,10 @@ them here as plain values.
 
 from __future__ import annotations
 
+import csv
+import io
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -238,3 +240,32 @@ def analysis(situation: str, amount: int, released: int, glossed: int) -> str:
     if released == 0:
         return "glossed"
     return "partial"
+
+
+def pending(amount: int, received: int, glossed: int) -> int:
+    """What is still to come from the operator for a guide: billed less received and glossed, never below zero."""
+    return max(amount - received - glossed, 0)
+
+
+def csv_text(header: Sequence[str], rows: Iterable[Sequence[object]]) -> str:
+    """A CSV for a spreadsheet in Portuguese: ``;`` between columns, CRLF, a cell never read as a formula."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, delimiter=";", lineterminator="\r\n")
+    writer.writerow([_cell(value) for value in header])
+    for row in rows:
+        writer.writerow([_cell(value) for value in row])
+    return buffer.getvalue()
+
+
+def _cell(value: object) -> str:
+    text = "" if value is None else str(value)
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+def reais(cents: int) -> str:
+    """``1.234,56`` for the CSV (no currency sign, which a spreadsheet would read as text)."""
+    sign = "-" if cents < 0 else ""
+    whole, part = divmod(abs(cents), 100)
+    return f"{sign}{whole:,}".replace(",", ".") + f",{part:02d}"

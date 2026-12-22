@@ -45,6 +45,7 @@ from .models import (
     BatchGuide,
     Gloss,
     Guide,
+    GuideReceipt,
     InsuranceBook,
     Operator,
     PriceItem,
@@ -59,6 +60,22 @@ APP_LABEL = "med_insurance"
 BOOK_TABLE = "med_insurance.insurancebook"
 GUIDE_SEQUENCE = "med_insurance.guide"
 BATCH_SEQUENCE = "med_insurance.batch"
+ISSUED_EVENT = "med_insurance.guide_issued"
+RECONCILED_EVENT = "med_insurance.guide_reconciled"
+# The guide's fields every guide event carries: its state after the change, never the patient,
+# the card, the professional, the procedure nor the guide's number (#110).
+GUIDE_EVENT_FIELDS = (
+    "operator",
+    "operator_name",
+    "performed_on",
+    "kind",
+    "status",
+    "amount",
+    "received_amount",
+    "glossed_amount",
+)
+PAYMENT_METHODS = ("bank_transfer", "pix", "other")
+REPORT_SUMS = ("guides", "billed", "received", "glossed", "pending")
 ISSUE_LIMIT = 50
 # ``issue_guides`` looks at up to ``SCAN_FACTOR`` times its limit (at most ``SCAN_MAX``) of pending guides.
 SCAN_FACTOR = 10
@@ -212,6 +229,7 @@ class GuideInfo:
     released_amount: int = 0
     glossed_amount: int = 0
     analysed_on: date | None = None
+    received_amount: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -322,6 +340,47 @@ class StatementImport:
     repeated: int
     matched: int
     unmatched: int
+
+
+@dataclass(frozen=True, slots=True)
+class ReceiptLine:
+    """A guide of a statement to receive: what the statement released, what was received, the charge's
+    balance and the amount proposed (``min(max(released - received, 0), balance)``), in centavos."""
+
+    guide: GuideInfo
+    released: int
+    received: int
+    balance: int
+    proposed: int
+    done: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ReceiptResult:
+    registered: int
+    repeated: int
+    amount: int
+
+
+@dataclass(frozen=True, slots=True)
+class ReconciliationRow:
+    """An operator's guides issued in the period: billed, received, glossed and pending, in centavos."""
+
+    operator_id: UUID
+    operator_name: str
+    guides: int
+    billed: int
+    received: int
+    glossed: int
+    pending: int
+
+
+@dataclass(frozen=True, slots=True)
+class ReconciliationReport:
+    start: date
+    end: date
+    rows: tuple[ReconciliationRow, ...]
+    total: ReconciliationRow
 
 
 @dataclass(frozen=True, slots=True)
@@ -482,6 +541,7 @@ def guide_info(row: Guide, operators: dict[UUID, str] | None = None) -> GuideInf
         row.released_amount,
         row.glossed_amount,
         row.analysed_on,
+        row.received_amount,
     )
 
 
@@ -588,6 +648,27 @@ def _charge(actor: Any, row: Guide, result: services.Assembly) -> UUID:
     return finance.create_charge(actor=actor, idempotency_key=f"guide-{row.pk}", **common).charge.sysid
 
 
+def publish_guide(actor: Any, row: Guide, event_type: str) -> None:
+    """Publish ``event_type`` about the guide with its state after the change, in the caller's transaction."""
+    from skeleton.service_api.events import EventService
+
+    EventService().publish(
+        actor=actor,
+        event_type=event_type,
+        record_id=row.pk,
+        data=(
+            ("operator", str(row.operator_id) if row.operator_id else ""),
+            ("operator_name", row.operator_name),
+            ("performed_on", row.performed_on.isoformat()),
+            ("kind", row.kind),
+            ("status", row.status),
+            ("amount", row.amount),
+            ("received_amount", row.received_amount),
+            ("glossed_amount", row.glossed_amount),
+        ),
+    )
+
+
 def complete_guide(
     guide_id: UUID,
     *,
@@ -639,6 +720,7 @@ def complete_guide(
             "kind": result.kind,
             "number": row.number or SequenceService().next_number(actor=actor, key=GUIDE_SEQUENCE).formatted,
             "operator_id": result.operator.sysid,
+            "operator_name": result.operator.name[:120],
             "coverage_id": result.coverage_id,
             "card_number": result.card_number,
             "plan_name": result.plan_name[:120],
@@ -653,6 +735,7 @@ def complete_guide(
         for field, value in values.items():
             setattr(row, field, value)
         row.save(update_fields=set(values))
+        publish_guide(actor, row, ISSUED_EVENT)
         return "issued"
 
 
@@ -1762,6 +1845,7 @@ class InsuranceService(ServiceAPI):
                     guide.glossed_amount = result.glossed
                     guide.analysed_on = item.issued_on
                     guide.save(update_fields={"analysis", "released_amount", "glossed_amount", "analysed_on"})
+                    publish_guide(actor, guide, RECONCILED_EVENT)
             statements.append(row)
             created += 1
             matched += len(pairs)
@@ -1857,3 +1941,182 @@ class InsuranceService(ServiceAPI):
         row.save(update_fields={"appeal_text", "appealed_at", "appealed_by"})
         guide = Guide.objects.get(organization_id=row.organization_id, pk=row.statement_guide.guide_id)
         return _gloss_info(row, guide, domains.gloss_reasons())
+
+    # ---------------------------------------------------------------- receipts and reconciliation (#110)
+
+    @service_method(read_only=True, since="0.4.0")
+    def receipt_lines(self, *, actor: Any, statement_id: UUID) -> tuple[ReceiptLine, ...]:
+        """The guides of a statement to receive, with the amount proposed for each one.
+
+        The proposal is what the statement released less what was already received for the guide,
+        never above the balance of its charge (read as the actor from the Finance). A statement
+        after an appeal may bring the whole value or only the difference: the person changes it.
+        Autorização: leitura do livro e do caixa.
+        Erros: NotFound.
+        Efeitos: nenhum.
+        """
+        from applications.med_finance.service_api import FinanceService
+
+        row = _row(actor, Statement, statement_id, "statement_id")
+        links = list(
+            StatementGuide.objects.filter(organization_id=row.organization_id, statement=row).select_related(
+                "guide", "guide__operator"
+            )
+        )
+        done = set(
+            GuideReceipt.objects.filter(organization_id=row.organization_id, statement=row).values_list(
+                "statement_guide_id", flat=True
+            )
+        )
+        charges = {
+            item.sysid: item
+            for item in FinanceService().charges_by_id(
+                actor=actor, charge_ids=tuple(link.guide.charge_id for link in links if link.guide.charge_id)
+            )
+        }
+        lines = []
+        for link in links:
+            guide = link.guide
+            charge = charges.get(guide.charge_id)
+            balance = charge.balance if charge is not None else 0
+            proposed = 0 if link.pk in done else min(max(link.released - guide.received_amount, 0), balance)
+            lines.append(
+                ReceiptLine(guide_info(guide), link.released, guide.received_amount, balance, proposed, link.pk in done)
+            )
+        return tuple(lines)
+
+    @service_method(read_only=False, since="0.4.0")
+    def receive_statement(
+        self,
+        *,
+        actor: Any,
+        statement_id: UUID,
+        amounts: tuple[tuple[UUID, int], ...],
+        method: str = "bank_transfer",
+        idempotency_key: str,
+    ) -> ReceiptResult:
+        """Register what the operator deposited for the guides of a statement, as payments of their charges.
+
+        ``amounts`` is ``(guide_id, centavos)`` for guides of the statement; 0 skips a guide. Each one
+        goes to the Finance as the actor (``register_payment``, no receipt to the patient), once per
+        statement and guide: confirming again registers nothing more. All or nothing: an amount above
+        the balance of the guide's charge refuses the whole confirmation, naming the guide.
+        Autorização: alteração no livro; alteração no caixa da conta.
+        Erros: NotFound; Forbidden; InvalidInput (``amounts``: guia fora do demonstrativo, valor
+        inválido ou acima do saldo; ``method``); Conflict("no_open_session") sem caixa aberto;
+        Conflict("stale_revision") se a conta mudou.
+        Efeitos: registra os pagamentos no Financeiro, os recebimentos da guia e publica
+        ``med_insurance.guide_reconciled`` de cada guia.
+        """
+        from applications.med_finance.service_api import FinanceService
+
+        _key(idempotency_key)
+        if method not in PAYMENT_METHODS:
+            raise InvalidInput({"method": [gettext("Use transferência, Pix ou outro.")]})
+        book = _book(actor, write=True)
+        row = _row(actor, Statement, statement_id, "statement_id", write=True, lock=True)
+        if not isinstance(amounts, tuple) or len(amounts) > 1000:
+            raise InvalidInput({"amounts": [gettext("Informe o valor de cada guia.")]})
+        links = {
+            link.guide_id: link
+            for link in StatementGuide.objects.filter(
+                organization_id=row.organization_id, statement=row
+            ).select_related("guide")
+        }
+        done = set(
+            GuideReceipt.objects.filter(organization_id=row.organization_id, statement=row).values_list(
+                "statement_guide_id", flat=True
+            )
+        )
+        finance = FinanceService()
+        wanted: list[tuple[StatementGuide, int]] = []
+        problems: list[str] = []
+        for guide_id, amount in amounts:
+            link = links.get(as_uuid(guide_id, field="amounts"))
+            if link is None or type(amount) is not int or amount < 0 or amount > MAX_AMOUNT:
+                raise InvalidInput({"amounts": [gettext("Informe valores das guias deste demonstrativo.")]})
+            if amount and link.pk not in done:
+                wanted.append((link, amount))
+        charges = {
+            item.sysid: item
+            for item in finance.charges_by_id(
+                actor=actor, charge_ids=tuple(link.guide.charge_id for link, _ in wanted if link.guide.charge_id)
+            )
+        }
+        for link, amount in wanted:
+            charge = charges.get(link.guide.charge_id)
+            if charge is None or amount > charge.balance:
+                problems.append(
+                    gettext("Guia %(number)s: o valor passa o saldo da conta.") % {"number": link.guide.number}
+                )
+        if problems:
+            raise InvalidInput({"amounts": problems})
+        total = 0
+        for link, amount in wanted:
+            charge = charges[link.guide.charge_id]
+            payment = finance.register_payment(
+                actor=actor,
+                charge_id=charge.sysid,
+                method=method,
+                amount=amount,
+                expected_revision=charge.revision,
+                idempotency_key=f"insurance-receipt-{link.pk}",
+                issue_receipt=False,
+            )
+            GuideReceipt(
+                organization_id=book.organization_id,
+                guide=link.guide,
+                statement=row,
+                statement_guide=link,
+                amount=amount,
+                method=method,
+                payment_id=payment.sysid,
+                received_by=actor.pk,
+            ).save()
+            guide = Guide.objects.select_for_update().get(organization_id=book.organization_id, pk=link.guide_id)
+            guide.received_amount += amount
+            guide.save(update_fields={"received_amount"})
+            publish_guide(actor, guide, RECONCILED_EVENT)
+            total += amount
+        return ReceiptResult(len(wanted), len(amounts) - len(wanted), total)
+
+    @service_method(read_only=True, since="0.4.0")
+    def reconciliation(
+        self, *, actor: Any, start: date, end: date, operator_id: UUID | None = None
+    ) -> ReconciliationReport:
+        """Billed, received, glossed and pending per operator, of the guides issued for visits in the period.
+
+        Each total adds up the guides: billed is the guide's amount, received what this app registered
+        in the Finance (less reversals), glossed what the latest statement glossed, and pending
+        ``max(billed - received - glossed, 0)`` per guide. The glossed part stays open in the Finance.
+        Autorização: leitura do livro.
+        Erros: NotFound; InvalidInput para período inválido ou acima de 366 dias.
+        Efeitos: nenhum.
+        """
+        if not isinstance(start, date) or not isinstance(end, date) or end < start or (end - start).days > 366:
+            raise InvalidInput({"end": [gettext("Informe um período de até um ano.")]})
+        book = _book(actor)
+        rows = _queryset(Guide, actor).filter(
+            book=book, status=Guide.Status.ISSUED, performed_on__gte=start, performed_on__lte=end
+        )
+        if operator_id is not None:
+            rows = rows.filter(operator_id=as_uuid(operator_id, field="operator_id"))
+        names = {item.pk: item.name for item in _queryset(Operator, actor).filter(book=book)}
+        sums: dict[UUID, list[int]] = {}
+        for operator, amount, received, glossed in rows.values_list(
+            "operator_id", "amount", "received_amount", "glossed_amount"
+        ):
+            line = sums.setdefault(operator, [0, 0, 0, 0, 0])
+            line[0] += 1
+            line[1] += amount
+            line[2] += received
+            line[3] += glossed
+            line[4] += services.pending(amount, received, glossed)
+        found = tuple(
+            ReconciliationRow(key, names.get(key, ""), *values)
+            for key, values in sorted(sums.items(), key=lambda item: names.get(item[0], ""))
+        )
+        total = ReconciliationRow(
+            book.pk, gettext("Total"), *(sum(getattr(item, name) for item in found) for name in REPORT_SUMS)
+        )
+        return ReconciliationReport(start, end, found, total)

@@ -24,3 +24,12 @@ def cnpj(value: object) -> str:
     if len(text) != 14 or not text.isdigit():
         return text
     return f"{text[:2]}.{text[2:5]}.{text[5:8]}/{text[8:12]}-{text[12:]}"
+
+
+@register.filter
+def amount_input(value: object) -> str:
+    """15000 -> "150,00", for an amount field; empty for anything but an int."""
+    if type(value) is not int:
+        return ""
+    whole, cents = divmod(abs(value), 100)
+    return f"{whole},{cents:02d}"
