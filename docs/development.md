@@ -141,7 +141,7 @@ Com `-s`, ele mostra por app as páginas acima de 80 % do orçamento. Uma rota a
 |---|---|
 | `lint` | `ruff check .` e `ruff format --check .` |
 | `test` (Python 3.12 e 3.14) | PostgreSQL 16 descartável, o núcleo pelos wheels da release, o Medvita Core pelo checkout da tag em `var/medvita-core`, os wheels de `python_dependencies` das apps (`tools/app_wheels.py`), os bancos por worker, `tools/system_checks.py`, `makemigrations --check` e a suíte com `pytest -n 4`, em três partes por versão do Python (`tools/test_shard.py` reparte os arquivos por tamanho e confere com `--check 3` que nenhum fica fora). Depois da parte 2 do Python 3.14, o orçamento das telas (`tests/test_page_budget.py`), sozinho e sem `-n` |
-| `packages` | Para cada app daqui e a de referência, a partir da árvore commitada: `doctor`, `build` com uma chave descartável do job e os wheels de `python_dependencies` conferidos pelo SHA-256, `tools/check_package.py`, `validate`, `inspect` e `extract` |
+| `packages` | Para cada app daqui e a de referência, a partir da árvore commitada: `doctor`, `build` com uma chave descartável do job e os wheels de `python_dependencies` conferidos pelo SHA-256, `tools/check_package.py`, `validate`, `inspect` e `extract`. Depois, o [ensaio da publicação](releasing.md#ensaio) com `tools/publish_packages.py` |
 | `CI` | O agregador que o ruleset da `main` exige: falha se qualquer job acima falhar |
 
 O CI nunca chama serviço externo real: as integrações usam um dublê do backend da app (`AGENTS.md`).
@@ -152,4 +152,4 @@ O CI nunca chama serviço externo real: as integrações usam um dublê do backe
 2. Acrescente o manifesto em `[[versioning.files]]` de `.github/dev-workflow.toml`, no epic da app: todas andam num só trem de versão.
 3. Siga o checklist de [pontos de extensão](extension-points.md#checklist-de-uma-app-nova) e acrescente a linha da app em [conformidade](compliance.md).
 4. Acrescente a app ao [orçamento das telas](#orçamento-das-telas): a montagem dela em `PREPARE` (o cenário dos testes dela e o mínimo de dados que faz as telas mostrarem algo) e o mínimo de rotas em `MIN_ROUTES`. Sem isso o teste reprova.
-5. `tools/devenv.py`, os testes e o job `packages` passam a incluí-la sozinhos.
+5. `tools/devenv.py`, os testes, o job `packages` e a [publicação](releasing.md) passam a incluí-la sozinhos.

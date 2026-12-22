@@ -33,7 +33,7 @@ O núcleo e as apps do Medvita Core não são copiados para cá: entram no ambie
 
 ## Como desenvolver
 
-As regras para agentes e desenvolvedores estão no `AGENTS.md`; a arquitetura em `docs/architecture.md`; as fases de entrega em `docs/roadmap.md`. O ambiente, os testes e o que o CI roda estão em `docs/development.md`; por onde uma app se pluga e o checklist de toda app nova, em `docs/extension-points.md`; a base legal e a retenção de cada app, em `docs/compliance.md`.
+As regras para agentes e desenvolvedores estão no `AGENTS.md`; a arquitetura em `docs/architecture.md`; as fases de entrega em `docs/roadmap.md`. O ambiente, os testes e o que o CI roda estão em `docs/development.md`; por onde uma app se pluga e o checklist de toda app nova, em `docs/extension-points.md`; a base legal e a retenção de cada app, em `docs/compliance.md`; como os pacotes são publicados, em `docs/releasing.md`.
 
 ## Licença
 
