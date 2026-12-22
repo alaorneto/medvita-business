@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import date
-
 from django.test import Client
 from django.urls import reverse
 
@@ -58,7 +56,7 @@ def test_the_record_card_opens_and_closes_an_order(scenario):
     client = page(scenario)
     response = client.post(
         url(scenario, "action", item.sysid, "status"),
-        {"status": "in_service", "occurred_on": date.today().isoformat(), "expected_revision": item.revision},
+        {"status": "in_service", "occurred_on": setup.today().isoformat(), "expected_revision": item.revision},
         follow=True,
     )
     assert "Situação do equipamento atualizada." in response.content.decode()
@@ -75,7 +73,7 @@ def test_the_record_card_opens_and_closes_an_order(scenario):
         url(scenario, "order", found.sysid),
         {
             "action": "close",
-            "performed_on": date.today().isoformat(),
+            "performed_on": setup.today().isoformat(),
             "result": "approved",
             "report": "Cabo trocado",
             "expected_revision": found.revision,

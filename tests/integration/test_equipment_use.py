@@ -7,9 +7,10 @@ counts the use by the notice of the Prontuário, without the patient.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 
 from applications.med_equipment.service_api import PROVIDER, EquipmentInput, EquipmentService
+from applications.med_equipment.tests.scenario import today
 from applications.med_patients.service_api import PatientService
 from applications.med_records.service_api import ConsumptionInput, RecordsService
 from skeleton.testing.jobs import run_pending_jobs
@@ -45,7 +46,7 @@ def test_the_signed_encounter_counts_one_use_of_the_equipment(clinic):
             actor=actor,
             equipment_id=item.sysid,
             status="in_service",
-            occurred_on=date.today(),
+            occurred_on=today(),
             expected_revision=item.revision,
         )
     run_pending_jobs()
@@ -72,8 +73,6 @@ def test_the_signed_encounter_counts_one_use_of_the_equipment(clinic):
     run_pending_jobs()
     with clinic.as_user(side.doctor) as actor:
         found = service.detail(actor=actor, equipment_id=item.sysid)
-        used = service.uses(
-            actor=actor, equipment_id=item.sysid, start=date.today() - timedelta(days=1), end=date.today()
-        )
+        used = service.uses(actor=actor, equipment_id=item.sysid, start=today() - timedelta(days=1), end=today())
     assert found.equipment.usage_count == 1
     assert (used.uses, used.encounters) == (1, 1)
