@@ -35,7 +35,7 @@ A autorização de cada método está na docstring dele e no resumo de [spec.md]
 | `quote(*, actor, quote_id) -> QuoteInfo` | Um orçamento com as linhas |
 | `approve_quote(*, actor, quote_id, approval_via, expected_revision) -> QuoteInfo` | Registra a aprovação e faz a conta |
 | `cancel_quote(*, actor, quote_id, expected_revision) -> QuoteInfo` | Cancela o orçamento |
-| `patient_summary(*, actor, patient_id) -> PatientSummary` | O que a aba do paciente mostra |
+| `patient_summary(*, actor, patient_id) -> PatientSummary` | O que a página dos pacotes do paciente mostra |
 
 ## DTOs
 
@@ -57,10 +57,11 @@ A app não publica eventos. Ela consome `med_scheduling.appointment_completed` (
 
 - **Financeiro:** `register_charge_origin`, `FinanceService.finance_use` (o menu Balcão ou Financeiro), `FinanceService.create_charge`, `create_charge_by_origin` e `price_items`.
 - **Agenda médica:** o evento `appointment_completed` e `SchedulingService.appointment_types`.
-- **Pacientes:** a aba `med_patients.tabs`, a linha do início `med_patients.home_pending` (ordem 400), o número do mês `med_patients.home_month` (ordem 30), `PatientChoiceField`, `PatientService.header` e `page_tabs`, `register_setup_step`, `clinic_today` e `clinic_timezone`.
+- **Financeiro (Medvita Core 0.32):** a vista "Pacotes" ao lado de "Contas", no Financeiro do paciente (`med_finance.patient_views`, `med_packages.patient_view`).
+- **Pacientes:** a aba `med_patients.tabs` (`med_packages.tab`), só para quem lê os pacotes e nenhum caixa, a linha do início `med_patients.home_pending` (ordem 400), o número do mês `med_patients.home_month` (ordem 30), `PatientChoiceField`, `PatientService.header` e `page_tabs`, `register_setup_step`, `clinic_today` e `clinic_timezone`.
 - **Núcleo:** a numeração `med_packages.quote` e a tarefa `med_packages.cycle`.
 
 ## Histórico de versões
 
-- 0.6.0: a lista dos vendidos e a dos orçamentos, a venda a partir de Pacotes e o resumo do mês (#231).
+- 0.6.0: a lista dos vendidos e a dos orçamentos, a venda a partir de Pacotes e o resumo do mês (#231); os pacotes do paciente no Financeiro dele.
 - 0.4.0: a app nasce, com todos os métodos acima (#60).
