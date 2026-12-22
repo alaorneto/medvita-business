@@ -1,0 +1,18 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_insurance_format %}{% block title %}{% translate "Lotes" %} · {% translate "Convênios" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Lotes" %}</h1><p class="page-description">{% translate "Os lotes XML do padrão TISS 04.03.00, um por operadora, tipo de guia e período, com até 100 guias emitidas. O lote é conferido pelo esquema oficial antes de fechar." %}</p></div></div>
+{% include "med_insurance/_nav.html" %}
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Lotes" %}</caption>
+<thead><tr><th scope="col">{% translate "Lote" %}</th><th scope="col">{% translate "Operadora" %}</th><th scope="col" class="col-date">{% translate "Período" %}</th><th scope="col" class="col-num">{% translate "Guias" %}</th><th scope="col" class="amount col-num">{% translate "Valor" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead>
+<tbody>{% for row in batches %}<tr>
+<td data-label="{% translate "Lote" %}"><a href="{% url 'med_insurance:batch' organization_id row.sysid %}" translate="no">{{ row.number }}</a><span class="cell-secondary">{% if row.kind == "consultation" %}{% translate "Guias de consulta" %}{% else %}{% translate "Guias SP/SADT" %}{% endif %}</span></td>
+<td data-label="{% translate "Operadora" %}">{{ row.operator_name }}</td>
+<td data-label="{% translate "Período" %}">{{ row.period_start|moment:"date" }}<span class="cell-secondary">{% translate "até" %} {{ row.period_end|moment:"date" }}</span></td>
+<td class="col-num" data-label="{% translate "Guias" %}">{{ row.guide_count }}</td>
+<td class="amount col-num" data-label="{% translate "Valor" %}">{{ row.total|reais }}</td>
+<td data-label="{% translate "Situação" %}">{{ row.status|status_badge:batch_domain }}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhum lote montado.") icon="documents"|concept_icon %}{% endfor %}</tbody></table></div>
+{% if book.writable %}<section class="card max-w-3xl mb-6" aria-labelledby="new-batch"><h2 id="new-batch">{% translate "Montar um lote" %}</h2>
+{% if problems %}<div class="alert alert-danger mt-4" role="alert"><p>{% translate "O lote não fechou:" %}</p><ul>{% for item in problems %}<li>{{ item }}</li>{% endfor %}</ul></div>{% endif %}
+<form method="post" class="mt-4">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% for error in form.non_field_errors %}<p class="field-error">{{ error }}</p>{% endfor %}{% include "med_insurance/_form_grid.html" with form=form %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Montar e fechar o lote" %}</button></div></form></section>{% endif %}
+{% endblock %}
