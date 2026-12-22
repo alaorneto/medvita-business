@@ -189,14 +189,14 @@ def test_the_file_of_the_receipts_is_never_cut_and_says_how_many_it_has(clinic, 
     today = today_of(clinic)
     ready.configure()
     patient = ready.patient()
-    payments = [ready.pay(patient) for _number in range(5)]
+    payments = [ready.pay(patient) for _hour in range(4)]  # The morning of the schedule.
     ready.review()
     reverse_payment(ready, payments[0])  # Its receipt is discarded, and stays in the file with that situation.
     start, end = today - timedelta(days=15), today + timedelta(days=1)
     with clinic.as_user(ready.side.finance) as actor:
         service = HealthReceiptService()
         found = service.period_receipts(actor=actor, start=start, end=end)
-        assert (found.receipts, found.set_aside) == (4, 1)
+        assert (found.receipts, found.set_aside) == (3, 1)
         lines = service.period_receipt_lines(actor=actor, start=start, end=end)
         assert [line.payment_id for line in lines] == [item.sysid for item in payments]
         report = service.monthly_report(
@@ -211,9 +211,9 @@ def test_the_file_of_the_receipts_is_never_cut_and_says_how_many_it_has(clinic, 
     reads_the_ledger(clinic)
     client = client_of(ready.side.finance)
     (name,) = (item for item in result(client, clinic, today)[1] if item.startswith("receita-saude-"))
-    assert detail(client, clinic, today, name) == "5 recibos, 1 cancelado ou descartado"
+    assert detail(client, clinic, today, name) == "4 recibos, 1 cancelado ou descartado"
     with archive(client, clinic, today) as files:
-        assert len(list(csv.reader(io.StringIO(files.read(name).decode()), delimiter=";"))) == 1 + 5
+        assert len(list(csv.reader(io.StringIO(files.read(name).decode()), delimiter=";"))) == 1 + 4
 
 
 def test_the_file_of_the_bank_finds_every_pair_or_is_refused_whole(ready, books, monkeypatch):
