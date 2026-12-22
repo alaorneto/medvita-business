@@ -13,4 +13,4 @@
 <p class="mt-4 text-sm/6 text-body">{% translate "O celular vai pedir para usar a câmera e o microfone: toque em Permitir. Se a chamada cair, abra este link de novo." %}</p>
 <button type="submit" class="btn btn-primary mt-4 w-full">{% translate "Concordar e entrar na sala" %}</button>
 <p class="mt-3 text-xs text-body-subtle">{% translate "A chamada abre no navegador, sem instalar nada. Prefere ser atendido presencialmente? Fale com a clínica." %}</p></form>{% endif %}
-{% include "med_telehealth/_clinic_contact.html" %}{% endblock %}
+{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}{% endblock %}

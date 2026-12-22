@@ -26,7 +26,7 @@ from skeleton.service_api.notifications import NotificationService
 from skeleton.testing.external import enable_portal
 from skeleton.testing.jobs import run_pending_jobs
 
-from .test_prescriptions import AMOXICILLIN, CREAM, issued, professional
+from .test_prescriptions import AMOXICILLIN, CREAM, issued, professional, reach_clinic
 
 
 @pytest.fixture
@@ -107,6 +107,15 @@ def test_the_person_asks_and_the_author_approves_into_a_new_draft(portal):
     assert draft.header.chart_id == portal.rx.chart_id
     assert "Aprovado" in portal.client.get(portal.url).content.decode()
     assert "Nenhum pedido" in portal.doctor.get(portal.queue).content.decode()
+
+
+def test_the_page_ends_with_how_to_reach_the_clinic(portal):
+    text = portal.client.get(portal.url).content.decode()
+    assert "fale direto com a clínica" in text and "Falar com a clínica" not in text  # Nothing in the agenda yet.
+    reach_clinic(portal.clinic)
+    text = portal.client.get(portal.url).content.decode()
+    assert text.count("Falar com a clínica</h2>") == 1 and 'href="tel:6133330000"' in text
+    assert "Rua A, 10, Brasília/DF" in text
 
 
 def test_the_author_refuses_with_a_reason_the_person_reads(portal):

@@ -25,7 +25,13 @@ def test_the_week_of_free_times_is_the_same_in_the_portal_and_in_the_link():
 
 
 # Who opens a page about one appointment by a public link, and the module that draws it (#227).
-FEET = ("med_intake.public", "med_messages.answers", "med_portal.change", "med_reception.public")
+FEET = (
+    "med_intake.public",
+    "med_messages.answers",
+    "med_portal.change",
+    "med_reception.public",
+    "med_telehealth.public",
+)
 
 
 def test_the_clinic_of_an_appointment_is_chosen_the_same_way_in_every_link():
@@ -58,11 +64,11 @@ def test_with_several_practices_the_foot_is_the_one_of_the_appointment(name, mon
 
 
 def test_every_setup_step_says_what_the_person_gains():
-    """The setup hub shows the sentence under the step (#227); #230 has the three apps that lack one."""
+    """The setup hub shows the sentence under the step (#227)."""
     missing = set()
     for path in ROOT.glob("med_*/integration.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "SetupStep":
                 if "description" not in {keyword.arg for keyword in node.keywords}:
                     missing.add(path.parent.name)
-    assert missing <= {"med_prescription", "med_signature", "med_telehealth"}
+    assert missing == set()

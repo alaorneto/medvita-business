@@ -14,6 +14,7 @@ import pytest
 from django.test import Client
 from django.urls import reverse
 
+from applications.med_prescription.models import Prescription
 from applications.med_prescription.service_api import DOCUMENT_KIND, PrescriptionService
 from applications.med_prescription.tests import scenario as rx_scenario
 from applications.med_records.service_api import RecordsService
@@ -71,6 +72,17 @@ def professional(clinic: Any, side: Any) -> None:
             council_number="123456",
             council_state="SP",
             idempotency_key=f"doctor-{side.doctor.pk}",
+        )
+
+
+def reach_clinic(clinic: Any) -> None:
+    """The phone and the address of the practice, for the foot of the pages a patient opens."""
+    with clinic.as_user(clinic.a.admin) as admin:
+        practice = SchedulingService().practice(actor=admin)
+        SchedulingService().update_practice(
+            actor=admin,
+            changes=(("phone", "(61) 3333-0000"), ("address", "Rua A, 10"), ("city", "Brasília"), ("state", "DF")),
+            expected_revision=practice.revision,
         )
 
 
@@ -483,6 +495,24 @@ def test_a_new_link_revokes_the_old_one_and_revoking_stops_the_download(clinic, 
     with item.doctor() as doctor:
         PrescriptionService().revoke_link(actor=doctor, prescription_id=prescription.header.sysid)
     assert Client().get(second.url.removeprefix(PUBLIC_URL)).get("Content-Type") != "application/pdf"
+
+
+def test_a_link_the_app_refuses_says_how_to_reach_the_clinic(clinic, public):
+    """The link is live in the core and is no longer the prescription's: its page has no patient nor medicine."""
+    item = emailed(clinic)
+    reach_clinic(clinic)
+    prescription = issued(item, AMOXICILLIN)
+    render_record_pdf(item.clinic, "document", prescription.header.document_id)
+    path = share(item, prescription).url.removeprefix(PUBLIC_URL)
+    with clinic.as_system(clinic.org_a):
+        row = Prescription.objects.get(pk=prescription.header.sysid)
+        row.link_id = None
+        row.save(update_fields={"link_id"})
+    page = Client().get(path)
+    html = page.content.decode()
+    assert page.status_code == 404 and "Este link não abre mais a receita" in html
+    assert 'href="tel:6133330000"' in html and "Rua A, 10, Brasília/DF" in html
+    assert "Joana" not in html and "Amoxicilina" not in html
 
 
 def test_without_a_sender_for_the_channel_the_link_is_shown_once_in_the_page(clinic, public, mailoutbox):

@@ -422,6 +422,6 @@ def register_all() -> None:
             "med_telehealth:setup",
             setup_done,
             64,
-            gettext_lazy("Consulta por vídeo, com o termo do paciente e o registro no prontuário"),
+            description=gettext_lazy("Consulta por vídeo, com o termo do paciente e o registro no prontuário."),
         )
     )
