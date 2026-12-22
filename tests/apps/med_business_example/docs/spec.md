@@ -4,7 +4,7 @@ App de referência dos testes do Medvita Business. Nunca é publicada: existe pa
 
 ## Contract
 
-Depende do Pacientes do Medvita Core pelo manifesto (`dependencies`) e usa só o `service_api` dele: `ReferenceService.register_patient` cadastra o paciente por `PatientService.create`, e `ReferenceService.patient` o lê por `PatientService.get`. Não tem tabelas nem telas; as permissões são as do cadastro de pacientes. O pacote `.skapp` sai sem arquivo de desenvolvimento (`AGENTS.md`, `.gitattributes`), pelo `export-ignore` do `.gitattributes`.
+Depende do Pacientes do Medvita Core pelo manifesto (`dependencies`) e usa só o `service_api` dele: `ReferenceService.register_patient` cadastra o paciente por `PatientService.create`, e `ReferenceService.patient` o lê por `PatientService.get`. Não tem tabelas; no portal do paciente, faz o papel de um add-on de outro repositório (#227): uma página própria (`runtime.portal_urls`), oferecida pelo encaixe `med_portal.home_links`, e uma pendência em `med_portal.home_tasks`, para os pacientes que o portal liga à pessoa. As permissões são as do cadastro de pacientes. O pacote `.skapp` sai sem arquivo de desenvolvimento (`AGENTS.md`, `.gitattributes`), pelo `export-ignore` do `.gitattributes`.
 
 ## Acceptance
 

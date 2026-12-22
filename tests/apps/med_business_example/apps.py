@@ -15,5 +15,10 @@ class MedBusinessExampleConfig(AppConfig):
         from pathlib import Path
 
         from skeleton.system.app_registry import AppManifest, register_app
+        from skeleton.system.slots import contribute
+
+        from .portal import contributions
 
         register_app(AppManifest.from_json(Path(self.path) / "manifest.json", app_config=self))
+        for contribution in contributions():
+            contribute(contribution)
