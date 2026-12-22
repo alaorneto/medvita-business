@@ -7,18 +7,28 @@ from typing import Any
 from django import forms
 from django.utils.translation import gettext_lazy
 
+from skeleton.web.form_widgets import ChoiceCards
+
+from .dunning import MAX_DAYS, MAX_STEPS
 from .models import PaymentLink
 
 
 class SetupForm(forms.Form):
+    sections = (
+        (gettext_lazy("Provedor"), ("provider",)),
+        (gettext_lazy("Acesso"), ("writer_groups",)),
+    )
     provider = forms.ChoiceField(
         label=gettext_lazy("Provedor"),
         choices=(("mercadopago", "Mercado Pago"), ("asaas", "Asaas")),
         initial="mercadopago",
-        widget=forms.RadioSelect,
-        help_text=gettext_lazy(
-            "A conta da própria clínica. O Asaas cobra o Pix por tarifa fixa e não tem maquininha nem parcelamento aqui."
+        widget=ChoiceCards(
+            descriptions={
+                "mercadopago": gettext_lazy("Pix e cartão, com maquininha."),
+                "asaas": gettext_lazy("Pix por tarifa fixa, sem maquininha."),
+            }
         ),
+        help_text=gettext_lazy("A conta é da própria clínica. O provedor não muda depois."),
     )
     writer_groups = forms.MultipleChoiceField(
         label=gettext_lazy("Quem gera e cancela os links de pagamento"),
@@ -32,44 +42,64 @@ class SetupForm(forms.Form):
         self.fields["writer_groups"].choices = [(str(group.sysid), group.name) for group in groups]
 
 
-class AccountForm(forms.Form):
+class SettingsForm(forms.Form):
+    """The whole of the settings, saved with one button: links, prepayment (#49) and dunning (#130)."""
+
     link_hours = forms.IntegerField(
-        label=gettext_lazy("Validade do link, em horas"),
+        label=gettext_lazy("O link vale por (horas)"),
         min_value=1,
         max_value=720,
-        help_text=gettext_lazy("De 1 a 720 horas (30 dias). Vale para os links gerados daqui em diante."),
+        help_text=gettext_lazy("De 1 a 720 horas. Vale para os próximos links."),
     )
     max_installments = forms.IntegerField(
-        label=gettext_lazy("Parcelas no cartão de crédito"),
+        label=gettext_lazy("Parcelas no cartão"),
         min_value=1,
         max_value=12,
-        help_text=gettext_lazy("1 para só à vista. A tarifa do parcelamento é a da conta da clínica no Mercado Pago."),
+        help_text=gettext_lazy("1 para só à vista."),
     )
-
-
-class PrepaymentForm(forms.Form):
-    """The prepayment of the online booking (#49): the schedules that ask it and the hours to pay."""
-
     schedules = forms.MultipleChoiceField(
         label=gettext_lazy("Agendas com pagamento antecipado"),
         required=False,
         widget=forms.CheckboxSelectMultiple,
-        help_text=gettext_lazy(
-            "A consulta particular marcada no portal nessas agendas só é confirmada depois do pagamento pelo link."
-        ),
+        help_text=gettext_lazy("A consulta particular marcada pela internet só é confirmada depois do pagamento."),
     )
     prepay_hours = forms.IntegerField(
-        label=gettext_lazy("Prazo para pagar, em horas"),
+        label=gettext_lazy("Prazo para pagar (horas)"),
         min_value=1,
         max_value=168,
-        help_text=gettext_lazy(
-            "De 1 a 168 horas, nunca depois do horário da consulta. Sem pagamento, ela é cancelada."
+        help_text=gettext_lazy("Depois, a consulta é cancelada."),
+    )
+
+    sections = (
+        (gettext_lazy("Links de pagamento"), (("link_hours", 4), ("max_installments", 4))),
+        (gettext_lazy("Pagamento ao agendar pela internet"), ("schedules", ("prepay_hours", 4))),
+        (
+            gettext_lazy("Cobrança automática"),
+            tuple((f"dunning_{step}", 4) for step in range(1, MAX_STEPS + 1)),
         ),
     )
 
     def __init__(self, *args: Any, schedules: Any = (), **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.fields["schedules"].choices = [(str(item.sysid), item.name) for item in schedules]
+        labels = (
+            gettext_lazy("Primeiro aviso (dias)"),
+            gettext_lazy("Segundo aviso (dias)"),
+            gettext_lazy("Terceiro aviso (dias)"),
+        )
+        for step, label in enumerate(labels[:MAX_STEPS], start=1):
+            self.fields[f"dunning_{step}"] = forms.IntegerField(
+                label=label,
+                required=False,
+                min_value=1,
+                max_value=MAX_DAYS,
+                help_text=gettext_lazy("Depois do vencimento."),
+            )
+
+    def dunning_days(self) -> tuple[int, ...]:
+        """The days filled in, in the order of the notices; the service checks that they increase."""
+        values = (self.cleaned_data.get(f"dunning_{step}") for step in range(1, MAX_STEPS + 1))
+        return tuple(value for value in values if value)
 
 
 class LinkForm(forms.Form):
@@ -88,44 +118,20 @@ class StatementForm(forms.Form):
     )
 
 
-class TerminalsForm(forms.Form):
-    """The clinic's Point terminals (#115), one per line: the provider's id, a space and the name."""
+class TerminalForm(forms.Form):
+    """One Point terminal of the clinic (#115), a row of the table: the name and the provider's id; empty, it goes."""
 
-    terminals = forms.CharField(
-        label=gettext_lazy("Maquininhas Point"),
+    name = forms.CharField(
+        label=gettext_lazy("Nome"),
         required=False,
-        widget=forms.Textarea(attrs={"rows": 4, "spellcheck": "false"}),
-        help_text=gettext_lazy(
-            "Uma por linha: o id da maquininha no Mercado Pago e o nome que a recepção vê, como "
-            "NEWLAND_N950__A1B2C3D4 Recepção. A maquininha precisa estar no modo PDV."
+        max_length=60,
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
+    )
+    code = forms.CharField(
+        label=gettext_lazy("Código no Mercado Pago"),
+        required=False,
+        max_length=64,
+        widget=forms.TextInput(
+            attrs={"autocomplete": "off", "spellcheck": "false", "placeholder": "NEWLAND_N950__A1B2C3D4"}
         ),
     )
-
-    def parsed(self) -> list[tuple[str, str]]:
-        rows = []
-        for line in (self.cleaned_data.get("terminals") or "").splitlines():
-            if line.strip():
-                ident, _sep, name = line.strip().partition(" ")
-                rows.append((ident.strip(), name.strip()))
-        return rows
-
-
-class DunningForm(forms.Form):
-    """The dunning scale (#130): up to three days after the due date, separated by commas."""
-
-    days = forms.CharField(
-        label=gettext_lazy("Régua de cobrança"),
-        required=False,
-        max_length=20,
-        help_text=gettext_lazy(
-            "Dias depois do vencimento em que a conta em aberto recebe o link de pagamento, como 1, 7, 15. "
-            "Até três avisos; vazio desliga. O texto de cada aviso fica em Mensagens › Modelos."
-        ),
-    )
-
-    def clean_days(self) -> tuple[int, ...]:
-        text = self.cleaned_data.get("days") or ""
-        try:
-            return tuple(int(part) for part in text.replace(";", ",").split(",") if part.strip())
-        except ValueError:
-            raise forms.ValidationError(gettext_lazy("Use números separados por vírgula.")) from None

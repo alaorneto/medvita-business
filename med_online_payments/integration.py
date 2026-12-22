@@ -13,6 +13,7 @@ LINK_STATUS = "med_online_payments.link"
 BANK_LINE_STATUS = "med_online_payments.bank_line"
 TERMINAL_STATUS = "med_online_payments.terminal"
 PREPAYMENT_STATUS = "med_online_payments.prepayment"
+CONNECTION_STATUS = "med_online_payments.connection"
 
 
 def setup_done(*, actor: Any) -> bool:
@@ -82,6 +83,8 @@ def charge_panel(*, actor: Any, charge_id: UUID, request: Any = None) -> dict[st
         ],
         "live": live,
         "can_create": bool(can_create),
+        # The last link ended without a payment: the same button makes it again.
+        "redo": bool(links) and (links[0].expired or links[0].status in ("cancelled", "failed")),
         "writable": account.writable,
         "balance": charge.balance,
         "charge_id": charge_id,
@@ -98,15 +101,67 @@ def charge_panel(*, actor: Any, charge_id: UUID, request: Any = None) -> dict[st
     }
 
 
+def reconciles(*, actor: Any, organization_id: Any = None) -> bool:
+    """Whether "Conciliação" is for the person: who writes the account and reads the clinic's ledger."""
+    from skeleton.service_api import request_memo
+    from skeleton.tenancy.context import current_context
+
+    from .service_api import OnlinePaymentsService
+
+    # The tab of the finance names the organization; only the one of the request has an answer.
+    if organization_id is not None and organization_id != current_context().organization_id:
+        return False
+    return request_memo(
+        "med_online_payments.reconciles", actor.pk, lambda: OnlinePaymentsService().can_reconcile(actor=actor)
+    )
+
+
+def live_link(*, actor: Any, charge_id: UUID) -> Any:
+    """The open link of a charge, for the reminder of the finance (``register_payment_link``, medvita-core#465)."""
+    from applications.med_finance import service_api as finance
+
+    from .service_api import OnlinePaymentsService
+
+    link = OnlinePaymentsService().live_link(actor=actor, charge_id=charge_id)
+    return finance.PaymentLink(url=link.url, expires_at=link.expires_at) if link is not None else None
+
+
+def dunning_notices(*, actor: Any, charge_ids: tuple[UUID, ...]) -> tuple[Any, ...]:
+    """The steps of the dunning scale already sent, for the history of "Cobrar" (``register_charge_notices``)."""
+    from applications.med_finance import service_api as finance
+
+    from .service_api import OnlinePaymentsService
+
+    return tuple(
+        finance.SentNotice(
+            charge_id=item.charge_id,
+            sent_at=item.sent_at,
+            channel=item.channel,
+            label=gettext("Aviso automático %(step)d") % {"step": item.step},
+        )
+        for item in OnlinePaymentsService().dunning_sent(actor=actor, charge_ids=charge_ids)
+    )
+
+
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
     return (
+        # A tab of the finance (#231), from the release of Medvita Core that has the slot (medvita-core#465).
+        SlotContribution(
+            slot="med_finance.tabs",
+            name="med_online_payments.reconciliation",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Conciliação"),
+            order=10,
+            visible=reconciles,
+            url_name="med_online_payments:reconciliation",
+        ),
         SlotContribution(
             slot="med_finance.charge_panels",
             name="med_online_payments.link",
             owner_app=APP_LABEL,
-            label=gettext("Pagamento online"),
+            label=gettext_lazy("Pagamento online"),
             order=40,
             context=charge_panel,
             template="med_online_payments/_charge_panel.html",
@@ -298,7 +353,9 @@ def _deadline_text(deadline: Any, zone: Any) -> str:
 
 def register_all() -> None:
     """Called in ``ready()``: the jobs, the webhook, the setup step and the charge's panel."""
+    from applications.med_finance import service_api as finance
     from applications.med_patients.service_api import SetupStep, register_setup_step
+    from skeleton.system.navigation_visibility import register_navigation_visibility
     from skeleton.system.slots import contribute
     from skeleton.web.vocabulary import register_status
 
@@ -352,5 +409,17 @@ def register_all() -> None:
             "med_online_payments.account", gettext("Pagamento online"), "med_online_payments:setup", setup_done, 47
         )
     )
+    register_status(
+        CONNECTION_STATUS,
+        {
+            "untested": (gettext_lazy("Falta ligar a conta"), "warning"),
+            "connected": (gettext_lazy("Conta ligada"), "success"),
+            "refused": (gettext_lazy("Chaves recusadas"), "danger"),
+        },
+    )
+    register_navigation_visibility("med_online_payments:reconciliation", reconciles)
     for contribution in contributions():
         contribute(contribution)
+    if hasattr(finance, "register_payment_link"):
+        finance.register_payment_link("med_online_payments.link", live_link)
+        finance.register_charge_notices("med_online_payments.dunning", dunning_notices)

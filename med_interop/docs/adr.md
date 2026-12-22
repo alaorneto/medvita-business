@@ -117,7 +117,7 @@ O titular tem direito à portabilidade (LGPD, art. 18, V), e o paciente pede a c
 ## Consequences
 
 - Um prontuário muito grande (centenas de atendimentos) faz uma requisição longa. Se isso aparecer, a exportação passa a um job do núcleo com o arquivo do `FileService` que expira, por issue própria.
-- A validação no validador oficial do HL7 está pendente: ele pede Java e um download que não foram autorizados. Os testes conferem a estrutura base do R4 (elementos obrigatórios, conjuntos de valores, invariantes usadas e referências).
+- O validador oficial do HL7 (7.0.10) não achou erro nas exportações em 22/12/2026. Ele fica fora do CI, porque pede Java e baixa as definições do HL7. Os testes conferem a estrutura base do R4 (elementos obrigatórios, conjuntos de valores, invariantes usadas e referências).
 
 ## 3. O recebimento de resultados de exame dos laboratórios (#42)
 

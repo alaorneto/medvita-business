@@ -46,6 +46,10 @@ def test_the_list_registers_and_opens_the_record_card(scenario):
     text = response.content.decode()
     assert response.status_code == 200 and "Equipamento EQ000001 cadastrado." in text
     assert "R$ 12.000,00" in text and "R$ 200,00 por mês" in text
+    with scenario.clinic.as_user(scenario.side.reception) as actor:
+        (item,) = [row for row in EquipmentService().list(actor=actor) if row.name == "Ultrassom portátil"]
+    # #263: the browser only shows an ISO date in a date field; anything else would be saved as empty.
+    assert 'value="2026-01-15"' in client.get(url(scenario, "edit", item.sysid)).content.decode()
     text = client.get(url(scenario, "home") + "?status=received").content.decode()
     assert "EQ000001" in text and "Recebido" in text
     assert "EQ000001" not in client.get(url(scenario, "home") + "?status=in_service").content.decode()

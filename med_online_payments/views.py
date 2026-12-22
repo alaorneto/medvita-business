@@ -14,7 +14,7 @@ from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.utils.translation import gettext
+from django.utils.translation import gettext, ngettext
 from django.views.decorators.http import require_POST
 
 from applications.med_patients.service_api import PatientService, clinic_page
@@ -53,15 +53,28 @@ def _errors(error: InvalidInput) -> str:
 
 
 def _revision(request: HttpRequest) -> int:
+    return _number(request.POST.get("expected_revision", ""))
+
+
+def _number(value: str, *, default: int = 0) -> int:
     try:
-        return int(request.POST.get("expected_revision", ""))
+        return int(value)
     except ValueError:
-        return 0
+        return default
 
 
 def webhook_url(request: HttpRequest, organization_id: UUID, provider: str = WEBHOOK_CODE) -> str:
     """The address the clinic saves at its provider: the core's route of the provider's webhook."""
     return request.build_absolute_uri(f"/hooks/{organization_id}/{APP_LABEL}/{provider}/")
+
+
+def _keys_url(request: HttpRequest, organization_id: UUID) -> str:
+    """The core's page where the app's keys are written, for who administers the organization's apps."""
+    from skeleton.service_api.access import AccessService
+
+    if "apps.manage" not in AccessService().capabilities(actor=request.user):
+        return ""
+    return reverse("application-admin", args=(organization_id, APP_LABEL))
 
 
 # ------------------------------------------------------------------------------------ setup
@@ -90,6 +103,7 @@ def setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         except NotFound:
             provider = WEBHOOK_CODE
         context["webhook_url"], context["provider"] = webhook_url(request, organization_id, provider), provider
+        context["keys_url"] = _keys_url(request, organization_id)
         return render(request, "med_online_payments/setup.html", {**context, "done": True})
     try:
         groups = OrganizationService().groups(actor=request.user, page_size=100).items
@@ -121,139 +135,149 @@ def setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
-                messages.success(request, gettext("Pagamento online configurado."))
-                return redirect("med_patients:clinic_setup", organization_id)
+                messages.success(request, gettext("Pagamento online ligado. Faltam os três passos no provedor."))
+                return redirect("med_online_payments:setup", organization_id)
     return render(request, "med_online_payments/setup.html", {**context, "form": form, "done": False}, status=status)
 
 
 # ------------------------------------------------------------------------------------ settings
 
 
+MAX_TERMINALS = 20
+
+
+def _terminal_rows(request: HttpRequest, account: Any) -> list[Any]:
+    """The rows of the terminals' table: the stored ones, or the posted ones with one more or one less."""
+    if request.method != "POST":
+        return [
+            forms.TerminalForm(prefix=f"terminal-{index}", initial={"name": item.name, "code": item.id})
+            for index, item in enumerate(account.terminals)
+        ]
+    count = min(_number(request.POST.get("terminals", "")), MAX_TERMINALS)
+    values = [
+        (request.POST.get(f"terminal-{index}-name", ""), request.POST.get(f"terminal-{index}-code", ""))
+        for index in range(count)
+    ]
+    action = request.POST.get("action", "")
+    if action == "add_terminal":
+        values.append(("", ""))
+    elif action.startswith("remove_terminal-"):
+        removed = _number(action.partition("-")[2], default=-1)
+        values = [item for index, item in enumerate(values) if index != removed]
+    return [
+        forms.TerminalForm({f"terminal-{index}-name": name, f"terminal-{index}-code": code}, prefix=f"terminal-{index}")
+        for index, (name, code) in enumerate(values[:MAX_TERMINALS])
+    ]
+
+
+def _save_settings(request: HttpRequest, account: Any, form: Any, terminals: tuple[Any, ...]) -> None:
+    """Only the parts that changed, in one transaction, each after the revision the last one left."""
+    service, values = _service(), form.cleaned_data
+    revision = _revision(request)
+    if (values["link_hours"], values["max_installments"]) != (account.link_hours, account.max_installments):
+        revision = service.configure(
+            actor=request.user,
+            link_hours=values["link_hours"],
+            max_installments=values["max_installments"],
+            expected_revision=revision,
+        ).revision
+    offered = {UUID(value) for value, _label in form.fields["schedules"].choices}
+    # A schedule the person does not see, or no longer active, keeps what it had.
+    chosen = {UUID(value) for value in values["schedules"]} | (set(account.prepaid_schedules) - offered)
+    if (chosen, values["prepay_hours"]) != (set(account.prepaid_schedules), account.prepay_hours):
+        revision = service.configure_prepayment(
+            actor=request.user,
+            schedule_ids=tuple(chosen),
+            prepay_hours=values["prepay_hours"],
+            expected_revision=revision,
+        ).revision
+    if form.dunning_days() != account.dunning_days:
+        revision = service.configure_dunning(
+            actor=request.user, days=form.dunning_days(), expected_revision=revision
+        ).revision
+    if terminals != account.terminals:
+        service.configure_terminals(actor=request.user, terminals=terminals, expected_revision=revision)
+
+
 @clinic_page()
 def settings(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """Configurações › Pagamento online: validity and installments, and how to connect Mercado Pago."""
+    """The screen of the settings menu: leads to the page, which who only reads the account also opens."""
+    return redirect("med_online_payments:settings_account", organization_id)
+
+
+@clinic_page()
+def settings_account(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Configuração › Financeiro e notas › Pagamento online: the state of the provider's account and one form (#231).
+
+    Before the first answer of the provider, the three steps to connect it come first; after it, they
+    go away. Who only reads the account sees the values and who can change them.
+    """
     from applications.med_scheduling.service_api import SchedulingService
+    from skeleton.service_api.organizations import OrganizationService
+
+    from .integration import CONNECTION_STATUS
+    from .service_api import TerminalInfo
 
     service = _service()
     try:
         account = service.account(actor=request.user)
+        connection = service.connection(actor=request.user)
     except NotFound:
         raise Http404 from None
-    prepaying = request.method == "POST" and request.POST.get("form") == "prepayment"
-    choosing_terminals = request.method == "POST" and request.POST.get("form") == "terminals"
-    dunning_post = request.method == "POST" and request.POST.get("form") == "dunning"
-    dunning = forms.DunningForm(
-        request.POST if dunning_post else None,
-        initial={"days": ", ".join(str(value) for value in account.dunning_days)},
-    )
-    terminals = forms.TerminalsForm(
-        request.POST if choosing_terminals else None,
-        initial={"terminals": "\n".join(f"{item.id} {item.name}".strip() for item in account.terminals)},
-    )
+    if request.method == "POST" and not account.writable:
+        raise Http404
     schedules = SchedulingService().schedules(actor=request.user)
-    prepayment = forms.PrepaymentForm(
-        request.POST if prepaying else None,
-        schedules=schedules,
-        initial={
-            "schedules": [str(value) for value in account.prepaid_schedules],
-            "prepay_hours": account.prepay_hours,
-        },
-    )
-    form = forms.AccountForm(
-        None if prepaying or choosing_terminals or dunning_post else request.POST or None,
-        initial={"link_hours": account.link_hours, "max_installments": account.max_installments},
-    )
+    terminals = _terminal_rows(request, account)
+    # "Acrescentar" and "Remover" of a terminal only draw the form again: nothing is saved.
+    redrawing = request.method == "POST" and request.POST.get("action", "save") != "save"
+    initial = {
+        "link_hours": account.link_hours,
+        "max_installments": account.max_installments,
+        "schedules": [str(value) for value in account.prepaid_schedules],
+        "prepay_hours": account.prepay_hours,
+        **{f"dunning_{step}": value for step, value in enumerate(account.dunning_days, start=1)},
+    }
+    form = forms.SettingsForm(request.POST or None, schedules=schedules, initial=initial)
     status = 200
-    if dunning_post:
+    if request.method == "POST" and not redrawing:
         status = 400
-        if dunning.is_valid():
+        if all([form.is_valid(), *(row.is_valid() for row in terminals)]):
+            given = tuple(
+                TerminalInfo(row.cleaned_data["code"].strip(), row.cleaned_data["name"].strip()) for row in terminals
+            )
             try:
                 with transaction.atomic():
-                    service.configure_dunning(
-                        actor=request.user, days=dunning.cleaned_data["days"], expected_revision=_revision(request)
-                    )
-            except Forbidden:
+                    _save_settings(request, account, form, tuple(item for item in given if item.id or item.name))
+            except (NotFound, Forbidden):
                 raise Http404 from None
             except InvalidInput as error:
-                dunning.add_error(None, _errors(error))
-            except Conflict as error:
-                dunning.add_error(None, conflict_text(error))
-            else:
-                messages.success(request, gettext("Régua de cobrança atualizada."))
-                return redirect("med_online_payments:settings", organization_id)
-    elif choosing_terminals:
-        from .service_api import TerminalInfo
-
-        status = 400
-        if terminals.is_valid():
-            try:
-                with transaction.atomic():
-                    service.configure_terminals(
-                        actor=request.user,
-                        terminals=tuple(TerminalInfo(ident, name) for ident, name in terminals.parsed()),
-                        expected_revision=_revision(request),
-                    )
-            except Forbidden:
-                raise Http404 from None
-            except InvalidInput as error:
-                terminals.add_error(None, _errors(error))
-            except Conflict as error:
-                terminals.add_error(None, conflict_text(error))
-            else:
-                messages.success(request, gettext("Maquininhas atualizadas."))
-                return redirect("med_online_payments:settings", organization_id)
-    elif prepaying:
-        status = 400
-        if prepayment.is_valid():
-            try:
-                with transaction.atomic():
-                    service.configure_prepayment(
-                        actor=request.user,
-                        schedule_ids=tuple(UUID(value) for value in prepayment.cleaned_data["schedules"]),
-                        prepay_hours=prepayment.cleaned_data["prepay_hours"],
-                        expected_revision=_revision(request),
-                    )
-            except Forbidden:
-                raise Http404 from None
-            except InvalidInput as error:
-                prepayment.add_error(None, _errors(error))
-            except Conflict as error:
-                prepayment.add_error(None, conflict_text(error))
-            else:
-                messages.success(request, gettext("Pagamento antecipado atualizado."))
-                return redirect("med_online_payments:settings", organization_id)
-    elif request.method == "POST":
-        status = 400
-        if form.is_valid():
-            try:
-                with transaction.atomic():
-                    service.configure(
-                        actor=request.user,
-                        link_hours=form.cleaned_data["link_hours"],
-                        max_installments=form.cleaned_data["max_installments"],
-                        expected_revision=_revision(request),
-                    )
-            except Forbidden:
-                raise Http404 from None
-            except InvalidInput as error:
-                form.add_error(None, _errors(error))
+                for field, texts in error.errors.items():
+                    target = {"days": "dunning_1", "schedule_ids": "schedules"}.get(field, field)
+                    form.add_error(target if target in form.fields else None, " ".join(str(text) for text in texts))
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
-                messages.success(request, gettext("Pagamento online atualizado."))
-                return redirect("med_online_payments:settings", organization_id)
+                messages.success(request, gettext("Configuração do pagamento online salva."))
+                return redirect("med_online_payments:settings_account", organization_id)
+    names = {item.sysid: item.name for item in schedules}
     return render(
         request,
         "med_online_payments/settings.html",
         {
             "organization_id": organization_id,
             "account": account,
+            "connection": connection,
+            "connection_domain": CONNECTION_STATUS,
             "form": form,
-            "prepayment": prepayment,
             "terminals": terminals,
-            "dunning": dunning,
-            "schedule_names": {item.sysid: item.name for item in schedules},
+            "terminals_full": len(terminals) >= MAX_TERMINALS,
+            "revision": _revision(request) if request.method == "POST" else account.revision,
+            "prepaid_names": [names[value] for value in account.prepaid_schedules if value in names],
+            "administrators": ()
+            if account.writable
+            else OrganizationService().administrators(actor=request.user, limit=3),
             "webhook_url": webhook_url(request, organization_id, account.provider),
+            "keys_url": _keys_url(request, organization_id),
             "provider": account.provider,
         },
         status=status,
@@ -373,7 +397,7 @@ def _ledger_choice(request: HttpRequest, choices: Any) -> Any:
 
 @clinic_page()
 def reconciliation(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """Gestão › Conciliação bancária (#116): import the OFX of a ledger account and confirm the pairs suggested."""
+    """Financeiro › Conciliação (#116, #231): import the OFX of a ledger account and confirm the pairs suggested."""
     from .integration import BANK_LINE_STATUS
 
     if request.method not in ("GET", "POST"):
@@ -385,7 +409,8 @@ def reconciliation(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     except NotFound:
         raise Http404 from None
     choice = _ledger_choice(request, choices)
-    form = forms.StatementForm(request.POST or None, request.FILES or None)
+    # Posted with the form even when no file was chosen, so the page says what is missing.
+    form = forms.StatementForm(*((request.POST, request.FILES) if request.method == "POST" else ()))
     if request.method == "POST" and choice is not None and form.is_valid():
         upload = form.cleaned_data["file"]
         data = upload.read(2 * 1024 * 1024 + 1)
@@ -402,13 +427,19 @@ def reconciliation(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             else:
                 messages.success(
                     request,
-                    gettext("Extrato importado: %(new)s lançamentos novos, %(repeated)s já estavam aqui.")
-                    % {"new": imported.new_lines, "repeated": imported.repeated_lines},
+                    ngettext(
+                        "Extrato importado: %(count)d lançamento novo, %(repeated)d já estavam aqui.",
+                        "Extrato importado: %(count)d lançamentos novos, %(repeated)d já estavam aqui.",
+                        imported.new_lines,
+                    )
+                    % {"count": imported.new_lines, "repeated": imported.repeated_lines},
                 )
             return redirect(f"{request.path}?conta={choice.sysid}")
     lines: tuple[Any, ...] = ()
     decided: tuple[Any, ...] = ()
+    imported_until = None
     if choice is not None:
+        imported_until = service.imported_until(actor=request.user, ledger_account_id=choice.sysid)
         lines = service.open_bank_lines(actor=request.user, ledger_account_id=choice.sysid)
         decided = service.decided_bank_lines(actor=request.user, ledger_account_id=choice.sysid)
     context = {
@@ -419,6 +450,8 @@ def reconciliation(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         "form": form,
         "lines": lines,
         "decided": decided,
+        "imported_until": imported_until,
+        "importing": bool(form.errors) or "importar" in request.GET,
         "status_domain": BANK_LINE_STATUS,
     }
     return render(request, "med_online_payments/reconciliation.html", context, status=400 if form.errors else 200)
@@ -447,7 +480,7 @@ def bank_line_decide(request: HttpRequest, organization_id: UUID, line_id: UUID)
                 messages.success(request, gettext("Lançamento marcado sem par no livro."))
             elif action == "reopen":
                 service.reopen_bank_line(actor=request.user, line_id=line_id, expected_revision=revision)
-                messages.success(request, gettext("Lançamento de volta à conciliação."))
+                messages.success(request, gettext("Lançamento de volta em A conciliar."))
             else:
                 return HttpResponse(status=400)
     except (NotFound, Forbidden):

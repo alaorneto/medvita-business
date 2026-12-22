@@ -9,10 +9,10 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.31.0,<0.32.0",
-    "io.medvita.patients": ">=0.31.0,<0.32.0",
-    "io.medvita.records": ">=0.31.0,<0.32.0",
-    "io.medvita.scheduling": ">=0.31.0,<0.32.0"
+    "io.medvita.finance": ">=0.32.0,<0.33.0",
+    "io.medvita.patients": ">=0.32.0,<0.33.0",
+    "io.medvita.records": ">=0.32.0,<0.33.0",
+    "io.medvita.scheduling": ">=0.32.0,<0.33.0"
   },
   "description": "Inventário dos equipamentos da clínica: ficha, ciclo de vida, planos de manutenção e calibração, ordens de serviço seladas, uso no atendimento, custos e depreciação.",
   "files": [],
@@ -110,5 +110,5 @@
     },
     "urls": "applications.med_equipment.urls"
   },
-  "version": "0.5.0"
+  "version": "0.5.2"
 }

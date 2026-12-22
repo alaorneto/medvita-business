@@ -8,6 +8,16 @@ A app vende três coisas, e cada uma vira conta no Financeiro do Medvita Core:
 
 A aba **Pacotes** da página do paciente mostra o saldo de cada um (#64).
 
+## Telas (#231)
+
+"Pacotes" fica no Financeiro, ou no Balcão de quem só recebe, em três abas:
+
+- **Vendidos:** os pacotes de todos os pacientes, os em uso primeiro, com as sessões restantes, a validade e os filtros "Acabando" (uma sessão) e "Vencendo" (até 7 dias). A busca pelo paciente vai por POST, fora do endereço.
+- **Produtos e planos:** o que a clínica vende, com o cadastro em tela própria.
+- **Orçamentos:** de quem é cada um e quando vence, o que vence antes primeiro.
+
+"Vender pacote" escolhe o paciente e o pacote, diz as sessões, a validade e o valor, e abre a conta pronta para receber; a aprovação do orçamento também. Cancelar o pacote, a adesão ou o orçamento abre uma confirmação que só diz o que o cancelamento faz, sem pedir motivo. O valor já recebido é devolvido no Financeiro.
+
 ## Contract
 
 - **Serviço:** `PackagesService` em `service_api.py`, descrito em [service-api.md](service-api.md).
@@ -45,7 +55,7 @@ A aba **Pacotes** da página do paciente mostra o saldo de cada um (#64).
 | Trava de retenção e dados do titular | Não se aplica: o contrato e as contas seguem o prazo fiscal do Financeiro |
 | Leitura na trilha | Não se aplica: nenhum conteúdo clínico |
 | Origem de conta | `register_charge_origin` (Pacotes) |
-| Encaixes | A aba `med_patients.tabs` |
+| Encaixes | A aba `med_patients.tabs`, a linha do início e o número do mês |
 | Consumidores de evento | `med_scheduling.appointment_completed` |
 | Tarefas | `med_packages.cycle` |
 | Integração externa | Não se aplica |

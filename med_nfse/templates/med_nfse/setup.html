@@ -1,7 +1,7 @@
 {% extends "med_patients/setup_step.html" %}{% load i18n %}{% block title %}{% translate "NFS-e" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
 {% block heading %}{% translate "NFS-e" %}{% endblock %}
-{% block description %}<p class="page-description">{% translate "Cria o livro das notas fiscais de serviço do consultório. Depois, o cadastro do emitente (CNPJ, município, tributos e o certificado A1) fica em Configurações › NFS-e." %}</p>{% endblock %}
-{% block body %}{% if done %}<section class="card max-w-3xl mb-6"><p>{% translate "A NFS-e está configurada." %}</p></section>
-{% else %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
+{% block description %}<p class="page-description">{% translate "Cria o livro das notas do consultório. Depois, complete o emitente (CNPJ, município, tributos e o certificado A1) em Configuração › Financeiro e notas › Notas fiscais." %}</p>{% endblock %}
+{% block body %}{% if done %}<p class="mb-4">{% translate "A NFS-e está configurada." %} <a href="{% url 'med_nfse:settings' organization_id %}">{% translate "Abrir o cadastro do emitente" %}</a></p>
+{% else %}<form method="post">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Criar livro de notas e continuar" %}</button></div></form>{% endif %}
 {% include "med_patients/_setup_actions.html" %}
 {% endblock %}

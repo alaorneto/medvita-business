@@ -38,6 +38,36 @@ def _code(label: str, length: int, *, required: bool = True, help_text: str = ""
 class EmitterForm(forms.Form):
     """The practice's registration as the NFS-e emitter (#11), as the accountant fills it."""
 
+    sections = (
+        (
+            gettext_lazy("Emissão"),
+            ("enabled", "mode", "environment", ("certificate", 6), ("starts_on", 3), ("series", 3)),
+        ),
+        (gettext_lazy("Consultório"), (("cnpj", 4), ("municipal_registration", 4), ("municipality", 4))),
+        (
+            gettext_lazy("Tributos"),
+            (
+                ("simples", 4),
+                ("simples_regime", 5),
+                ("simples_rate", 3),
+                ("special_regime", 6),
+                ("iss_rate", 6),
+                ("ibs_cst", 6),
+                ("ibs_class", 6),
+            ),
+        ),
+        (
+            gettext_lazy("Serviço"),
+            (
+                "service_code",
+                ("municipal_service_code", 6),
+                ("nbs", 6),
+                ("operation_code", 6),
+                ("default_description", 6),
+            ),
+        ),
+    )
+
     enabled = forms.BooleanField(label=gettext_lazy("Emitir a NFS-e dos pagamentos do consultório"), required=False)
     mode = forms.ChoiceField(
         label=gettext_lazy("Modo"),
@@ -63,17 +93,17 @@ class EmitterForm(forms.Form):
         label=gettext_lazy("Inscrição municipal"),
         required=False,
         max_length=15,
-        help_text=gettext_lazy("Só quando o município tem inscrição complementar para o CNPJ."),
+        help_text=gettext_lazy("Só se o município a exigir."),
         widget=forms.TextInput(attrs={"autocomplete": "off"}),
     )
     municipality = _code(
-        gettext_lazy("Código IBGE do município"),
+        gettext_lazy("Município (código IBGE)"),
         7,
-        help_text=gettext_lazy("O município do consultório, com 7 dígitos."),
+        help_text=gettext_lazy("7 dígitos."),
     )
     simples = forms.ChoiceField(label=gettext_lazy("Simples Nacional"), choices=Emitter.Simples.choices)
     simples_regime = forms.ChoiceField(
-        label=gettext_lazy("Apuração no Simples (ME ou EPP)"),
+        label=gettext_lazy("Apuração (ME ou EPP)"),
         required=False,
         choices=(
             ("", gettext_lazy("Não se aplica")),
@@ -83,12 +113,12 @@ class EmitterForm(forms.Form):
         ),
     )
     simples_rate = forms.DecimalField(
-        label=gettext_lazy("Alíquota do Simples (%)"),
+        label=gettext_lazy("Alíquota (%)"),
         required=False,
         min_value=Decimal("0.01"),
         max_value=Decimal("99.99"),
         decimal_places=2,
-        help_text=gettext_lazy("Obrigatória para ME ou EPP: sai na nota como o percentual de tributos."),
+        help_text=gettext_lazy("Exigida em ME ou EPP."),
     )
     special_regime = forms.ChoiceField(
         label=gettext_lazy("Regime especial"),
@@ -107,28 +137,28 @@ class EmitterForm(forms.Form):
         min_value=Decimal("0.01"),
         max_value=Decimal("5.00"),
         decimal_places=2,
-        help_text=gettext_lazy("Só quando o município não a calcula pelo convênio: confira com a contabilidade."),
+        help_text=gettext_lazy("Só se o município não a calcular."),
     )
     ibs_cst = _code(gettext_lazy("CST do IBS e da CBS"), 3, help_text=gettext_lazy("Vale a partir de 01/10/2026."))
-    ibs_class = _code(gettext_lazy("Classificação tributária do IBS e da CBS"), 6)
+    ibs_class = _code(gettext_lazy("Classificação do IBS e da CBS"), 6)
     operation_code = _code(
         gettext_lazy("Indicador da operação (cIndOp)"),
         6,
-        help_text=gettext_lazy("030101 para o atendimento presencial no consultório."),
+        help_text=gettext_lazy("030101 para o atendimento presencial."),
     )
     series = forms.CharField(
         label=gettext_lazy("Série da DPS"), max_length=5, widget=forms.TextInput(attrs={"inputmode": "numeric"})
     )
     certificate = forms.ChoiceField(label=gettext_lazy("Certificado A1 da clínica"), required=False)
     default_description = forms.CharField(
-        label=gettext_lazy("Discriminação padrão do serviço"),
+        label=gettext_lazy("Discriminação padrão"),
         required=False,
         max_length=500,
-        help_text=gettext_lazy("Vazia, vale a descrição dos itens da conta."),
+        help_text=gettext_lazy("Vazia: a descrição dos itens da conta."),
         widget=forms.TextInput(attrs={"autocomplete": "off"}),
     )
     starts_on = forms.DateField(
-        label=gettext_lazy("Pagamentos a partir de"), widget=forms.DateInput(attrs={"type": "date"})
+        label=gettext_lazy("Pagamentos desde"), widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
     )
 
     def __init__(self, *args: Any, certificates: Any = (), **kwargs: Any) -> None:
@@ -138,34 +168,51 @@ class EmitterForm(forms.Form):
         ]
 
 
-class ReplaceForm(forms.Form):
-    """The replacement of an issued NFS-e (#204): the corrected payer and description, and the motive."""
+class PayerForm(forms.Form):
+    """The payer and the description of an NFS-e, in the correction and in the replacement."""
 
-    reason = forms.ChoiceField(label=gettext_lazy("Motivo da substituição"), choices=Invoice.ReplaceReason.choices)
-    reason_text = forms.CharField(
-        label=gettext_lazy("Descrição do motivo"),
-        required=False,
-        max_length=255,
-        help_text=gettext_lazy("Obrigatória em Outros: de 15 a 255 caracteres. Sai na nota nova."),
-        widget=forms.TextInput(attrs={"autocomplete": "off"}),
-    )
-    payer_document = forms.CharField(
-        label=gettext_lazy("CPF ou CNPJ do tomador"),
-        required=False,
-        max_length=18,
-        help_text=gettext_lazy("Em branco, a nota nova sai sem tomador."),
-        widget=forms.TextInput(attrs={"inputmode": "numeric", "autocomplete": "off"}),
-    )
     payer_name = forms.CharField(
         label=gettext_lazy("Nome do tomador"),
         required=False,
         max_length=300,
         widget=forms.TextInput(attrs={"autocomplete": "off"}),
     )
+    payer_document = forms.CharField(
+        label=gettext_lazy("CPF ou CNPJ"),
+        required=False,
+        max_length=18,
+        help_text=gettext_lazy("Vazio: sai sem tomador."),
+        widget=forms.TextInput(attrs={"inputmode": "numeric", "autocomplete": "off"}),
+    )
     description = forms.CharField(
         label=gettext_lazy("Discriminação do serviço"),
         max_length=2000,
         widget=forms.Textarea(attrs={"rows": 3}),
+    )
+
+
+class CorrectForm(PayerForm):
+    """ "Corrigir": what the issuer refused, before sending again (#231)."""
+
+    sections = ((gettext_lazy("Dados da nota"), (("payer_name", 8), ("payer_document", 4), "description")),)
+
+
+class ReplaceForm(PayerForm):
+    """The replacement of an issued NFS-e (#204): the corrected payer and description, and the motive."""
+
+    sections = (
+        (
+            gettext_lazy("Nota substituta"),
+            (("reason", 4), ("reason_text", 8), ("payer_name", 8), ("payer_document", 4), "description"),
+        ),
+    )
+    reason = forms.ChoiceField(label=gettext_lazy("Motivo"), choices=Invoice.ReplaceReason.choices)
+    reason_text = forms.CharField(
+        label=gettext_lazy("Descrição do motivo"),
+        required=False,
+        max_length=255,
+        help_text=gettext_lazy("Obrigatória em Outros: de 15 a 255 caracteres."),
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
     )
 
     def clean(self) -> dict[str, Any]:

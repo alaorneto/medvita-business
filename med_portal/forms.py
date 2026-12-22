@@ -56,6 +56,6 @@ class SignupForm(forms.Form):
 
     birth_date = forms.DateField(
         label=gettext_lazy("Data de nascimento"),
-        widget=forms.DateInput(attrs={"type": "date"}),
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
         help_text=gettext_lazy("A mesma do seu cadastro na clínica."),
     )

@@ -1,16 +1,15 @@
-{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_nfse_format %}{% block title %}{% translate "Substituir a NFS-e" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format skeleton_deferred med_nfse_format %}{% block title %}{% translate "Substituir a NFS-e" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'med_nfse:home' organization_id %}?tab=issued">{% translate "NFS-e" %}</a></li><li><span aria-current="page">{% blocktranslate with number=invoice.nfse_number %}NFS-e {{ number }}{% endblocktranslate %}</span></li></ol></nav><h1>{% translate "Substituir a NFS-e" %} {{ invoice.status|status_badge:status_domain }}</h1><p class="page-description">{% translate "Uma nota nova, do mesmo pagamento e valor, com o tomador e a discriminação corrigidos. Quando o emissor nacional a autoriza, a antiga fica substituída; se ele a recusa (o prazo do município, por exemplo), a antiga continua emitida." %}</p></div></div>
-{% if invoice.environment == "restricted" %}<div class="alert alert-warning mb-4" role="status">{% translate "Nota da produção restrita: sem valor fiscal." %}</div>{% endif %}
-<section class="card max-w-3xl mb-6" aria-labelledby="current-heading"><h2 id="current-heading">{% translate "Nota emitida" %}</h2><dl class="value-grid">
-<dt>{% translate "Número da NFS-e" %}</dt><dd>{{ invoice.nfse_number }}</dd>
-<dt>{% translate "Chave de acesso" %}</dt><dd class="font-mono break-all">{{ invoice.access_key }}</dd>
-<dt>{% translate "Pagamento" %}</dt><dd>{{ invoice.paid_at|date:"d/m/Y" }} · {{ invoice.charge_code }}</dd>
-<dt>{% translate "Valor" %}</dt><dd>{{ invoice.amount|reais }}</dd>
-<dt>{% translate "Tomador" %}</dt><dd>{% if invoice.payer_document %}{{ invoice.payer_name }} · {{ invoice.payer_document }}{% else %}{% translate "Não identificado" %}{% endif %}</dd>
+<div class="page-header"><div class="min-w-0"><nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'med_nfse:home' organization_id %}?tab=issued">{% translate "Notas e recibos" %}</a></li><li><span aria-current="page">{% blocktranslate with number=invoice.nfse_number %}NFS-e {{ number }}{% endblocktranslate %}</span></li></ol></nav><h1>{% blocktranslate with number=invoice.nfse_number %}Substituir a NFS-e {{ number }}{% endblocktranslate %}</h1><p class="page-description">{{ invoice.status|status_badge:status_domain }} {% translate "Sai uma nota nova, do mesmo pagamento e valor. Quando o emissor nacional a autoriza, a antiga fica substituída; se ele a recusa, a antiga continua emitida." %}</p></div></div>
+{% if invoice.environment == "restricted" %}<div class="message warning mb-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" class="size-4" only %}<div class="min-w-0"><p>{% translate "Nota da produção restrita: sem valor fiscal." %}</p></div></div>{% endif %}
+<section class="card max-w-3xl mb-6" aria-labelledby="current-heading"><h2 id="current-heading" class="form-section-title">{% translate "Nota emitida" %}</h2><dl class="form-grid value-grid">
+<div class="field field-span-4"><dt>{% translate "Número" %}</dt><dd>{{ invoice.nfse_number }}</dd></div>
+<div class="field field-span-4"><dt>{% translate "Pagamento" %}</dt><dd>{{ invoice.paid_at|date:"d/m/Y" }} · <span translate="no">{{ invoice.charge_code }}</span></dd></div>
+<div class="field field-span-4"><dt>{% translate "Valor" %}</dt><dd>{{ invoice.amount|reais }}</dd></div>
+<div class="field field-span-12"><dt>{% translate "Tomador" %}</dt><dd>{% if invoice.payer_document %}{{ invoice.payer_name }} · {{ invoice.payer_document|tax_id }}{% else %}{% translate "Não identificado" %}{% endif %}</dd></div>
+<div class="field field-span-12"><dt>{% translate "Chave de acesso" %}</dt><dd class="font-mono break-all">{{ invoice.access_key }}</dd></div>
 </dl></section>
 <form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ invoice.revision }}"><input type="hidden" name="token" value="{{ token }}">
-<h2>{% translate "Nota substituta" %}</h2>
 {% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Substituir e enviar" %}</button><a class="btn btn-ghost" href="{% url 'med_nfse:home' organization_id %}?tab=issued">{% translate "Cancelar" %}</a></div></form>
+<div class="form-actions"><a class="btn btn-secondary" href="{% url 'med_nfse:home' organization_id %}?tab=issued">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" class="size-4" only %}{% translate "Substituir e enviar nota" %}</button></div></form>
 {% endblock %}

@@ -22,10 +22,10 @@ def url(scenario, name: str, *args) -> str:
 
 def test_a_package_is_registered_and_sold_from_the_pages(scenario):
     client = page(scenario)
-    text = client.get(url(scenario, "home")).content.decode()
-    assert "Nenhum pacote à venda." in text and "Business" not in text
+    text = client.get(url(scenario, "products")).content.decode()
+    assert "Nenhum pacote cadastrado." in text and "Business" not in text
     response = client.post(
-        url(scenario, "home"),
+        url(scenario, "new_product"),
         {
             "kind": "package",
             "name": "Pilates 8 aulas",
@@ -43,12 +43,13 @@ def test_a_package_is_registered_and_sold_from_the_pages(scenario):
     text = client.get(url(scenario, "patient", patient)).content.decode()
     assert "Nenhum pacote." in text and "Vender pacote" in text
     response = client.post(
-        url(scenario, "patient", patient),
-        {"action": "sell", "product": str(product.sysid), "idempotency_key": "s1"},
+        url(scenario, "sell") + f"?patient={patient}",
+        {"product": str(product.sysid), "idempotency_key": "s1"},
         follow=True,
     )
-    text = response.content.decode()
-    assert "Pacote vendido; a conta está no caixa." in text and "8 de 8" in text
+    assert "Pacote vendido. Receba o pagamento nesta conta." in response.content.decode()
+    text = client.get(url(scenario, "patient", patient)).content.decode()
+    assert "8 de 8" in text and "<form" not in text.partition("<main")[2]
 
 
 def test_a_quote_is_made_approved_and_printed_from_the_pages(scenario):
@@ -77,12 +78,12 @@ def test_a_quote_is_made_approved_and_printed_from_the_pages(scenario):
         {"approval_via": "Na recepção", "expected_revision": str(quote.revision)},
         follow=True,
     )
-    assert "Orçamento aprovado; a conta está no caixa." in response.content.decode()
+    assert "Orçamento aprovado. Receba o pagamento nesta conta." in response.content.decode()
 
 
 def test_who_does_not_read_the_book_does_not_reach_the_pages(scenario):
     client = page(scenario, scenario.side.doctor)
-    assert "Os pacotes ainda não foram configurados" in client.get(url(scenario, "home")).content.decode()
+    assert "Você não consulta os pacotes desta clínica" in client.get(url(scenario, "home")).content.decode()
     assert client.get(url(scenario, "patient", scenario.patient.sysid)).status_code == 404
 
 

@@ -1,6 +1,6 @@
-{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "NFS-e" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format skeleton_deferred med_nfse_format %}{% block title %}{% translate "NFS-e" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0"><h1>{% translate "NFS-e" %}</h1></div></div>
-{% include "skeleton/web/components/empty-state.html" with message=_("A NFS-e ainda não foi configurada nesta organização, ou você não tem acesso a ela.") hint=_("A configuração cria o livro das notas; depois, o cadastro do emitente fica em Configurações › NFS-e.") icon="billing"|concept_icon %}
-<p><a class="btn btn-secondary" href="{% url 'med_nfse:setup' organization_id %}">{% translate "Configurar a NFS-e" %}</a></p>
+{% include "med_nfse/_nav.html" %}
+{% if can_set_up %}{% url 'med_nfse:setup' organization_id as setup_url %}{% include "skeleton/web/components/empty-state.html" with message=_("A NFS-e ainda não foi configurada.") hint=_("A configuração cria o livro das notas; o cadastro do emitente fica em Configuração › Financeiro e notas › Notas fiscais.") icon="billing"|concept_icon action_url=setup_url action_label=_("Configurar NFS-e") %}{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Você não consulta as notas desta clínica, ou elas ainda não foram configuradas.") hint=_("Peça o acesso a quem administra a clínica.") icon="billing"|concept_icon %}{% endif %}
 {% endblock %}

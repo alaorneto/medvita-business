@@ -1,7 +1,7 @@
 {% extends "med_patients/setup_step.html" %}{% load i18n %}{% block title %}{% translate "Pacotes" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
 {% block heading %}{% translate "Pacotes" %}{% endblock %}
-{% block description %}<p class="page-description">{% translate "Cria o livro dos pacotes de sessões, dos planos recorrentes e dos orçamentos, e diz quem vende e quem consulta." %}</p>{% endblock %}
-{% block body %}{% if done %}<section class="card max-w-3xl mb-6"><p>{% translate "Os pacotes estão configurados." %}</p></section>
-{% else %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
+{% block description %}<p class="page-description">{% if done %}{% translate "Os pacotes estão configurados. Cadastre o que a clínica vende em Pacotes › Produtos e planos." %}{% else %}{% translate "Cria o livro de pacotes, planos e orçamentos, e diz quem vende e quem consulta." %}{% endif %}</p>{% endblock %}
+{% block body %}{% if done %}<p><a class="btn btn-secondary" href="{% url 'med_packages:products' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Cadastrar pacotes e planos" %}</a></p>
+{% else %}<form method="post">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Criar livro de pacotes e continuar" %}</button></div></form>{% endif %}
 {% include "med_patients/_setup_actions.html" %}
 {% endblock %}

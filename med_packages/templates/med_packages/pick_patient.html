@@ -1,0 +1,6 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{{ title }} · {% translate "Pacotes" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{{ title }}</h1><p class="page-description">{% translate "Primeiro, escolha o paciente." %}</p></div></div>
+{% include "med_packages/_nav.html" %}
+<form method="get" class="card max-w-3xl mb-6">{% include "skeleton/web/components/form-fields.html" %}<div class="form-actions"><a class="btn btn-secondary" href="{{ cancel_url }}">{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Continuar" %}</button></div></form>
+{% endblock %}

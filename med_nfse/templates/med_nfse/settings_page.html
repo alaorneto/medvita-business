@@ -1,0 +1,9 @@
+{% extends "med_patients/settings_base.html" %}{% load i18n %}{% comment %}
+A page of Configuração › Financeiro e notas (#231): the settings menu on the side and the tabs of the
+area, with this app's link in the place of its screen. A page fills ``heading``, ``description`` and ``body``.
+{% endcomment %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% if settings_current.eyebrow %}{{ settings_current.eyebrow }}{% else %}{% translate "Configuração" %} · {% translate "Financeiro e notas" %}{% endif %}</p><h1>{% block heading %}{% endblock %}</h1>{% block description %}{% endblock %}</div></div>
+{% translate "Financeiro e notas" as own_label %}{% include "med_patients/_settings_tabs.html" with own_tabs="med_nfse/_settings_nav.html" %}
+{% block body %}{% endblock %}
+{% endblock %}

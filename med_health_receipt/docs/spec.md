@@ -48,7 +48,14 @@ Sem configuração ligada, nenhum pagamento do profissional gera recibo.
   | `no_amount` | O pagamento não tem valor |
 
 - **Caixa de outro.** Um pagamento de caixa que o ator não lê fica para quem o lê.
-- **Painel.** O painel "Receita Saúde" na página da conta (`med_finance.charge_panels`) mostra a situação do recibo de cada pagamento.
+- **Painel.** O painel "Receita Saúde" na página da conta (`med_finance.charge_panels`) mostra a situação do recibo de cada pagamento, e a página do recibo de pagamento (`med_finance.receipt_panels`), a do pagamento dele.
+
+**Telas (#231).** O Receita Saúde é uma aba de "Notas e recibos", ao lado da NFS-e, e tem entrada própria no menu só quando a clínica não usa a NFS-e:
+
+- **Recibos.** A lista abre com todos os profissionais que a pessoa lê, e cada recibo mostra o passo seguinte: aprovar, registrar o número ou registrar o cancelamento. A busca por quem pagou vai por POST, fora do endereço.
+- **Lotes.** O arquivo do Carnê-Leão Web, por profissional e ano, e os lotes ainda sem número, que podem ser desfeitos.
+- **Relatório do mês.** O mesmo relatório da NFS-e, com a troca entre os dois, por profissional e com a soma de todos.
+- **Configuração.** Em Configurações › Financeiro e notas › Recibos de saúde, um profissional por linha.
 
 **Emissão (#80, #81, ADR 2).**
 
@@ -71,6 +78,8 @@ O evento repetido não muda nada.
 - o total emitido;
 - o total recebido de pessoa física (todo recibo que não foi descartado nem cancelado).
 
+O dia, o mês e o ano de um pagamento são os do relógio da clínica, também pela API.
+
 O CSV (`receita-saude-<ano>-<mês>.csv`) traz data, pagador, CPF, valor, situação e número.
 
 **Retenção e titular (#84).** A guarda de retenção veta anonimizar o paciente que tem recibo enviado, emitido ou cancelado ainda no prazo fiscal: 5 anos contados do primeiro dia do ano seguinte ao do pagamento (CTN, art. 173). O relatório do titular lista o número e a situação de cada recibo.
@@ -92,7 +101,7 @@ Nas telas, a situação aparece no domínio `med_health_receipt.receipt`, pela e
 |---|---|---|
 | `in_review` | Em revisão | aviso |
 | `pending` | Aguardando emissão | aviso |
-| `sent` | Enviando | marca |
+| `sent` | No lote | marca |
 | `issued` | Recibo emitido | sucesso |
 | `rejected` | Recusado pela Receita | perigo |
 | `cancel_pending` | Cancelamento pendente | aviso |

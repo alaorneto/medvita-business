@@ -1,5 +1,6 @@
-{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Receita Saúde" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_health_receipt_format %}{% block title %}{% translate "Receita Saúde" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><h1>{% translate "Receita Saúde" %}</h1><p class="page-description">{% translate "O Receita Saúde ainda não foi configurado nesta organização, ou você não tem acesso a ele." %}</p></div></div>
-<p><a class="btn btn-secondary" href="{% url 'med_health_receipt:setup' organization_id %}">{% translate "Configurar o Receita Saúde" %}</a></p>
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Receita Saúde" %}</h1></div></div>
+{% include "med_health_receipt/_nav.html" %}
+{% if can_set_up %}{% url 'med_health_receipt:setup' organization_id as setup_url %}{% include "skeleton/web/components/empty-state.html" with message=_("O Receita Saúde ainda não foi configurado.") hint=_("Crie o livro dos recibos para conferir os pagamentos de pessoas físicas.") icon="documents"|concept_icon action_url=setup_url action_label=_("Configurar Receita Saúde") %}{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Você não consulta os recibos desta clínica, ou eles ainda não foram configurados.") hint=_("Peça o acesso a quem administra a clínica.") icon="documents"|concept_icon %}{% endif %}
 {% endblock %}

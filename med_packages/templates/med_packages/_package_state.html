@@ -1,0 +1,1 @@
+{% load i18n skeleton_format med_packages_format %}{% if row.attention == "expiring" %}{% with label=row.expires_on|days_left:today %}{{ "warning"|status_badge:label }}{% endwith %}{% else %}{{ row.attention|default:row.state|status_badge:package_domain }}{% endif %}
