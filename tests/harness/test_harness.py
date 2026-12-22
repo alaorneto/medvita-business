@@ -25,6 +25,7 @@ def _load(name: str, path: Path) -> ModuleType:
 check_package = _load("business_check_package", ROOT / "tools" / "check_package.py")
 devenv = _load("business_devenv", ROOT / "tools" / "devenv.py")
 app_wheels = _load("business_app_wheels", ROOT / "tools" / "app_wheels.py")
+publish_packages = _load("business_publish_packages", ROOT / "tools" / "publish_packages.py")
 harness = _load("business_conftest", ROOT / "conftest.py")
 
 
@@ -228,3 +229,65 @@ def test_a_circular_dependency_is_refused(tmp_path: Path) -> None:
 
 def test_the_core_pin_comes_from_the_ci() -> None:
     assert devenv.pinned_core_ref().startswith("v")
+
+
+# Publicação dos pacotes (#239)
+
+
+@pytest.mark.parametrize(
+    ("tag", "expected"),
+    [
+        ("v0.4.0", ("0.4.0", "stable")),
+        ("v1.2.3-beta.1", ("1.2.3-beta.1", "beta")),
+        ("v0.4.0-rc.2", ("0.4.0-rc.2", "rc")),
+    ],
+)
+def test_the_tag_gives_the_version_and_the_channel(tag: str, expected: tuple[str, str]) -> None:
+    assert publish_packages.parse_tag(tag) == expected
+
+
+@pytest.mark.parametrize("tag", ["0.4.0", "v0.4", "v0.4.0-dev.1", "main", "v0.4.0/x"])
+def test_a_tag_that_is_not_a_version_is_refused(tag: str) -> None:
+    with pytest.raises(publish_packages.PublishError, match="não é uma tag"):
+        publish_packages.parse_tag(tag)
+
+
+def test_every_app_here_is_published_and_the_reference_app_is_not() -> None:
+    manifests = publish_packages.app_manifests()
+    assert set(manifests) == {path.parent.name for path in ROOT.glob("med_*/manifest.json")}
+    assert "med_business_example" not in manifests
+    (version,) = {manifest["version"] for manifest in manifests.values()}  # One release train.
+    publish_packages.check_versions(manifests, version)
+
+
+def test_a_manifest_of_another_version_stops_the_publication() -> None:
+    manifests = {"med_nfse": {"package_name": "med_nfse", "version": "0.3.0", "publisher": "katua-tech"}}
+    with pytest.raises(publish_packages.PublishError, match="med_nfse"):
+        publish_packages.check_versions(manifests, "0.4.0")
+
+
+@pytest.mark.parametrize("change", [{"trusted": False}, {"version": "0.3.0"}, {"publisher": "outro"}])
+def test_an_unexpected_package_is_refused(change: dict) -> None:
+    manifest = {"app_id": "io.medvita.nfse", "version": "0.4.0", "publisher": "katua-tech", "package_name": "med_nfse"}
+    good = {"trusted": True, "manifest": manifest}
+    publish_packages.check_package(good, manifest)
+    trusted = change.get("trusted", True)
+    fields = {key: value for key, value in change.items() if key != "trusted"}
+    with pytest.raises(publish_packages.PublishError, match="inesperado"):
+        publish_packages.check_package({"trusted": trusted, "manifest": manifest | fields}, manifest)
+
+
+def _index(artifact: str) -> dict:
+    entry = {"component_id": "io.medvita.nfse", "version": "0.4.0", "artifact": artifact, "digest": "a1"}
+    return {"catalog": {"entries": [entry]}}
+
+
+def test_the_index_points_each_package_to_its_release() -> None:
+    artifact = "v0.4.0/med_nfse-0.4.0.skapp"
+    assert publish_packages.check_index(_index(artifact), {artifact: "a1"}) == [f"io.medvita.nfse 0.4.0 {artifact} a1"]
+    for expected in ({artifact: "b2"}, {"v0.4.0/med_intake-0.4.0.skapp": "a1"}):
+        with pytest.raises(publish_packages.PublishError, match="ausente do índice"):
+            publish_packages.check_index(_index(artifact), expected)
+    for wrong in ("med_nfse-0.4.0.skapp", "v0.4.0/x/med_nfse-0.4.0.skapp"):
+        with pytest.raises(publish_packages.PublishError, match="artefato fora"):
+            publish_packages.check_index(_index(wrong), {})
