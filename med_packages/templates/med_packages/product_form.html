@@ -1,0 +1,6 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Novo pacote ou plano" %} · {% translate "Pacotes" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Novo pacote ou plano" %}</h1></div></div>
+{% include "med_packages/_nav.html" %}
+<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}<div class="form-actions"><a class="btn btn-secondary" href="{% url 'med_packages:products' organization_id %}">{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Cadastrar" %}</button></div></form>
+{% endblock %}
