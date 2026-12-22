@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from unittest import mock
 
@@ -72,7 +73,10 @@ def test_the_eligibility_appears_at_the_appointment(ready):
     url = reverse("med_insurance:check_eligibility", args=(ready.clinic.org_a.pk, appointment.sysid))
     double = FakeOperator()
     with backends.override(double):
-        response = client.post(url, {"idempotency_key": "page-1"}, follow=True)
+        # As a browser does: the form is in a panel the core draws, with the CSRF token of the page.
+        client.handler.enforce_csrf_checks = True
+        fields = dict(re.findall(r'name="([^"]+)" value="([^"]*)"', text[text.index(url) :].split("</form>")[0]))
+        response = client.post(url, fields, follow=True)
         assert "Consulta pedida à operadora" in response.content.decode()
         run_pending_jobs()
     latest = ready.eligibility(appointment).latest

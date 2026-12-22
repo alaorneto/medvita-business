@@ -206,6 +206,8 @@ def eligibility_panel(*, actor: Any, appointment_id: UUID, request: Any = None) 
     """
     import uuid
 
+    from django.template.context_processors import csrf
+
     from skeleton.service_api import NotFound
 
     from .service_api import InsuranceService
@@ -222,6 +224,8 @@ def eligibility_panel(*, actor: Any, appointment_id: UUID, request: Any = None) 
         "status_domain": ELIGIBILITY_DOMAIN,
         "blocked_text": BLOCKED_TEXTS.get(panel.blocked, ""),
         "idempotency_key": uuid.uuid4().hex,
+        # The core draws the panel without the request's values (alaorneto/skeleton#1498).
+        **(csrf(request) if request is not None else {}),
     }
 
 
