@@ -14,6 +14,7 @@ import datetime as dt
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -29,6 +30,7 @@ from applications.med_scheduling.service_api import AvailabilityRuleInput, Sched
 from skeleton.testing.jobs import run_pending_jobs
 
 from .. import backends, dps, jobs
+from ..models import Emitter
 from ..service_api import NfseService
 
 SP = ZoneInfo("America/Sao_Paulo")
@@ -55,6 +57,7 @@ def _certificate() -> str:
 
 
 CERTIFICATE = _certificate()
+CERTIFICATE_ID = UUID("7d3f0f4e-6f1c-4a52-9a86-5a0f7c1d2e31")
 
 
 @dataclass(frozen=True)
@@ -145,7 +148,7 @@ class Scenario:
     def side(self) -> Any:
         return self.clinic.a
 
-    def configure(self, *, mode: str = "review", enabled: bool = True, **values: Any) -> Any:
+    def configure(self, *, mode: str = "review", enabled: bool = True, certificate: bool = True, **values: Any) -> Any:
         with self.clinic.as_user(self.side.finance) as actor:
             service = NfseService()
             current = service.emitter(actor=actor)
@@ -159,7 +162,14 @@ class Scenario:
                 "expected_revision": current.revision if current else None,
             }
             arguments.update(values)
-            return service.configure_emitter(actor=actor, **arguments)
+            found = service.configure_emitter(actor=actor, **arguments)
+            if not certificate:
+                return found
+            # The A1 of the run lives behind the jobs' two seams, so only its reference is on the row.
+            row = Emitter.objects.get(pk=found.sysid)
+            row.certificate_id = CERTIFICATE_ID
+            row.save(update_fields={"certificate_id"})
+            return service.emitter(actor=actor)
 
     def patient(self, *, cpf: str = PATIENT_CPF, name: str = "Maria Paciente") -> Any:
         with self.clinic.as_user(self.side.reception) as actor:
