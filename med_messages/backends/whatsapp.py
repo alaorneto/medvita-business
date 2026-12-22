@@ -11,14 +11,23 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from skeleton.service_api import Forbidden, InvalidInput, Unavailable
 
-from .base import InboundMessage, OutgoingMessage, ProviderEvent, SendResult, SessionMessage
+from .base import InboundMessage, MediaFile, OutgoingMessage, ProviderEvent, SendResult, SessionMessage
 
 HOST = "graph.facebook.com"
+# Where Meta serves the file of a media id (#211): the URL it answers must be on this host, and
+# it is also in the manifest's ``runtime.outbound_hosts``. The token goes to no other host.
+MEDIA_HOSTS = frozenset({"lookaside.fbsbx.com"})
+# Meta's media ids are digits; anything else never goes into a URL.
+_MEDIA_ID = re.compile(r"[0-9A-Za-z_-]{1,120}\Z")
+# The JSON that describes a media id is small.
+_MEDIA_INFO_BYTES = 64 * 1024
 # The Graph API version the app speaks; a new one is a change with its own test.
 GRAPH_VERSION = "v23.0"
 TOKEN_SECRET_NAME = "whatsapp_token"  # noqa: S105 - the name of the app secret, not its value
@@ -131,9 +140,17 @@ def parse_statuses(payload: Any) -> tuple[ProviderEvent, ...]:
     return tuple(events)
 
 
-# What the patient may send, by Meta's ``type``: the media are recorded by their kind only.
+# What the patient may send, by Meta's ``type``. The files (#211) carry Meta's media id, which the
+# media job downloads; a location or a contact card is recorded by its kind only.
 _MEDIA = {"image", "audio", "video", "document", "sticker", "location", "contacts"}
+_FILES = {"image", "audio", "video", "document", "sticker"}
 _CAPTIONED = {"image", "video", "document"}
+
+
+def media_id_of(body: Any) -> str:
+    """Meta's id of the file of a media message, or "" when it has none or it is not a plain id."""
+    value = str(body.get("id") or "") if isinstance(body, dict) else ""
+    return value if _MEDIA_ID.match(value) else ""
 
 
 def _sender_names(value: dict[str, Any]) -> dict[str, str]:
@@ -147,9 +164,9 @@ def _sender_names(value: dict[str, Any]) -> dict[str, str]:
 def parse_messages(payload: Any) -> tuple[InboundMessage, ...]:
     """The messages the patients sent in a webhook payload (#125), in the order Meta gives them.
 
-    A text, a media (by its kind, with its caption), or a choice of a list or a button the app
-    sent. A reaction, a message without an id, a sender or a valid timestamp is skipped; the
-    text is cut at 4096 characters, the limit of WhatsApp.
+    A text, a media (by its kind, with its caption and, for a file, Meta's media id, #211), or a
+    choice of a list or a button the app sent. A reaction, a message without an id, a sender or
+    a valid timestamp is skipped; the text is cut at 4096 characters, the limit of WhatsApp.
     """
     found = []
     for value in _changes(payload):
@@ -193,7 +210,8 @@ def parse_messages(payload: Any) -> tuple[InboundMessage, ...]:
                 )
             elif kind in _MEDIA:
                 caption = str(body.get("caption") or "")[:4096] if kind in _CAPTIONED else ""
-                found.append(InboundMessage(kind="media", text=caption, media_type=kind, **base))
+                media_id = media_id_of(body) if kind in _FILES else ""
+                found.append(InboundMessage(kind="media", text=caption, media_type=kind, media_id=media_id, **base))
             else:
                 found.append(InboundMessage(kind="media", media_type="other", **base))
     return tuple(found)
@@ -304,6 +322,62 @@ class WhatsAppCloudBackend:
             "template": template,
         }
         return self._post(payload)
+
+    def fetch_media(self, *, media_id: str, max_bytes: int) -> MediaFile:
+        """A file the patient sent (#211): Meta's description of the media id, then the file itself.
+
+        Both requests carry the clinic's token, and the file's only to Meta's media host. A file
+        Meta says is larger than ``max_bytes``, or that comes cut at it, is ``too_large``; a refusal
+        of Meta is a code. A network failure, a 429 or a 5xx is ``Unavailable``: the job tries again.
+        """
+        from skeleton.service_api.app_secrets import AppSecretService
+
+        secret = AppSecretService().get(actor=None, name=TOKEN_SECRET_NAME)
+        if secret is None:
+            return MediaFile(error="not_connected")
+        if not _MEDIA_ID.match(media_id or ""):
+            return MediaFile(error="provider_error")
+        headers = (("Authorization", f"Bearer {secret.reveal()}"),)
+        described = self._get(f"https://{HOST}/{GRAPH_VERSION}/{media_id}", headers, _MEDIA_INFO_BYTES)
+        if isinstance(described, MediaFile):
+            return described
+        try:
+            body = described.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return MediaFile(error="provider_error")
+        url = str(body.get("url") or "")
+        parts = urlsplit(url)
+        if parts.scheme != "https" or parts.hostname not in MEDIA_HOSTS or parts.port or parts.username:
+            return MediaFile(error="provider_error")
+        size = body.get("file_size")
+        if isinstance(size, int | str) and str(size).isdigit() and int(size) > max_bytes:
+            return MediaFile(error="too_large")
+        downloaded = self._get(url, headers, max_bytes)
+        if isinstance(downloaded, MediaFile):
+            return downloaded
+        if downloaded.truncated:
+            return MediaFile(error="too_large")
+        return MediaFile(content=downloaded.content(), mime_type=str(body.get("mime_type") or "")[:100])
+
+    def _get(self, url: str, headers: tuple[tuple[str, str], ...], limit: int) -> Any:
+        """A GET to Meta: the response when it is a 2xx, or the ``MediaFile`` of the refusal."""
+        from skeleton.service_api.outbound import OutboundService
+
+        try:
+            response = OutboundService().request(
+                actor=None, method="GET", url=url, headers=headers, max_response_bytes=limit
+            )
+        except (Forbidden, InvalidInput):
+            return MediaFile(error="provider_error")
+        if response.status == 429 or response.status >= 500:
+            raise Unavailable(code="provider_unavailable")
+        if response.status in (401, 403):
+            return MediaFile(error="not_connected")
+        if not 200 <= response.status < 300:
+            return MediaFile(error="provider_error")
+        return response
 
     def _post(self, payload: dict[str, Any]) -> SendResult:
         import base64

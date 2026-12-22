@@ -19,7 +19,7 @@ from applications.med_scheduling.service_api import AvailabilityRuleInput, Sched
 from skeleton.testing.jobs import run_pending_jobs
 
 from .. import backends
-from ..backends import OutgoingMessage, SendResult, SessionMessage
+from ..backends import MediaFile, OutgoingMessage, SendResult, SessionMessage
 from ..service_api import MessagesService
 
 SP = ZoneInfo("America/Sao_Paulo")
@@ -42,6 +42,9 @@ class FakeBackend:
     sessions: list[SessionMessage] = field(default_factory=list)
     # The provider's ids of the free messages keep counting when a test clears ``sessions``.
     session_count: int = 0
+    # The files the patient sent (#211): the next answers of ``fetch_media``, and the ids asked.
+    media: list[MediaFile] = field(default_factory=list)
+    fetched: list[str] = field(default_factory=list)
 
     def send(self, *, message: OutgoingMessage) -> SendResult:
         self.sent.append(message)
@@ -52,6 +55,10 @@ class FakeBackend:
         self.sessions.append(message)
         self.session_count += 1
         return self.results.pop(0) if self.results else SendResult(provider_id=f"wamid.session.{self.session_count}")
+
+    def fetch_media(self, *, media_id: str, max_bytes: int) -> MediaFile:
+        self.fetched.append(media_id)
+        return self.media.pop(0) if self.media else MediaFile(error="provider_error")
 
 
 @dataclass

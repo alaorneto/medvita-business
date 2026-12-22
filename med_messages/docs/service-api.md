@@ -48,7 +48,7 @@
 | `set_status(*, actor, conversation_id, status, expected_revision) -> ConversationInfo` | Resolve (sem responsável) ou reabre |
 | `quick_replies(*, actor, active_only=True)`, `add_quick_reply(*, actor, title, text, idempotency_key)`, `set_quick_reply(*, actor, reply_id, is_active, expected_revision)` | As respostas prontas; título repetido é `Conflict("duplicate_title")` |
 
-`InboxInfo`, `ConversationInfo` (com `window_open`, `handed_off` e o paciente reconhecido), `ConversationMessageInfo` (direção, tipo, texto, situação no provedor e autor) e `QuickReplyInfo`, congelados, com datas em UTC.
+`InboxInfo`, `ConversationInfo` (com `window_open`, `handed_off` e o paciente reconhecido), `ConversationMessageInfo` (direção, tipo, texto, situação no provedor e autor; desde 0.4.0, #211, `media_status` com o que houve com o arquivo que o paciente mandou e `attachment_id`, o anexo guardado, que se abre pelo `FileService.download_url` do núcleo com a leitura da caixa) e `QuickReplyInfo`, congelados, com datas em UTC.
 
 ## DTOs
 

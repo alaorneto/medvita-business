@@ -21,7 +21,7 @@ from applications.med_patients.service_api import PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 
 from . import forms, services
-from .integration import ANSWER_DOMAIN, CONVERSATION_DOMAIN
+from .integration import ANSWER_DOMAIN, CONVERSATION_DOMAIN, MEDIA_DOMAIN
 from .models import Conversation, ConversationMessage
 from .service_api import InboxService
 
@@ -118,7 +118,19 @@ def inbox(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     )
 
 
-def _bubble(item: Any) -> dict[str, Any]:
+def _media_url(request: HttpRequest, item: Any) -> str:
+    """The download of the file the patient sent (#211); the core's route checks the reader again."""
+    from skeleton.service_api.files import FileService
+
+    if item.attachment_id is None:
+        return ""
+    try:
+        return FileService().download_url(actor=request.user, attachment_id=item.attachment_id)
+    except NotFound:
+        return ""  # Not available yet (the antivirus), or removed.
+
+
+def _bubble(request: HttpRequest, item: Any) -> dict[str, Any]:
     labels = dict(ConversationMessage.Status.choices)
     media = {
         "image": gettext("Imagem"),
@@ -135,6 +147,8 @@ def _bubble(item: Any) -> dict[str, Any]:
         "assistant": item.kind == ConversationMessage.Kind.ASSISTANT,
         "template": item.kind == ConversationMessage.Kind.TEMPLATE,
         "media": media.get(item.media_type, gettext("Arquivo")) if item.media_type else "",
+        "media_url": _media_url(request, item),
+        "media_lost": item.media_status in ("too_large", "unsupported", "quota_exceeded", "failed"),
         "status_label": labels.get(item.status, item.status),
         "error": services.REASONS.get(item.error, ""),
     }
@@ -172,7 +186,8 @@ def conversation(request: HttpRequest, organization_id: UUID, conversation_id: U
             "status_label": _status_label(item.status),
             "domain": CONVERSATION_DOMAIN,
             "answer_domain": ANSWER_DOMAIN,
-            "bubbles": [_bubble(row) for row in thread],
+            "media_domain": MEDIA_DOMAIN,
+            "bubbles": [_bubble(request, row) for row in thread],
             "replies": replies,
             "form": form,
             "reopen_key": f"reopen-{uuid.uuid4().hex}",

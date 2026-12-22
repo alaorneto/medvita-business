@@ -76,7 +76,8 @@ class InboundMessage:
 
     ``phone`` is the sender's number (digits with the country code) and ``name`` the profile name
     they set. ``kind`` is ``text``, ``media`` (with ``media_type``) or ``choice`` (a list row or a
-    button the app sent, by its id in ``choice``; ``text`` is its title).
+    button the app sent, by its id in ``choice``; ``text`` is its title). ``media_id`` is the
+    provider's id of a file the patient sent (#211), the only thing kept to download it later.
     """
 
     provider_id: str
@@ -87,6 +88,27 @@ class InboundMessage:
     text: str = ""
     media_type: str = ""
     choice: str = ""
+    media_id: str = ""
+
+
+# Why a file the patient sent did not come (#211), as codes: never the provider's text.
+MEDIA_ERRORS = frozenset({"too_large", "not_connected", "provider_error"})
+
+
+@dataclass(frozen=True, slots=True)
+class MediaFile:
+    """A file the patient sent, downloaded from the provider (#211): the bytes and the type it declares.
+
+    ``error`` is a code of ``MEDIA_ERRORS`` when the file did not come (never tried again); a
+    network failure is raised as ``Unavailable``, so the job tries again.
+    """
+
+    content: bytes = b""
+    mime_type: str = ""
+    error: str = ""
+
+    def __repr__(self) -> str:
+        return f"MediaFile(size={len(self.content)}, mime_type={self.mime_type!r}, error={self.error!r})"
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,4 +136,8 @@ class MessageBackend(Protocol):
 
     def send_session(self, *, message: SessionMessage) -> SendResult:
         """Send a free message inside the window (WhatsApp only); called by the inbox's send job."""
+        ...
+
+    def fetch_media(self, *, media_id: str, max_bytes: int) -> MediaFile:
+        """Download a file the patient sent, up to ``max_bytes`` (WhatsApp only); called by the media job."""
         ...

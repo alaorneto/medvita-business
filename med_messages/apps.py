@@ -17,8 +17,9 @@ class MedMessagesConfig(AppConfig):
         from django.utils.translation import gettext_lazy
 
         from skeleton.system.app_registry import AppManifest, register_app
-        from skeleton.system.registry import TableSpec, register
+        from skeleton.system.registry import AttachmentPolicy, TableSpec, register
 
+        from .inbox import MEDIA_MAX_BYTES, MEDIA_TYPES
         from .integration import register_all
         from .models import (
             Campaign,
@@ -161,6 +162,7 @@ class MedMessagesConfig(AppConfig):
                     "kind",
                     "text",
                     "media_type",
+                    "media_status",
                     "status",
                     "author",
                     "at",
@@ -171,6 +173,8 @@ class MedMessagesConfig(AppConfig):
                 ),
                 personal_fields=("text",),
                 access_parent="conversation",
+                # The file the patient sent (#211), attached by the media job: read by who reads the inbox.
+                attachments=AttachmentPolicy(max_bytes=MEDIA_MAX_BYTES, types=MEDIA_TYPES),
             )
         )
         register(
