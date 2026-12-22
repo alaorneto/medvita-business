@@ -80,11 +80,12 @@
         {
           "id": "settings",
           "kind": "custom",
-          "label": "Receita Saúde",
-          "order": 20,
+          "label": "Recibos de saúde",
+          "order": 40,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.finance",
           "url_name": "med_health_receipt:settings"
         }
       ],
@@ -103,8 +104,9 @@
     "navigation": [
       {
         "action": "read",
-        "label": "Receita Saúde",
-        "subject": "Gestão",
+        "label": "Notas e recibos",
+        "order": 420,
+        "subject": "Financeiro",
         "table_key": "med_health_receipt.healthreceiptbook",
         "url_name": "med_health_receipt:home"
       }

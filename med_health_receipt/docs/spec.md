@@ -50,6 +50,13 @@ Sem configuração ligada, nenhum pagamento do profissional gera recibo.
 - **Caixa de outro.** Um pagamento de caixa que o ator não lê fica para quem o lê.
 - **Painel.** O painel "Receita Saúde" na página da conta (`med_finance.charge_panels`) mostra a situação do recibo de cada pagamento.
 
+**Telas (#231).** O Receita Saúde é uma aba de "Notas e recibos", ao lado da NFS-e, e tem entrada própria no menu só quando a clínica não usa a NFS-e:
+
+- **Recibos.** A lista abre com todos os profissionais que a pessoa lê, e cada recibo mostra o passo seguinte: aprovar, registrar o número ou registrar o cancelamento. A busca por quem pagou vai por POST, fora do endereço.
+- **Lotes.** O arquivo do Carnê-Leão Web, por profissional e ano, e os lotes ainda sem número, que podem ser desfeitos.
+- **Relatório do mês.** O mesmo relatório da NFS-e, com a troca entre os dois, por profissional e com a soma de todos.
+- **Configuração.** Em Configurações › Financeiro e notas › Recibos de saúde, um profissional por linha.
+
 **Emissão (#80, #81, ADR 2).**
 
 - **Lote.** "Gerar o lote" baixa o CSV oficial do Carnê-Leão Web com os recibos pendentes do profissional no ano (até 1.000), e eles passam a "enviado" com a chave do lote. O arquivo leva o nome do lote, nunca o de uma pessoa.
@@ -92,7 +99,7 @@ Nas telas, a situação aparece no domínio `med_health_receipt.receipt`, pela e
 |---|---|---|
 | `in_review` | Em revisão | aviso |
 | `pending` | Aguardando emissão | aviso |
-| `sent` | Enviando | marca |
+| `sent` | No lote | marca |
 | `issued` | Recibo emitido | sucesso |
 | `rejected` | Recusado pela Receita | perigo |
 | `cancel_pending` | Cancelamento pendente | aviso |
