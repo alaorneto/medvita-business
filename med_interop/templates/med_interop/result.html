@@ -5,8 +5,8 @@
 {% for text in reasons %}<div class="alert alert-warning mb-4" role="status">{{ text }}</div>{% endfor %}
 <section class="card mb-6"><h2>{% translate "O que o laboratório enviou" %}</h2>
 <dl class="grid gap-x-6 gap-y-2 md:grid-cols-3">
-<div><dt>{% translate "Paciente informado" %}</dt><dd>{{ result.patient_name|default:"—" }}{% if result.birth_date %}<span class="cell-secondary">{% translate "Nascimento" %} {{ result.birth_date|moment:"date" }}</span>{% endif %}</dd></div>
-<div><dt>{% translate "Paciente no cadastro" %}</dt><dd>{% if patient %}<a href="{% url 'med_interop:patient' organization_id result.patient_id %}">{{ patient.display_name }}</a><span class="cell-secondary">{{ patient.code }}</span>{% else %}{% translate "Não reconhecido" %}{% endif %}</dd></div>
+<div><dt>{% translate "Paciente informado" %}</dt><dd>{{ result.patient_name|default:"—" }}{% if result.birth_date %} · {% translate "nascimento em" %} {{ result.birth_date|moment:"date" }}{% endif %}</dd></div>
+<div><dt>{% translate "Paciente no cadastro" %}</dt><dd>{% if patient %}<a href="{% url 'med_interop:patient' organization_id result.patient_id %}">{{ patient.display_name }}</a> · {{ patient.code }}{% else %}{% translate "Não reconhecido" %}{% endif %}</dd></div>
 <div><dt>{% translate "Pedido" %}</dt><dd>{{ result.order_code|default:"—" }}</dd></div>
 <div><dt>{% translate "Coleta" %}</dt><dd>{{ result.collected_on|moment:"date" }}</dd></div>
 <div><dt>{% translate "Laudo" %}</dt><dd>{% if result.has_pdf %}<a href="{% url 'med_interop:result_pdf' organization_id result.sysid %}">{% translate "Abrir o PDF do laboratório" %}</a>{% else %}{% translate "Sem PDF" %}{% endif %}</dd></div>
