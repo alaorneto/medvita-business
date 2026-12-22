@@ -114,13 +114,25 @@ def test_the_author_refuses_with_a_reason_the_person_reads(portal):
     assert portal.client.post(portal.url, {"prescription_id": source_id}).status_code == 302
     with portal.clinic.as_system(portal.clinic.org_a):
         row = RenewalRequest.objects.get()
-    blank = {"request_id": str(row.sysid), "expected_revision": row.revision, "decision": "refuse", "reason": " "}
-    assert portal.doctor.post(portal.queue, blank).status_code == 302
+    refuse = reverse("med_prescription:renewal_refuse", args=(portal.clinic.org_a.pk, row.sysid))
+    assert f'href="{refuse}"' in portal.doctor.get(portal.queue).content.decode()
+    asked = portal.doctor.get(refuse).content.decode()
+    assert "O paciente lê este texto no portal." in asked and "<title>Recusar pedido de renovação" in asked
+    blank = {"expected_revision": row.revision, "reason": " "}
+    assert portal.doctor.post(refuse, blank).status_code == 400
     with portal.clinic.as_system(portal.clinic.org_a):
         row.refresh_from_db()
     assert row.status == "pending"
-    refused = portal.doctor.post(portal.queue, {**blank, "reason": "Precisa de consulta para renovar."})
-    assert refused.status_code == 302
+    reception = Client()
+    reception.force_login(portal.clinic.a.reception)
+    assert reception.get(refuse).status_code == 404
+    assert reception.post(refuse, {**blank, "reason": "Não."}).status_code == 404
+    reason = {**blank, "reason": "Precisa de consulta para renovar."}
+    stale = portal.doctor.post(refuse, {**reason, "expected_revision": row.revision + 7}, follow=True)
+    assert "Atualize a página" in stale.content.decode()
+    refused = portal.doctor.post(refuse, reason)
+    assert refused.status_code == 302 and refused["Location"] == portal.queue
+    assert portal.doctor.get(refuse).status_code == 404  # Answered: it is no longer there to refuse.
     page = portal.client.get(portal.url).content.decode()
     assert "Recusado" in page and "Precisa de consulta para renovar." in page
     # A refused request may be asked again.

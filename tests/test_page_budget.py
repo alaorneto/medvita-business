@@ -74,6 +74,7 @@ from applications.med_payout.tests import scenario as payout
 from applications.med_portal.tests import scenario as portal
 from applications.med_prescription.tests import scenario as prescription
 from applications.med_reception.tests import scenario as reception
+from applications.med_records.service_api import RecordsService
 from applications.med_signature import backends as signature_backends
 from applications.med_signature.tests import scenario as signature
 from applications.med_telehealth.tests import scenario as telehealth
@@ -417,9 +418,14 @@ def _portal(clinic, request) -> Prepared:
 def _prescription(clinic, request) -> Prepared:
     ready = request.getfixturevalue("prescription_ready")
     draft = ready.start()
+    with ready.doctor() as doctor:
+        encounter = RecordsService().start_encounter(actor=doctor, chart_id=ready.chart_id, idempotency_key="budget")
+    in_encounter = (ready.patient_id, ready.chart_id, encounter.header.sysid)
     return Prepared(
         (
             url(clinic, "med_prescription:edit", draft.header.sysid),
+            url(clinic, "med_prescription:new_in_encounter", *in_encounter),
+            url(clinic, "med_records:encounter_edit", encounter.header.sysid),
             url(clinic, "med_patients:detail", ready.patient_id),
         )
     )

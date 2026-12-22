@@ -1,0 +1,5 @@
+/* The prescription's pages (#230). The justification of art. 60 is asked only of the special prescription. */
+.rx-form:not(.rx-special):not(:has(input[name="kind"][value="special"]:checked)) .rx-justification { display: none; }
+.rx-item + .rx-item { margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid var(--color-default); }
+.rx-item > legend { float: left; width: 100%; }
+.rx-item > legend + * { clear: both; }
