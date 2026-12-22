@@ -271,7 +271,7 @@ def test_a_prescription_only_enters_an_encounter_of_its_own_chart(ready):
     other_chart, _ = scenario.chart(ready.clinic, ready.side, "Outra Pessoa")
     with ready.doctor() as doctor:
         other = RecordsService().start_encounter(actor=doctor, chart_id=other_chart, idempotency_key="o1").header
-        with pytest.raises(NotFound):
+        with pytest.raises(InvalidInput):
             PrescriptionService().start_prescription(
                 actor=doctor, chart_id=ready.chart_id, encounter_id=other.sysid, idempotency_key="x"
             )

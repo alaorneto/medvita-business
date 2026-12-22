@@ -109,7 +109,7 @@ def test_the_teleconsultations_are_a_tab_of_the_agenda(scenario):
     assert f'href="{base(scenario)}/" aria-current="page"' in page and f'href="{day}"' in page
     finance = client_for(scenario, scenario.side.finance)
     assert f'href="{base(scenario)}/"' not in finance.get(day).content.decode()
-    assert "Você não acompanha as teleconsultas." in finance.get(f"{base(scenario)}/").content.decode()
+    assert finance.get(f"{base(scenario)}/").status_code == 403  # The core's page for who has no access to the app.
 
 
 def test_a_document_of_the_teleconsultation_reaches_the_patient_by_its_link(scenario):

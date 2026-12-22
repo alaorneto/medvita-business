@@ -179,7 +179,7 @@ def test_without_the_video_server_the_entry_says_so(scenario, monkeypatch):
 
 
 def test_each_page_of_the_link_says_what_to_do_and_how_to_talk_to_the_clinic(scenario):
-    """#230: early, over and closed; the term stays before the button, and the phone is the clinic's."""
+    """#230: early, open and closed; the term stays before the button, and the phone is the clinic's."""
     with scenario.clinic.as_user(scenario.side.admin) as admin:
         scheduling = SchedulingService()
         practice = scheduling.practice(actor=admin)
@@ -191,7 +191,7 @@ def test_each_page_of_the_link_says_what_to_do_and_how_to_talk_to_the_clinic(sce
     booked = scenario.book(9)
     scenario.send_links(7)
     path = scenario.sent_path()
-    with scenario.on_monday(8):
+    with scenario.on_monday(8, 0):
         early = visit(path).content.decode()
         assert "A sala abre às 08:45" in early and "Volte a este mesmo link" in early and 'name="agree"' not in early
         assert 'href="tel:1133334444"' in early
