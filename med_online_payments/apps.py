@@ -112,6 +112,7 @@ class MedOnlinePaymentsConfig(AppConfig):
                     "status",
                     "reason",
                     "message_id",
+                    "channel",
                 ),
                 access_parent="account",
             )

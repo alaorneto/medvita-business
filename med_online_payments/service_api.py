@@ -33,7 +33,7 @@ from skeleton.service_api import (
 )
 
 from .dunning import LINK_MESSAGES
-from .models import PaymentAccount, PaymentLink, Prepayment, TerminalCharge
+from .models import DunningNotice, PaymentAccount, PaymentLink, Prepayment, TerminalCharge
 from .reconciliation import BankLineInfo, LedgerAccountChoice, StatementInfo, Suggestion
 
 APP_LABEL = "med_online_payments"
@@ -45,6 +45,7 @@ __all__ = [
     "AccountInfo",
     "BankLineInfo",
     "ConnectionInfo",
+    "DunningInfo",
     "LedgerAccountChoice",
     "LinkInfo",
     "OnlinePaymentsService",
@@ -152,6 +153,16 @@ class ConnectionInfo:
 
     state: str
     last_payment_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class DunningInfo:
+    """One step of the dunning scale already sent of a charge (#231): when, by ``whatsapp`` or ``email``, and which."""
+
+    charge_id: UUID
+    step: int
+    channel: str
+    sent_at: datetime
 
 
 def account_info(row: PaymentAccount, *, writable: bool) -> AccountInfo:
@@ -556,6 +567,29 @@ class OnlinePaymentsService(ServiceAPI):
             .first()
         )
         return link_info(row) if row is not None else None
+
+    @service_method(read_only=True, since="0.6.0")
+    def dunning_sent(self, *, actor: Any, charge_ids: tuple[UUID, ...]) -> tuple[DunningInfo, ...]:
+        """The steps of the dunning scale sent of up to 50 charges, newest first, for the finance (#231).
+
+        A message refused on the spot (no consent, no contact) is not here, nor a step sent before
+        0.6.0, which did not keep the channel. A charge the actor does not read is left out.
+        Autorização: leitura da conta e de cada conta a receber.
+        Erros: NotFound sem conta legível; InvalidInput para mais de 50 contas ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from applications.med_finance.service_api import FinanceService
+        from skeleton.access.policies import authorized_queryset
+
+        account = _account(actor)
+        wanted = {charge.sysid for charge in FinanceService().charges_by_id(actor=actor, charge_ids=charge_ids)}
+        rows = (
+            authorized_queryset(DunningNotice, user=actor, action="read")
+            .filter(account=account, charge_id__in=wanted, status=DunningNotice.Status.SENT)
+            .exclude(channel="")
+            .order_by("-updated_at", "-sysid")
+        )
+        return tuple(DunningInfo(row.charge_id, row.step, row.channel, as_utc(row.updated_at)) for row in rows)
 
     @service_method(read_only=True, since="0.4.0")
     def links_for_charge(self, *, actor: Any, charge_id: UUID) -> tuple[LinkInfo, ...]:

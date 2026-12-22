@@ -101,6 +101,10 @@ def test_a_charge_has_one_live_link_and_a_refusal_fails_it(ready, settings, subt
     with subtests.test("cancelled, it gives room to another"):
         with ready.clinic.as_user(ready.side.reception) as actor:
             OnlinePaymentsService().cancel_link(actor=actor, link_id=link.sysid, expected_revision=link.revision)
+        page = Client()
+        page.force_login(ready.side.reception)
+        text = page.get(reverse("med_finance:charge", args=(ready.clinic.org_a.pk, ready.charge.sysid)))
+        assert "Refazer link de R$ 250,00" in text.content.decode()
         assert ready.link(key="fourth").status == "open"
 
 

@@ -83,6 +83,8 @@ def charge_panel(*, actor: Any, charge_id: UUID, request: Any = None) -> dict[st
         ],
         "live": live,
         "can_create": bool(can_create),
+        # The last link ended without a payment: the same button makes it again.
+        "redo": bool(links) and (links[0].expired or links[0].status in ("cancelled", "failed")),
         "writable": account.writable,
         "balance": charge.balance,
         "charge_id": charge_id,
@@ -122,6 +124,23 @@ def live_link(*, actor: Any, charge_id: UUID) -> Any:
 
     link = OnlinePaymentsService().live_link(actor=actor, charge_id=charge_id)
     return finance.PaymentLink(url=link.url, expires_at=link.expires_at) if link is not None else None
+
+
+def dunning_notices(*, actor: Any, charge_ids: tuple[UUID, ...]) -> tuple[Any, ...]:
+    """The steps of the dunning scale already sent, for the history of "Cobrar" (``register_charge_notices``)."""
+    from applications.med_finance import service_api as finance
+
+    from .service_api import OnlinePaymentsService
+
+    return tuple(
+        finance.SentNotice(
+            charge_id=item.charge_id,
+            sent_at=item.sent_at,
+            channel=item.channel,
+            label=gettext("Aviso automático %(step)d") % {"step": item.step},
+        )
+        for item in OnlinePaymentsService().dunning_sent(actor=actor, charge_ids=charge_ids)
+    )
 
 
 def contributions() -> tuple[Any, ...]:
@@ -403,3 +422,4 @@ def register_all() -> None:
         contribute(contribution)
     if hasattr(finance, "register_payment_link"):
         finance.register_payment_link("med_online_payments.link", live_link)
+        finance.register_charge_notices("med_online_payments.dunning", dunning_notices)

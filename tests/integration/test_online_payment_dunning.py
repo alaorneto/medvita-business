@@ -8,6 +8,7 @@ stops the scale for that charge. The clock moves by patching ``django.utils.time
 from __future__ import annotations
 
 from datetime import timedelta
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -21,6 +22,7 @@ from applications.med_online_payments.service_api import OnlinePaymentsService
 from applications.med_online_payments.tests import scenario
 from applications.med_online_payments.tests.scenario import PAGE, PREFERENCES, mp_payment
 from applications.med_patients.service_api import PatientInput, PatientService
+from skeleton.service_api import Forbidden, InvalidInput, NotFound
 from skeleton.testing.jobs import run_pending_jobs
 from skeleton.testing.outbound import outbound_double
 
@@ -99,6 +101,33 @@ def test_the_scale_sends_the_link_of_each_overdue_charge_and_a_payment_stops_it(
     assert all(message.variables == (PAGE,) for message in whatsapp.sent)
     assert not links(ready, charges["cancelled"]) and not links(ready, ready.charge)
 
+    # The finance lists the steps already sent, by the channel of each message (#231).
+    asked = tuple(charge.sysid for charge in charges.values())
+    with ready.clinic.as_user(ready.side.reception) as actor:
+        sent = service.dunning_sent(actor=actor, charge_ids=asked)
+        assert {(item.charge_id, item.step) for item in sent} == {
+            (charges["late"].sysid, 2),
+            (charges["recent"].sysid, 1),
+            (charges["other"].sysid, 1),
+        }
+        assert {item.channel for item in sent} == {"whatsapp"}
+        assert service.dunning_sent(actor=actor, charge_ids=(uuid4(),)) == ()
+        with pytest.raises(InvalidInput):
+            service.dunning_sent(actor=actor, charge_ids=tuple(uuid4() for _ in range(51)))
+        if hasattr(FinanceService, "charge_notices"):  # medvita-core#465
+            notices = FinanceService().charge_notices(actor=actor, charge_ids=asked)
+            assert {(item.kind, item.label) for item in notices} == {
+                ("external", "Aviso automático 1"),
+                ("external", "Aviso automático 2"),
+            }
+    with ready.clinic.as_user(ready.side.doctor) as actor, pytest.raises(NotFound):
+        service.dunning_sent(actor=actor, charge_ids=asked)
+    with (
+        ready.clinic.as_user(ready.clinic.b.reception, ready.clinic.org_b) as actor,
+        pytest.raises((NotFound, Forbidden)),
+    ):
+        service.dunning_sent(actor=actor, charge_ids=asked)
+
     # The recent charge is paid by its link before its second step.
     (link,) = links(ready, charges["recent"])
     ready.notify("777", answers=((200, mp_payment(link, "777", transaction_amount=100.0)),))
@@ -113,6 +142,9 @@ def test_the_scale_sends_the_link_of_each_overdue_charge_and_a_payment_stops_it(
     assert len(run(answers=2)) == 2
     # The late one had its last step and the recent one was paid: only the other one gets the second step.
     assert [message.template for message in whatsapp.sent] == ["med_online_payments_dunning_2"]
+    # The message Mensagens blocked did not reach the patient: the finance does not say it was sent.
+    with ready.clinic.as_user(ready.side.reception) as actor:
+        assert service.dunning_sent(actor=actor, charge_ids=(ready.charge.sysid,)) == ()
 
 
 def test_a_step_waits_for_the_link_and_a_refused_link_skips_it(scale):
