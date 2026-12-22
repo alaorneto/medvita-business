@@ -105,6 +105,8 @@ Situações da cobrança na maquininha: Enviando, Na maquininha, Pago, Canceland
 
 Quem não lê o livro (a recepção, por padrão) não vê os lançamentos. Situações: A conciliar, Conciliada e Sem par no livro, nos cinco tons da base. Open Finance fica fora (ADR 1).
 
+O fechamento do mês, em Financeiro › Resultado, diz quantas linhas do banco do período estão sem par em cada conta, com o link para a conta certa, e leva a conciliação em CSV nos arquivos para a contabilidade (#231): o dia, o valor, a situação e o lançamento do livro. O texto do banco fica fora do arquivo, porque pode nomear quem pagou.
+
 **Situações do pagamento antecipado.** Aguardando pagamento, Pago, Prazo vencido, Cancelado e Não gerado, nos cinco tons da base.
 
 **Situações do link.** Gerando, Aberto, Vencido (aberto fora da validade), Pago, Cancelado, Não gerado e Devolvido, nos cinco tons da base. Nada é apagado fisicamente.

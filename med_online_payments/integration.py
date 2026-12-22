@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -143,11 +144,84 @@ def dunning_notices(*, actor: Any, charge_ids: tuple[UUID, ...]) -> tuple[Any, .
     )
 
 
+# ------------------------------------------------------------------------------------ the month (medvita-core#466)
+
+
+def _period(actor: Any, start: date, end: date) -> tuple[Any, ...]:
+    """The bank lines of the period by account, once per request: the checks and the files both read them."""
+    from skeleton.service_api import request_memo
+
+    from .service_api import OnlinePaymentsService
+
+    return request_memo(
+        "med_online_payments.bank_period",
+        (actor.pk, start, end),
+        lambda: OnlinePaymentsService().bank_period(actor=actor, start=start, end=end),
+    )
+
+
+def month_checks(*, actor: Any, start: date, end: date) -> tuple[Any, ...]:
+    """ "Falta conferir antes de enviar": the bank lines of each account still without a pair; counts only."""
+    from django.urls import reverse
+    from django.utils.translation import ngettext
+
+    from applications.med_finance.service_api import MonthCheck
+    from skeleton.tenancy.context import current_context
+
+    page = reverse("med_online_payments:reconciliation", args=(current_context().organization_id,))
+    checks = []
+    for item in _period(actor, start, end):
+        if not item.open:
+            continue
+        text = ngettext("%(count)d linha do banco sem par", "%(count)d linhas do banco sem par", item.open)
+        detail = item.account_name
+        if item.imported_until is not None:
+            detail = gettext("%(account)s · extrato importado até %(day)s") % {
+                "account": item.account_name,
+                "day": item.imported_until.strftime("%d/%m/%Y"),
+            }
+        checks.append(
+            MonthCheck(
+                label=text % {"count": item.open},
+                url=f"{page}?conta={item.ledger_account_id}",
+                detail=detail,
+                action=gettext("Conciliar"),
+            )
+        )
+    return tuple(checks)
+
+
+def month_files(*, actor: Any, start: date, end: date) -> tuple[Any, ...]:
+    """The reconciliation of the period for the accountant, when a bank statement was imported for it."""
+    from django.utils.translation import ngettext
+
+    from applications.med_finance.service_api import MonthFile
+
+    count = sum(item.lines for item in _period(actor, start, end))
+    if not count:
+        return ()
+
+    def read() -> bytes:
+        from .exports import reconciliation_csv
+        from .service_api import OnlinePaymentsService
+
+        return reconciliation_csv(OnlinePaymentsService().bank_period_lines(actor=actor, start=start, end=end))
+
+    return (
+        MonthFile(
+            f"conciliacao-{start.isoformat()}-a-{end.isoformat()}.csv",
+            gettext("Conciliação bancária"),
+            read,
+            detail=ngettext("%(count)d linha do banco", "%(count)d linhas do banco", count) % {"count": count},
+        ),
+    )
+
+
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
     return (
-        # A tab of the finance (#231), from the release of Medvita Core that has the slot (medvita-core#465).
+        # "Conciliação", between "Contas a pagar" and "Recibos de pagamento" (medvita-core#465).
         SlotContribution(
             slot="med_finance.tabs",
             name="med_online_payments.reconciliation",
@@ -425,6 +499,7 @@ def register_all() -> None:
     register_navigation_visibility("med_online_payments:reconciliation", reconciles)
     for contribution in contributions():
         contribute(contribution)
-    if hasattr(finance, "register_payment_link"):
-        finance.register_payment_link("med_online_payments.link", live_link)
-        finance.register_charge_notices("med_online_payments.dunning", dunning_notices)
+    finance.register_payment_link("med_online_payments.link", live_link)
+    finance.register_charge_notices("med_online_payments.dunning", dunning_notices)
+    finance.register_month_checks("med_online_payments.month", month_checks)
+    finance.register_month_files("med_online_payments.month", month_files)

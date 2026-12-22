@@ -45,6 +45,7 @@ REVIEW_LIMIT = 200
 LIST_LIMIT = 200
 BATCH_LIMIT = 100
 PAGE_SIZE = 25
+PERIOD_MAX_DAYS = 366
 
 __all__ = [
     "BatchResult",
@@ -57,6 +58,8 @@ __all__ = [
     "MonthReport",
     "NfseService",
     "PendingInvoices",
+    "PeriodFile",
+    "PeriodInvoices",
     "ReviewResult",
     "SendingCheck",
 ]
@@ -234,6 +237,30 @@ class MonthReport:
     pending: int = 0
     pending_total: int = 0
     rejected: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class PeriodInvoices:
+    """How many NFS-e a period has, for who closes the month (#231): counts only, never an amount or a person.
+
+    ``fiscal`` are those of the file (issued, cancelled or replaced), by the day of the issuance; ``to_send``
+    (with the ones on the way) and ``rejected`` go by the day of the payment; ``to_review`` are the payments
+    registered in the period that nobody turned into an invoice yet.
+    """
+
+    fiscal: int
+    to_send: int
+    rejected: int
+    to_review: int
+
+
+@dataclass(frozen=True, slots=True)
+class PeriodFile:
+    """The ZIP of a period (base64), as the one of the month report, named after the period only."""
+
+    filename: str
+    invoices: int
+    zip_base64: str
 
 
 def invoice_info(row: Invoice) -> InvoiceInfo:
@@ -512,6 +539,47 @@ def _month_window(actor: Any, year: object, month: object) -> tuple[datetime, da
         datetime(year, month, 1, tzinfo=zone),
         datetime(year + month // 12, month % 12 + 1, 1, tzinfo=zone),
     )
+
+
+def _period_window(actor: Any, start: object, end: object) -> tuple[datetime, datetime]:
+    """The days ``start`` to ``end`` in the practice's zone, up to a year; ``InvalidInput`` otherwise."""
+    if type(start) is not date or type(end) is not date or not 0 <= (end - start).days <= PERIOD_MAX_DAYS:
+        raise InvalidInput({"start": [gettext("Informe um período válido, de até um ano.")]})
+    zone = jobs.zone(actor)
+    last = end + timedelta(days=1)
+    return (
+        datetime(start.year, start.month, start.day, tzinfo=zone),
+        datetime(last.year, last.month, last.day, tzinfo=zone),
+    )
+
+
+def _fiscal_rows(visible: Any, start: datetime, end: datetime) -> Any:
+    """The invoices of the accountant's file: issued in ``[start, end)``, cancelled and replaced ones too."""
+    return visible.filter(status__in=services.FISCAL_STATUSES, issued_at__gte=start, issued_at__lt=end)
+
+
+def _fiscal_lines(rows: Any, zone: Any, *, with_file: bool) -> tuple[list[services.MonthLine], bytes]:
+    """The lines of the accountant's file, oldest first, and its ZIP when asked."""
+    if not with_file:
+        rows = rows.defer("dps_xml", "nfse_xml")
+    label = {Invoice.Status.CANCELLED: "cancelada", Invoice.Status.REPLACED: "substituida"}
+    lines, documents = [], {}
+    for row in rows.order_by("issued_at", "sysid"):
+        lines.append(
+            services.MonthLine(
+                row.access_key,
+                row.nfse_number,
+                timezone.localtime(row.issued_at, zone).date(),
+                row.competence,
+                label.get(row.status, "emitida"),
+                row.amount,
+                row.payer_document,
+                row.payer_name,
+            )
+        )
+        if with_file:
+            documents[row.access_key] = row.nfse_xml
+    return lines, services.month_zip(lines, documents) if with_file else b""
 
 
 # ------------------------------------------------------------------------------------ service
@@ -1235,10 +1303,7 @@ class NfseService(ServiceAPI):
         start, end = _month_window(actor, year, month)
         zone = start.tzinfo
         visible = _visible(actor)
-        rows = visible.filter(status__in=services.FISCAL_STATUSES, issued_at__gte=start, issued_at__lt=end)
-        if not with_file:
-            rows = rows.defer("dps_xml", "nfse_xml")
-        rows = list(rows.order_by("issued_at", "sysid"))
+        lines, content = _fiscal_lines(_fiscal_rows(visible, start, end), zone, with_file=with_file)
         status = Invoice.Status
         waiting = (
             visible.filter(
@@ -1249,26 +1314,8 @@ class NfseService(ServiceAPI):
             .order_by()
             .aggregate(count=Count("pk"), total=Sum("amount"), rejected=Count("pk", filter=Q(status=status.REJECTED)))
         )
-        lines, documents = [], {}
-        label = {Invoice.Status.CANCELLED: "cancelada", Invoice.Status.REPLACED: "substituida"}
-        for row in rows:
-            lines.append(
-                services.MonthLine(
-                    row.access_key,
-                    row.nfse_number,
-                    timezone.localtime(row.issued_at, zone).date(),
-                    row.competence,
-                    label.get(row.status, "emitida"),
-                    row.amount,
-                    row.payer_document,
-                    row.payer_name,
-                )
-            )
-            if with_file:
-                documents[row.access_key] = row.nfse_xml
         emitter = Emitter.objects.filter(book=_book(actor)).first()
         cnpj = emitter.cnpj if emitter is not None else "00000000000000"
-        content = services.month_zip(lines, documents) if with_file else b""
         issued = [line for line in lines if line.status == "emitida"]
         cancelled = [line for line in lines if line.status == "cancelada"]
         return MonthReport(
@@ -1283,4 +1330,55 @@ class NfseService(ServiceAPI):
             waiting["count"] or 0,
             int(waiting["total"] or 0),
             waiting["rejected"] or 0,
+        )
+
+    @service_method(read_only=True, since="0.6.0")
+    def period_invoices(self, *, actor: Any, start: date, end: date) -> PeriodInvoices:
+        """How many NFS-e of the days ``start`` to ``end`` are in the file, and how many are still missing (#231).
+
+        Autorização: leitura do livro e do caixa de cada nota.
+        Erros: NotFound sem livro legível; InvalidInput para período invertido ou de mais de um ano.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Count, Q
+
+        from skeleton.access.policies import authorized_queryset
+
+        first, last = _period_window(actor, start, end)
+        status = Invoice.Status
+        paid = Q(competence__gte=start, competence__lte=end)
+        found = (
+            _visible(actor)
+            .order_by()
+            .aggregate(
+                fiscal=Count(
+                    "pk", filter=Q(status__in=services.FISCAL_STATUSES, issued_at__gte=first, issued_at__lt=last)
+                ),
+                to_send=Count("pk", filter=paid & Q(status__in=(status.IN_REVIEW, status.QUEUED))),
+                rejected=Count("pk", filter=paid & Q(status=status.REJECTED)),
+            )
+        )
+        notices = authorized_queryset(PaymentNotice, user=actor, action="read").filter(
+            book=_book(actor), status=PaymentNotice.Status.NEW, created_at__gte=first, created_at__lt=last
+        )
+        return PeriodInvoices(**found, to_review=notices.count())
+
+    @service_method(read_only=True, since="0.6.0")
+    def period_file(self, *, actor: Any, start: date, end: date) -> PeriodFile:
+        """The ZIP of the NFS-e issued in the days ``start`` to ``end``: the file of ``month_report``, for a period (#231).
+
+        The same XMLs and the same spreadsheet of the month, for the finance that closes a period; up to
+        31 days, as a month.
+        Autorização: leitura do livro e do caixa de cada nota, a de ``month_report``.
+        Erros: NotFound sem livro legível; InvalidInput para período invertido ou de mais de 31 dias.
+        Efeitos: nenhum.
+        """
+        first, last = _period_window(actor, start, end)
+        if (end - start).days >= 31:
+            raise InvalidInput({"end": [gettext("O arquivo leva até 31 dias.")]})
+        lines, content = _fiscal_lines(_fiscal_rows(_visible(actor), first, last), first.tzinfo, with_file=True)
+        return PeriodFile(
+            f"nfse-{start.isoformat()}-a-{end.isoformat()}.zip",
+            len(lines),
+            base64.b64encode(content).decode("ascii"),
         )

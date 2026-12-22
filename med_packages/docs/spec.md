@@ -6,7 +6,7 @@ A app vende três coisas, e cada uma vira conta no Financeiro do Medvita Core:
 - **Plano recorrente (#62):** uma conta por ciclo, até o cancelamento.
 - **Orçamento de procedimentos (#63):** vira conta quando o paciente aprova.
 
-A aba **Pacotes** da página do paciente mostra o saldo de cada um (#64).
+A vista **Pacotes** do Financeiro do paciente, ao lado de "Contas", mostra o saldo de cada um (#64).
 
 ## Telas (#231)
 
@@ -41,7 +41,7 @@ A aba **Pacotes** da página do paciente mostra o saldo de cada um (#64).
   - Aprovado, grava quem registrou, quando e como o paciente aprovou, e vira uma conta com as mesmas linhas e a origem `med_packages`.
   - O vencido não é aprovado, e o aprovado não é aprovado de novo.
   - A página do orçamento tem a versão para imprimir.
-- **Aba do paciente:** o encaixe `med_patients.tabs` aparece para quem lê o livro e o paciente.
+- **Página do paciente:** a vista `med_finance.patient_views` aparece para quem lê o livro. Quem lê os pacotes e nenhum caixa não tem a aba Financeiro: para ele, "Pacotes" é uma aba (`med_patients.tabs`). O endereço é o mesmo nos dois casos.
 - **Exclusão:** nada é excluído. O produto sai por `is_active`; o pacote, a adesão e o orçamento, pela situação.
 
 ## Checklist de app nova
@@ -55,7 +55,7 @@ A aba **Pacotes** da página do paciente mostra o saldo de cada um (#64).
 | Trava de retenção e dados do titular | Não se aplica: o contrato e as contas seguem o prazo fiscal do Financeiro |
 | Leitura na trilha | Não se aplica: nenhum conteúdo clínico |
 | Origem de conta | `register_charge_origin` (Pacotes) |
-| Encaixes | A aba `med_patients.tabs`, a linha do início e o número do mês |
+| Encaixes | A vista `med_finance.patient_views` (ou a aba `med_patients.tabs`, sem caixa), a linha do início e o número do mês |
 | Consumidores de evento | `med_scheduling.appointment_completed` |
 | Tarefas | `med_packages.cycle` |
 | Integração externa | Não se aplica |
@@ -66,4 +66,4 @@ A aba **Pacotes** da página do paciente mostra o saldo de cada um (#64).
 - A consulta realizada usa uma sessão; o pacote esgotado ou vencido não é usado.
 - Cada ciclo gera uma conta só, mesmo com a tarefa repetida; o plano cancelado não gera mais.
 - O orçamento aprovado vira uma conta com as mesmas linhas; o vencido não é aprovado, e o aprovado não é aprovado de novo.
-- A aba do paciente mostra o saldo correto, e quem não lê o livro não a vê.
+- A página do paciente mostra o saldo correto, e quem não lê o livro não a vê.

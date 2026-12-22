@@ -5,6 +5,9 @@ from __future__ import annotations
 from django.test import Client
 from django.urls import reverse
 
+from skeleton.service_api.access import AccessService
+
+from ..service_api import PackagesService
 from . import scenario as setup
 
 scenario = setup.scenario
@@ -90,3 +93,40 @@ def test_who_does_not_read_the_book_does_not_reach_the_pages(scenario):
 def test_the_setup_step_is_done_once_the_book_exists(scenario):
     client = page(scenario, scenario.side.admin)
     assert "Os pacotes estão configurados." in client.get(url(scenario, "setup")).content.decode()
+
+
+def test_the_packages_are_a_view_of_the_patients_finance(scenario):
+    clinic, patient = scenario.clinic, scenario.patient.sysid
+    accounts = reverse("med_finance:patient_section", args=(clinic.org_a.pk, patient))
+    packages = url(scenario, "patient", patient)
+    client = page(scenario)
+    for here, there in ((accounts, packages), (packages, accounts)):
+        text = client.get(here).content.decode()
+        views = text.partition('aria-label="Financeiro do paciente"')[2].partition("</nav>")[0]
+        assert f'href="{here}" aria-current="page"' in views and f'href="{there}"' in views
+        tabs = text.partition('aria-label="Seções do paciente"')[2].partition("</nav>")[0]
+        assert f'href="{accounts}" aria-current="page"' in tabs and packages not in tabs
+    clinic.deactivate("med_packages", clinic.org_a)
+    assert packages not in client.get(accounts).content.decode()
+
+
+def test_who_reads_the_packages_and_no_cash_desk_keeps_a_tab(scenario):
+    clinic, side, patient = scenario.clinic, scenario.side, scenario.patient.sysid
+    packages = url(scenario, "patient", patient)
+    detail = reverse("med_patients:detail", args=(clinic.org_a.pk, patient))
+    assert packages not in page(scenario, side.doctor).get(detail).content.decode()
+    with clinic.as_user(side.admin) as admin:
+        access = AccessService()
+        access.grant_member_table_access(actor=admin, table_key="med_packages.packagebook", actions=("read",))
+        access.grant_record_access(
+            actor=admin,
+            table_key="med_packages.packagebook",
+            record_id=PackagesService().book(actor=admin).sysid,
+            action="read",
+            group_id=side.groups["physicians"],
+        )
+    client = page(scenario, side.doctor)
+    assert packages in client.get(detail).content.decode()
+    text = client.get(packages).content.decode()
+    assert f'href="{packages}" aria-current="page"' in text and "Financeiro do paciente" not in text
+    assert "Vender pacote" not in text

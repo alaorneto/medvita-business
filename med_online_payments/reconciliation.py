@@ -39,6 +39,9 @@ WINDOW_DAYS = 3
 MAX_SUGGESTIONS = 3
 MAX_OPEN = 100
 MAX_LEDGER_LINES = 2000
+LEDGER_PAGE = 100
+MAX_PERIOD_DAYS = 366
+MAX_PERIOD_LINES = 5000
 BANK_KEY = "med_finance.bank"
 
 REFUSALS = {
@@ -105,6 +108,35 @@ class BankLineInfo:
     decided_at: datetime | None
     revision: int
     suggestions: tuple[Suggestion, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class BankPeriod:
+    """The bank lines of a period in one ledger account (#231): how many, how many still open, until when imported."""
+
+    ledger_account_id: UUID
+    account_code: str
+    account_name: str
+    lines: int
+    open: int
+    imported_until: date | None
+
+
+@dataclass(frozen=True, slots=True)
+class PeriodLine:
+    """A bank line for the accountant (#231), without the bank's text, which may name the payer.
+
+    ``entry_number`` and ``entry_date`` are of the ledger entry it was paired with; empty without a pair, or
+    when that entry is past the lines of the ledger read at once.
+    """
+
+    account_code: str
+    account_name: str
+    posted_on: date
+    amount: int
+    status: str
+    entry_number: str
+    entry_date: date | None
 
 
 def line_info(row: BankLine, suggestions: tuple[Suggestion, ...] = ()) -> BankLineInfo:
@@ -235,14 +267,16 @@ def ledger_account(actor: Any, account_id: object) -> LedgerAccountChoice:
     raise NotFound()
 
 
-def ledger_lines(actor: Any, account_id: UUID, start: date, end: date) -> list[Any]:
-    """The ledger lines of the account in ``[start, end]``, as the actor reads them (bounded)."""
+def ledger_lines(
+    actor: Any, account_id: UUID, start: date, end: date, *, limit: int | None = MAX_LEDGER_LINES
+) -> list[Any]:
+    """The ledger lines of the account in ``[start, end]``, as the actor reads them; ``limit=None`` reads them all."""
     service = ledger_service()
     found: list[Any] = []
     cursor = None
-    while len(found) < MAX_LEDGER_LINES:
+    while limit is None or len(found) < limit:
         page = service.account_statement(
-            actor=actor, account_id=account_id, start=start, end=end, cursor=cursor, page_size=100
+            actor=actor, account_id=account_id, start=start, end=end, cursor=cursor, page_size=LEDGER_PAGE
         ).page
         found.extend(page.items)
         cursor = page.next_cursor
@@ -308,18 +342,21 @@ def imported_until(actor: Any, account: PaymentAccount, *, ledger_account_id: ob
 
     A bank that leaves the period out of the file still dates its lines: the last one counts then.
     """
+    return _covered(actor, account, ledger_account(actor, ledger_account_id).sysid)
+
+
+def _covered(actor: Any, account: PaymentAccount, ledger_account_id: UUID) -> date | None:
     from django.db.models import Max
 
     from skeleton.access.policies import authorized_queryset
 
-    choice = ledger_account(actor, ledger_account_id)
     rows = authorized_queryset(BankStatement, user=actor, action="read").filter(
-        account=account, ledger_account_id=choice.sysid
+        account=account, ledger_account_id=ledger_account_id
     )
     covered = rows.aggregate(last=Max("end"))["last"]
     if covered is None and rows.exists():
         lines = authorized_queryset(BankLine, user=actor, action="read").filter(
-            account=account, ledger_account_id=choice.sysid
+            account=account, ledger_account_id=ledger_account_id
         )
         covered = lines.aggregate(last=Max("posted_on"))["last"]
     return covered
@@ -355,6 +392,73 @@ def decided_lines(actor: Any, account: PaymentAccount, *, ledger_account_id: obj
         .order_by("-decided_at", "sysid")[:50]
     )
     return tuple(line_info(row) for row in rows)
+
+
+def _period_rows(actor: Any, account: PaymentAccount, start: object, end: object) -> Any:
+    from skeleton.access.policies import authorized_queryset
+
+    if type(start) is not date or type(end) is not date or not 0 <= (end - start).days <= MAX_PERIOD_DAYS:
+        raise InvalidInput({"start": [gettext("Informe um período válido, de até um ano.")]})
+    return authorized_queryset(BankLine, user=actor, action="read").filter(
+        account=account, posted_on__gte=start, posted_on__lte=end
+    )
+
+
+def period_accounts(actor: Any, account: PaymentAccount, *, start: object, end: object) -> tuple[BankPeriod, ...]:
+    """The lines of the period by ledger account, of the accounts the actor reads in the ledger."""
+    from django.db.models import Count, Q
+
+    counted = {
+        row["ledger_account_id"]: row
+        for row in _period_rows(actor, account, start, end)
+        .order_by()
+        .values("ledger_account_id")
+        .annotate(lines=Count("pk"), open=Count("pk", filter=Q(status=BankLine.Status.OPEN)))
+    }
+    if not counted:
+        return ()
+    return tuple(
+        BankPeriod(
+            choice.sysid,
+            choice.code,
+            choice.name,
+            counted[choice.sysid]["lines"],
+            counted[choice.sysid]["open"],
+            _covered(actor, account, choice.sysid),
+        )
+        for choice in ledger_accounts(actor)
+        if choice.sysid in counted
+    )
+
+
+def period_lines(actor: Any, account: PaymentAccount, *, start: date, end: date) -> tuple[PeriodLine, ...]:
+    """Every line of the period, by account and day; ``InvalidInput`` past ``MAX_PERIOD_LINES``, never a part of it."""
+    rows = _period_rows(actor, account, start, end).order_by("posted_on", "created_at", "sysid")
+    choices = {choice.sysid: choice for choice in ledger_accounts(actor)}
+    found = list(rows.filter(ledger_account_id__in=choices)[: MAX_PERIOD_LINES + 1])
+    if len(found) > MAX_PERIOD_LINES:
+        raise InvalidInput({"end": [gettext("Há lançamentos demais neste período. Escolha um menor.")]})
+    window = timedelta(days=WINDOW_DAYS)
+    entries = {
+        item.line_id: item
+        for account_id in {row.ledger_account_id for row in found if row.status == BankLine.Status.MATCHED}
+        for item in ledger_lines(actor, account_id, start - window, end + window, limit=None)
+    }
+    lines = []
+    for row in sorted(found, key=lambda item: choices[item.ledger_account_id].code):
+        choice, pair = choices[row.ledger_account_id], entries.get(row.ledger_line_id)
+        lines.append(
+            PeriodLine(
+                choice.code,
+                choice.name,
+                row.posted_on,
+                row.amount,
+                row.status,
+                f"{pair.number}/{pair.year}" if pair is not None else "",
+                pair.date if pair is not None else None,
+            )
+        )
+    return tuple(lines)
 
 
 def _line(actor: Any, account: PaymentAccount, line_id: object, expected_revision: object) -> BankLine:

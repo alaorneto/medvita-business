@@ -27,6 +27,8 @@
 | `replace(*, actor, invoice_id, expected_revision, reason, payer_name, payer_document, description, reason_text, idempotency_key) -> InvoiceInfo` | Emitida → nota substituta na fila, com o grupo `subst`; a antiga fica substituída quando a nova sai; a mesma chave devolve a mesma substituta |
 | `danfse(*, actor, invoice_id) -> DanfseInfo` | Os campos do DANFSe (NT 008) e o link da consulta pública |
 | `month_report(*, actor, year, month, with_file=True) -> MonthReport` | Totais do mês e o ZIP com os XML e o CSV; `with_file=False` só conta |
+| `period_invoices(*, actor, start, end) -> PeriodInvoices` | Quantas notas do período estão no arquivo, por enviar e recusadas, e os pagamentos sem conferir (0.6.0) |
+| `period_file(*, actor, start, end) -> PeriodFile` | O mesmo ZIP do mês, para um período de até 31 dias (0.6.0) |
 
 ## DTOs
 
@@ -64,15 +66,17 @@
   - `register_patient_data_provider("med_nfse.invoices")`;
   - `register_setup_step("med_nfse.book", order 49)`.
 - **Encaixes:**
-  - `med_finance.charge_side_panels`, na versão do Financeiro que o declara, ou `med_finance.charge_panels` (`med_nfse.invoice`);
+  - `med_finance.charge_side_panels` (`med_nfse.invoice`);
   - `med_finance.receipt_panels` (`med_nfse.receipt_invoice`): a nota do pagamento que o recibo prova;
   - `med_patients.home_pending` (`med_nfse.home_invoices`, ordem 350);
   - `med_health_receipt.fiscal_tabs` e `med_health_receipt.report_views`, por nome.
-- **Financeiro:** `register_payment_consequence("med_nfse.invoice")`, na versão que o oferece: a confirmação do estorno diz o que acontece com a nota.
+- **Financeiro (Medvita Core 0.32):**
+  - `register_payment_consequence("med_nfse.invoice")`: a confirmação do estorno diz o que acontece com a nota;
+  - `register_month_checks("med_nfse.month")` e `register_month_files("med_nfse.month")`: em Resultado, as notas por enviar e recusadas e os pagamentos sem nota, só em número, e o ZIP das notas do período.
 
 A app não publica eventos nem oferece registries.
 
 ## Histórico de versões
 
-- 0.6.0: a conferência e o envio em lote, a correção da nota recusada, a lista paginada, as abas de "Notas e recibos" e a linha do início (#231).
+- 0.6.0: a conferência e o envio em lote, a correção da nota recusada, a lista paginada, as abas de "Notas e recibos" e a linha do início (#231); a conferência e o arquivo do período em Resultado.
 - 0.4.0: primeira versão (epic #9), com a substituição da nota emitida (#204): `replace`, a situação `replaced` e, em `InvoiceInfo`, `replaces_id`, `replaced_by_id` e `replace_reason`.

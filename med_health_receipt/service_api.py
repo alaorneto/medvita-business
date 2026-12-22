@@ -41,6 +41,9 @@ BOOK_TABLE = "med_health_receipt.healthreceiptbook"
 RECEIPT_TABLE = "med_health_receipt.healthreceipt"
 REVIEW_LIMIT = 200
 PAGE_SIZE = 25
+PERIOD_MAX_DAYS = 366
+# The receipts of a file are read whole, this many at a time.
+READ_SIZE = 500
 
 __all__ = [
     "BatchFile",
@@ -51,6 +54,7 @@ __all__ = [
     "MonthSummary",
     "MonthlyReport",
     "PendingReceipts",
+    "PeriodReceipts",
     "ProfessionalMonth",
     "ReceiptInfo",
     "ReceiptPage",
@@ -203,6 +207,24 @@ class MonthSummary:
     total: int
 
 
+@dataclass(frozen=True, slots=True)
+class PeriodReceipts:
+    """How many receipts a period has, for who closes the month (#231): counts only, never an amount or a person.
+
+    By the day of the payment; ``receipts`` leaves out the discarded and cancelled ones, ``to_issue`` waits
+    for the number of the official app and ``to_cancel`` for its cancellation; ``to_review`` are the payments
+    registered in the period that nobody turned into a receipt yet. ``professionals`` have receipts in it, and
+    ``set_aside`` are the discarded and cancelled ones of theirs, which the file of the month lists as well.
+    """
+
+    receipts: int
+    to_issue: int
+    to_cancel: int
+    to_review: int
+    set_aside: int
+    professionals: tuple[UUID, ...]
+
+
 def receipt_info(row: HealthReceipt) -> ReceiptInfo:
     return ReceiptInfo(
         row.pk,
@@ -322,6 +344,23 @@ def _visible(actor: Any) -> Any:
     if mine is not None:
         condition |= Q(professional_id=mine)
     return authorized_queryset(HealthReceipt, user=actor, action="read").filter(condition, book=book)
+
+
+def _read_all(rows: Any) -> tuple[ReceiptInfo, ...]:
+    """Every receipt of ``rows``, oldest payment first: a file or a total is never made from a part of them."""
+    from django.db.models import Q
+
+    found: list[ReceiptInfo] = []
+    rest = rows.order_by("paid_at", "sysid")
+    while True:
+        page = list(rest[:READ_SIZE])
+        found.extend(receipt_info(row) for row in page)
+        if len(page) < READ_SIZE:
+            return tuple(found)
+        last = page[-1]
+        rest = rows.filter(Q(paid_at__gt=last.paid_at) | Q(paid_at=last.paid_at, sysid__gt=last.pk)).order_by(
+            "paid_at", "sysid"
+        )
 
 
 def _manages(actor: Any, professional_id: UUID) -> bool:
@@ -952,7 +991,13 @@ class HealthReceiptService(ServiceAPI):
         Efeitos: nenhum.
         """
         start, end = _month(year, month)
-        receipts = self.receipts(actor=actor, professional_id=professional_id, start=start, end=end, limit=1000)
+        receipts = _read_all(
+            _visible(actor).filter(
+                professional_id=as_uuid(professional_id, field="professional_id"),
+                paid_at__gte=_day_start(actor, start),
+                paid_at__lt=_day_start(actor, end),
+            )
+        )
         counts = {status: 0 for status in HealthReceipt.Status.values}
         for row in receipts:
             counts[row.status] += 1
@@ -1015,3 +1060,66 @@ class HealthReceiptService(ServiceAPI):
             for name in ("receipts", "issued", "to_issue", "to_cancel", "total")
         )
         return MonthSummary(year, month, lines, *sums)
+
+    @service_method(read_only=True, since="0.6.0")
+    def period_receipts(self, *, actor: Any, start: date, end: date) -> PeriodReceipts:
+        """How many receipts of the payments of the days ``start`` to ``end`` there are, and how many still wait (#231).
+
+        Autorização: a de ``receipts``.
+        Erros: NotFound sem livro legível; InvalidInput para período invertido ou de mais de um ano.
+        Efeitos: nenhum.
+        """
+        from datetime import timedelta
+
+        from django.db.models import Count, Q
+
+        from skeleton.access.policies import authorized_queryset
+
+        if type(start) is not date or type(end) is not date or not 0 <= (end - start).days <= PERIOD_MAX_DAYS:
+            raise InvalidInput({"start": [gettext("Informe um período válido, de até um ano.")]})
+        first, last = _day_start(actor, start), _day_start(actor, end + timedelta(days=1))
+        status = HealthReceipt.Status
+        waiting = (status.IN_REVIEW, status.PENDING, status.SENT, status.REJECTED)
+        aside = Q(status__in=(status.DISCARDED, status.CANCELLED))
+        found = list(
+            _visible(actor)
+            .filter(paid_at__gte=first, paid_at__lt=last)
+            .order_by()
+            .values("professional_id")
+            .annotate(
+                receipts=Count("pk", filter=~aside),
+                set_aside=Count("pk", filter=aside),
+                to_issue=Count("pk", filter=Q(status__in=waiting)),
+                to_cancel=Count("pk", filter=Q(status=status.CANCEL_PENDING)),
+            )
+            .order_by("professional_id")
+        )
+        notices = authorized_queryset(PaymentNotice, user=actor, action="read").filter(
+            book=_book(actor), status=PaymentNotice.Status.NEW, created_at__gte=first, created_at__lt=last
+        )
+        return PeriodReceipts(
+            *(sum(row[name] for row in found) for name in ("receipts", "to_issue", "to_cancel")),
+            notices.count(),
+            sum(row["set_aside"] for row in found if row["receipts"]),
+            tuple(row["professional_id"] for row in found if row["receipts"]),
+        )
+
+    @service_method(read_only=True, since="0.6.0")
+    def period_receipt_lines(self, *, actor: Any, start: date, end: date) -> tuple[ReceiptInfo, ...]:
+        """Every receipt of the payments of the days ``start`` to ``end``, by professional and payment (#231).
+
+        The lines of the month report's file for a period of up to 31 days, never a part of them:
+        ``receipts`` plus ``set_aside`` of ``period_receipts``.
+        Autorização: a de ``receipts``.
+        Erros: NotFound sem livro legível; InvalidInput para período invertido ou de mais de 31 dias.
+        Efeitos: nenhum.
+        """
+        from datetime import timedelta
+
+        professionals = self.period_receipts(actor=actor, start=start, end=end).professionals
+        if (end - start).days >= 31:
+            raise InvalidInput({"end": [gettext("O arquivo leva até 31 dias.")]})
+        rows = _visible(actor).filter(
+            paid_at__gte=_day_start(actor, start), paid_at__lt=_day_start(actor, end + timedelta(days=1))
+        )
+        return tuple(line for item in professionals for line in _read_all(rows.filter(professional_id=item)))

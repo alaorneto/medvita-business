@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
 from django.test import Client
 from django.urls import reverse
 
-from applications.med_finance import service_api as finance
 from applications.med_finance.service_api import FinanceService
 from applications.med_health_receipt.service_api import HealthReceiptService
 from applications.med_health_receipt.tests import scenario as health_receipt
@@ -16,11 +14,6 @@ from applications.med_online_payments.tests import scenario as online_payments
 from applications.med_online_payments.tests.scenario import PAGE
 
 nfse_scenario = nfse.scenario
-
-# The registries and the slots of medvita-core#465: before that release these contributions do not show.
-needs_registries = pytest.mark.skipif(
-    not hasattr(finance, "register_payment_link"), reason="Needs the Medvita Core that offers the registries (#465)."
-)
 
 
 def text_of(person, name: str, *args) -> str:
@@ -64,7 +57,6 @@ def test_the_payment_receipt_shows_its_receita_saude(clinic):
     assert row.payment_id == paid.sysid
 
 
-@needs_registries
 def test_reversing_a_payment_says_what_happens_to_the_invoice(nfse_scenario):
     ready = nfse_scenario
     ready.configure()
@@ -82,7 +74,6 @@ def test_reversing_a_payment_says_what_happens_to_the_invoice(nfse_scenario):
     assert found.effects == ("O cancelamento da NFS-e é pedido ao emissor nacional.",) and len(found.follow_ups) == 1
 
 
-@needs_registries
 def test_the_reminder_carries_the_live_link_and_the_finance_has_the_reconciliation_tab(clinic, settings):
     ready = online_payments.build(clinic)
     ready.connect(settings)

@@ -26,6 +26,8 @@
 | `reconciliation_accounts(*, actor) -> tuple[LedgerAccountChoice, ...]` | As contas de ativo do livro que o ator lê, o banco do caixa primeiro (#116) |
 | `can_reconcile(*, actor) -> bool` | Se o ator tem o que conciliar: altera a conta e lê o livro (0.6.0) |
 | `imported_until(*, actor, ledger_account_id) -> date \| None` | O último dia dos extratos importados de uma conta do livro (0.6.0) |
+| `bank_period(*, actor, start, end) -> tuple[BankPeriod, ...]` | As linhas do banco no período, por conta do livro: quantas e quantas sem par; vazia para quem não lê o livro (0.6.0) |
+| `bank_period_lines(*, actor, start, end) -> tuple[PeriodLine, ...]` | As linhas do período com o lançamento do par, sem o texto do banco; até 5.000 (0.6.0) |
 | `import_statement(*, actor, ledger_account_id, data) -> StatementInfo` | Importa o extrato OFX de uma conta do livro, só os lançamentos novos (#116) |
 | `open_bank_lines(*, actor, ledger_account_id) -> tuple[BankLineInfo, ...]` | Os lançamentos a conciliar, com os pares sugeridos no livro |
 | `decided_bank_lines(*, actor, ledger_account_id) -> tuple[BankLineInfo, ...]` | Os últimos lançamentos conciliados ou sem par |
@@ -44,7 +46,7 @@
 - **Registries de `med_patients`:** `register_setup_step("med_online_payments.account", order 47)`.
 - **Pagamento antecipado (#49, Medvita Core 0.24):** `register_charge_origin("med_online_payments")`, `create_charge_by_origin` e `cancel_charge_by_origin`; `SchedulingService.appointment_notice`, `confirm_by_patient` e `cancel_by_patient` nos consumidores de `med_scheduling.appointment_booked` e `appointment_cancelled` e no job `med_online_payments.prepayment_deadline`; `PatientService.portal_patients(scope="act")`.
 - **Livro (núcleo 0.35, `org.skeleton.ledger`):** `LedgerService.account_keys`, `accounts` e `account_statement`, com o ator, na conciliação (#116).
-- **Financeiro, na versão que os oferece:** o encaixe `med_finance.tabs` (`med_online_payments.reconciliation`, a aba Conciliação), `register_payment_link("med_online_payments.link")`, o link no texto de "Cobrar", e `register_charge_notices("med_online_payments.dunning")`, os avisos automáticos no histórico da conta.
+- **Financeiro (Medvita Core 0.32):** o encaixe `med_finance.tabs` (`med_online_payments.reconciliation`, a aba Conciliação), `register_payment_link("med_online_payments.link")`, o link no texto de "Cobrar", e `register_charge_notices("med_online_payments.dunning")`, os avisos automáticos no histórico da conta; `register_month_checks("med_online_payments.month")` e `register_month_files("med_online_payments.month")`, em Resultado: as linhas do banco sem par e o CSV da conciliação do período.
 - **Encaixes:** `med_finance.charge_panels` (`med_online_payments.link`) e `med_portal.home_tasks` (`med_online_payments.prepayments`), por nome.
 
 A app não publica eventos nem oferece registries.
@@ -52,5 +54,5 @@ A app não publica eventos nem oferece registries.
 ## Histórico de versões
 
 - 0.6.0: `PortalPrepayment.appointment_id`, e `url` vazia enquanto a página do pagamento é preparada (#227).
-- 0.6.0: a situação da conexão, o link vivo de uma conta, os avisos da régua já enviados (`dunning_sent`, com o canal guardado desde esta versão), a aba Conciliação e a configuração em um só formulário (#231).
+- 0.6.0: a situação da conexão, o link vivo de uma conta, os avisos da régua já enviados (`dunning_sent`, com o canal guardado desde esta versão), a aba Conciliação, a conferência e o arquivo do período em Resultado e a configuração em um só formulário (#231).
 - 0.4.0: primeira versão (epic #112), com o pagamento antecipado do agendamento online (#49).
