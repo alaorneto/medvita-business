@@ -5,13 +5,13 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.38.0,<0.39.0"
+    "skeleton": ">=0.41.0,<0.42.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.28.0,<0.29.0",
-    "io.medvita.patients": ">=0.28.0,<0.29.0",
-    "io.medvita.records": ">=0.28.0,<0.29.0"
+    "io.medvita.finance": ">=0.30.0,<0.31.0",
+    "io.medvita.patients": ">=0.30.0,<0.31.0",
+    "io.medvita.records": ">=0.30.0,<0.31.0"
   },
   "description": "Estoque de materiais, medicamentos e vacinas por local e lote, com entrada que gera a conta a pagar, baixa pelo atendimento, alertas de mínimo e de validade e inventário periódico.",
   "files": [],
