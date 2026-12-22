@@ -11,6 +11,7 @@ from django.shortcuts import render
 from django.utils.translation import gettext
 from django.views.decorators.http import require_http_methods
 
+from applications.med_scheduling.service_api import SchedulingService
 from skeleton.service_api import InvalidInput
 from skeleton.web.views import portal_page
 
@@ -38,5 +39,11 @@ def renewals(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             messages.success(request, gettext("Pedido enviado ao médico. A resposta aparece nesta página."))
             return HttpResponseRedirect(request.path)
     rows = service.portal_renewables(actor=request.user)
-    context = {"organization_id": organization_id, "renewables": rows, "errors": errors, "status_domain": RENEWAL}
+    context = {
+        "organization_id": organization_id,
+        "renewables": rows,
+        "errors": errors,
+        "status_domain": RENEWAL,
+        "clinics": SchedulingService().clinic_contacts(actor=request.user),
+    }
     return render(request, "med_prescription/portal_renewals.html", context, status=400 if errors else 200)

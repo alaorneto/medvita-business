@@ -423,7 +423,9 @@ def register_all() -> None:
             "med_prescription:setup",
             setup_done,
             75,
-            gettext_lazy("Receita com o catálogo da Anvisa, enviada por link"),
+            description=gettext_lazy(
+                "A receita com os medicamentos do catálogo da Anvisa, enviada ao paciente por link."
+            ),
         )
     )
     for contribution in contributions():

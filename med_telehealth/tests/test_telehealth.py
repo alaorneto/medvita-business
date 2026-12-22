@@ -175,7 +175,7 @@ def test_without_the_video_server_the_entry_says_so(scenario, monkeypatch):
         page = visit(urlsplit(issued.url).path)
     text = page.content.decode()
     assert page.status_code == 503 and "fora do ar" in text and "não é no seu celular" in text
-    assert "Tentar de novo" in text and "Falar com a clínica" in text
+    assert "Tentar de novo" in text and "Falar com a clínica" not in text  # Neither a phone nor an address yet.
 
 
 def test_each_page_of_the_link_says_what_to_do_and_how_to_talk_to_the_clinic(scenario):
@@ -185,7 +185,7 @@ def test_each_page_of_the_link_says_what_to_do_and_how_to_talk_to_the_clinic(sce
         practice = scheduling.practice(actor=admin)
         scheduling.update_practice(
             actor=admin,
-            changes=(("phone", "11 3333-4444"),),
+            changes=(("phone", "11 3333-4444"), ("address", "Rua A, 10"), ("city", "São Paulo"), ("state", "SP")),
             expected_revision=practice.revision,
         )
     booked = scenario.book(9)
@@ -194,7 +194,7 @@ def test_each_page_of_the_link_says_what_to_do_and_how_to_talk_to_the_clinic(sce
     with scenario.on_monday(8, 0):
         early = visit(path).content.decode()
         assert "A sala abre às 08:45" in early and "Volte a este mesmo link" in early and 'name="agree"' not in early
-        assert 'href="tel:1133334444"' in early
+        assert 'href="tel:1133334444"' in early and "Rua A, 10, São Paulo/SP" in early
     with scenario.on_monday(8, 50):
         ready = visit(path).content.decode()
         assert ready.index('name="agree"') < ready.index("Concordar e entrar na sala")

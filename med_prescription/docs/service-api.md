@@ -67,6 +67,7 @@
 - **Registries de `med_patients`:** `register_setup_step("med_prescription.pad", order 75)`.
 - **Encaixes:** `med_records.chart_overview` (`med_prescription.prescriptions`), `med_records.document_panels` (`med_prescription.document`, #104) e, desde a 0.6.0 (#230), `med_records.chart_actions` (`med_prescription.new`), `med_records.encounter_draft_panels` (`med_prescription.encounter`), `med_records.sign_review` (`med_prescription.sign_review`), `med_records.drafts` (`med_prescription.drafts`), `med_records.work_tabs` (`med_prescription.renewals_tab`), `med_records.template_tabs` (`med_prescription.favorites_tab`) e `med_patients.home_to_finish` (`med_prescription.home_renewals`).
 - **Serviços do Prontuário:** `chart`, `medications`, `allergies`, `draft_document`, `update_document`, `replace_document`, `document`, `document_header`, `document_allergy_alerts`, `issue_document`, `document_pdfs`, `issue_document_pdf` e `record_read`.
+- **Agenda médica:** `clinic_contacts` e o include `med_scheduling/_clinic_contact.html`, no pé da página do link e da renovação no portal (#227).
 - **Pacientes:** `contact_for` com `med_patients.contact` e `clinic_timezone` (#104).
 - **Núcleo (#104):** `PublicLinkService` (`issue`, `attach_document`, `revoke`) e `register_public_link("med_prescription.download")`; `DocumentService().get` para achar o PDF derivado (assinado); `MailService().send`.
 

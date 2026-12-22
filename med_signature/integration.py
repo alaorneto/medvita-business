@@ -307,7 +307,9 @@ def register_all() -> None:
             "med_signature:setup",
             setup_done,
             70,
-            gettext_lazy("Certificado ICP-Brasil de cada profissional e A1 da clínica para a nota"),
+            description=gettext_lazy(
+                "O certificado que assina os documentos do prontuário e a nota fiscal da clínica."
+            ),
         )
     )
     for contribution in contributions():

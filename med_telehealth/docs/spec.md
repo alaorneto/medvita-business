@@ -35,7 +35,7 @@ A teleconsulta conforme a Resolução CFM 2.314/2022 (#17), no grupo **Atendimen
 - **Profissional:** só o profissional da agenda entra, por "Entrar na teleconsulta" na página da sala, aonde a ação da consulta leva. O vídeo abre em outra janela e a página segue para o rascunho do atendimento (#230). Sem script, a página fica, com "Abrir atendimento".
 - **Paciente:** entra pelo link: vê a clínica, o horário e o termo, marca que concorda e entra.
 - **Fora da janela:** a página diz quando a sala abre, para voltar ao mesmo link, ou que ela terminou.
-- **Contato (#230):** toda página do link traz o telefone da clínica, do cadastro da Agenda. O sistema não guarda um número de WhatsApp da clínica. Com o servidor de vídeo fora do ar, a página diz que o problema não é do celular e oferece "Tentar de novo". Link desconhecido, vencido ou revogado recebe a página neutra do núcleo, sem o contato.
+- **Contato (#230):** toda página do link traz no pé o telefone e o endereço da clínica, do cadastro da Agenda, pelo include comum `med_scheduling/_clinic_contact.html` (#227); com vários consultórios, o da consulta. Sem telefone nem endereço no cadastro, o pé não aparece. O sistema não guarda um número de WhatsApp da clínica. Com o servidor de vídeo fora do ar, a página diz que o problema não é do celular e oferece "Tentar de novo". Link desconhecido, vencido ou revogado recebe a página neutra do núcleo, sem o contato.
 
 **As telas da clínica (#230).**
 

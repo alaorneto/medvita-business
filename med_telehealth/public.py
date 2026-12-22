@@ -56,15 +56,20 @@ def _redirect(url: str) -> HttpResponse:
     return response
 
 
-def _contact(notice: Any) -> dict[str, str]:
-    """How to talk to the clinic, on every page of a link (#230): its name and phone, as the agenda has them."""
-    phone = str(getattr(notice, "clinic_phone", "") or "")
-    digits = "".join(character for character in phone if character.isdigit() or character == "+")
-    return {
-        "clinic": getattr(notice, "clinic_name", "") or "",
-        "clinic_phone": phone,
-        "clinic_phone_url": f"tel:{digits}" if digits else "",
-    }
+def clinics_of(notice: Any) -> tuple[Any, ...]:
+    """The clinic at the foot of the page: the practice of the appointment when there are several, or all of them."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    found = SchedulingService().clinic_contacts(actor=None)
+    if notice is None or len(found) < 2:
+        return found
+    wanted = tuple(" ".join(text.split()) for text in (notice.clinic_name, notice.clinic_address, notice.clinic_phone))
+    return tuple(item for item in found if (item.name, item.address, item.phone) == wanted)[:1] or found
+
+
+def _contact(notice: Any) -> dict[str, Any]:
+    """The clinic on every page of a link (#230): its name, and the foot with how to reach it (#227)."""
+    return {"clinic": getattr(notice, "clinic_name", "") or "", "clinics": clinics_of(notice)}
 
 
 def _notice(row: Room | None) -> Any:
