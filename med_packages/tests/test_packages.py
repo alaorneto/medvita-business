@@ -211,15 +211,16 @@ def test_an_expired_quote_is_not_approved(scenario):
 
 
 def test_the_tab_shows_the_balance_only_to_who_reads_the_book(scenario):
-    from ..integration import reads_tab
+    from ..integration import reads_packages
 
     scenario.sell(scenario.product(sessions=3))
     scenario.visit()
     with scenario.as_reception() as actor:
         summary = PackagesService().patient_summary(actor=actor, patient_id=scenario.patient.sysid)
-        assert reads_tab(actor=actor, patient_id=scenario.patient.sysid)
+        assert reads_packages(actor=actor, patient_id=scenario.patient.sysid)
     assert [item.sessions_left for item in summary.packages] == [2]
     with scenario.clinic.as_user(scenario.side.doctor) as actor:
+        assert not reads_packages(actor=actor, patient_id=scenario.patient.sysid)
         with pytest.raises(NotFound):
             PackagesService().patient_summary(actor=actor, patient_id=scenario.patient.sysid)
     with scenario.clinic.as_user(scenario.clinic.b.reception, scenario.clinic.org_b) as actor:

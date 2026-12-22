@@ -381,6 +381,7 @@ def patient(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> Ht
                 "label": gettext("Aderir a um plano"),
                 "url": reverse("med_packages:join", args=(organization_id, patient_id)),
                 "action_icon": "refresh",
+                "more": True,
             },
             {
                 "label": gettext("Novo orçamento"),
