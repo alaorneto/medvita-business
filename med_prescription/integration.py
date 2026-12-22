@@ -26,6 +26,8 @@ def chart_panel(*, actor: Any, patient_id: Any, chart_id: Any, request: Any = No
     The page already reads the chart; the service reads the pad and the chart again. Without a
     readable pad or chart, or with a chart of another patient, the panel does not show.
     """
+    from django.template.context_processors import csrf
+
     from applications.med_records.service_api import RecordsService
     from skeleton.service_api import Forbidden, NotFound
 
@@ -45,6 +47,8 @@ def chart_panel(*, actor: Any, patient_id: Any, chart_id: Any, request: Any = No
         "chart_id": chart_id,
         "can_prescribe": pad.writable and chart.writable,
         "status_domain": STATUS,
+        # The core draws the panel without the request's values (alaorneto/skeleton#1498).
+        **(csrf(request) if request is not None else {}),
     }
 
 

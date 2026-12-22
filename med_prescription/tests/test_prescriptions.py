@@ -7,6 +7,7 @@ The issuance, which needs the doctor's professional record, is in ``tests/integr
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -182,6 +183,20 @@ def test_only_who_reads_the_pad_and_the_chart_sees_it(ready):
 
 
 # ------------------------------------------------------------------------------------- pages
+
+
+def test_the_button_of_the_chart_panel_posts_with_the_token_of_the_page(ready):
+    """#246: the form is in a panel the core draws, and a browser's post needs the CSRF token there."""
+    organization = ready.side.organization.pk
+    client = client_for(ready.side.doctor)
+    client.handler.enforce_csrf_checks = True
+    text = client.get(reverse("med_records:patient_section", args=(organization, ready.patient_id))).content.decode()
+    start = reverse("med_prescription:start", args=(organization, ready.chart_id))
+    form = text[text.index(f'action="{start}"') :].split("</form>")[0]
+    fields = dict(re.findall(r'name="([^"]+)" value="([^"]*)"', form))
+    assert client.post(start, fields).status_code == 302
+    del fields["csrfmiddlewaretoken"]
+    assert client.post(start, fields).status_code == 403
 
 
 def test_the_chart_panel_and_the_pages_prescribe_and_review(ready):
