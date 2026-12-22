@@ -176,6 +176,7 @@ def register_all() -> None:
     from skeleton.system.slots import contribute, declare_slot
     from skeleton.web.vocabulary import register_status
 
+    from . import jobs
     from .change import change
     from .forms import SignupForm
     from .notices import register_notices
@@ -185,6 +186,7 @@ def register_all() -> None:
     register_external_admission(APP_LABEL, admit)
     register_portal_patients("med_portal.links", portal_patient_ids)
     register_notices()
+    jobs.register()
     register_phone_channel()
     register_external_signup(APP_LABEL, form=SignupForm, recognizer=recognize_signup)
     register_status(
