@@ -2,6 +2,13 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.5.2](https://github.com/alaorneto/medvita-business/compare/v0.5.1...v0.5.2) — 2026-12-22
+
+### Correções
+
+- Mostrar a hora da assinatura no fuso da clínica na verificação ([#256](https://github.com/alaorneto/medvita-business/issues/256)) — PR [#258](https://github.com/alaorneto/medvita-business/pull/258)
+- Usar o fuso da clínica no dia do pagamento do Receita Saúde fora de uma página ([#257](https://github.com/alaorneto/medvita-business/issues/257)) — PR [#258](https://github.com/alaorneto/medvita-business/pull/258)
+
 ## [0.5.1](https://github.com/alaorneto/medvita-business/compare/v0.5.0...v0.5.1) — 2026-12-22
 
 ### Manutenção
