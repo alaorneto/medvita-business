@@ -1,11 +1,11 @@
-{% extends "account/base_entrance.html" %}{% load i18n %}{% block head_title %}{{ title }}{% endblock %}
+{% extends "account/base_entrance.html" %}{% load i18n tz %}{% block head_title %}{{ title }}{% endblock %}
 {% block content %}{% if state == "signed" %}<div class="mb-6"><span class="mb-4 grid size-12 place-items-center rounded-base bg-success-soft text-fg-success">{% include "skeleton/web/components/icon.html" with name="check-circle" %}</span><h1>{% translate "Documento assinado digitalmente" %}</h1><p class="mt-1.5 text-sm/6 text-body">{% translate "A assinatura usa certificado ICP-Brasil, no padrão PAdES (política AD-RB)." %}</p></div>
-<dl class="grid gap-3 text-sm/6">
+{% timezone zone %}<dl class="grid gap-3 text-sm/6">
 <div><dt class="font-medium text-heading">{% translate "Assinado por" %}</dt><dd class="text-body">{{ signer }}</dd></div>
 <div><dt class="font-medium text-heading">{% translate "Assinado em" %}</dt><dd class="text-body">{{ signed_at|date:"d/m/Y H:i" }}</dd></div>
 <div><dt class="font-medium text-heading">{% translate "Emissor do certificado" %}</dt><dd class="text-body">{{ issuer }}</dd></div>
 <div><dt class="font-medium text-heading">{% translate "Validade do certificado" %}</dt><dd class="text-body">{% blocktranslate with start=not_before|date:"d/m/Y" end=not_after|date:"d/m/Y" %}De {{ start }} a {{ end }}{% endblocktranslate %}</dd></div>
-</dl>
+</dl>{% endtimezone %}
 <p class="mt-6"><a class="btn btn-primary w-full" href="{{ download_url }}" rel="noreferrer">{% translate "Abrir o PDF assinado" %}</a></p>
 <p class="mt-3 text-sm/6 text-body">{% translate "O resultado oficial é o do Validar do ITI: envie a ele o PDF assinado." %} <a href="{{ validar_url }}" rel="noreferrer">{% translate "Abrir o Validar" %}</a></p>
 {% elif state == "unknown" %}<span class="mb-4 grid size-12 place-items-center rounded-base bg-warning-soft text-fg-warning">{% include "skeleton/web/components/icon.html" with name="warning" %}</span><h1>{% translate "Documento não encontrado" %}</h1><p class="mt-1.5 text-sm/6 text-body">{% translate "Não há documento assinado neste endereço." %}</p>

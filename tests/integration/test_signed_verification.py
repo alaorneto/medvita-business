@@ -12,9 +12,11 @@ import io
 import itertools
 import json
 import re
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.test import Client
+from django.utils import timezone
 
 from applications.med_signature import pades, verification
 from applications.med_signature.models import DocumentSignature
@@ -124,6 +126,21 @@ def test_the_page_asks_the_code_and_then_shows_who_signed_and_when(signing, prin
     assert pdf.content == content_of(signing, done.signed_document_id)
     assert pdf["Content-Disposition"] == 'inline; filename="documento.pdf"' and "no-store" in pdf["Cache-Control"]
     assert visitor.get(path_of(page), {"_format": "application/pdf", "_secretCode": "ERRADO1234"}).status_code == 401
+
+
+def test_the_time_of_the_signature_is_the_clinics_on_the_page_and_on_the_pdf(signing, printed):
+    """A job and a public link run in the server's zone, UTC (#256)."""
+    clinic_zone = ZoneInfo("America/Sao_Paulo")
+    with timezone.override("UTC"):
+        done = signed(signing)
+        [page] = printed
+        html = client().get(path_of(page), {"_secretCode": CODE}).content.decode()
+    with signing.clinic.as_system():
+        row = DocumentSignature.objects.get(pk=done.sysid)
+    assert f"{row.signed_at.astimezone(clinic_zone):%d/%m/%Y %H:%M}" in html
+    assert f"{row.signed_at:%d/%m/%Y %H:%M}" not in html
+    stamp = stamp_of(content_of(signing, done.signed_document_id))
+    assert f"{row.requested_at.astimezone(clinic_zone):%d/%m/%Y %H:%M}" in stamp
 
 
 def test_the_validar_gets_the_json_with_the_signed_pdf_and_401_for_a_wrong_code(signing, printed):
