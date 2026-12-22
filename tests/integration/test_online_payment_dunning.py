@@ -8,6 +8,7 @@ stops the scale for that charge. The clock moves by patching ``django.utils.time
 from __future__ import annotations
 
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.utils import timezone
@@ -34,7 +35,8 @@ def scale(clinic, settings):
     side = clinic.a
     with clinic.as_user(side.admin) as admin:
         MessagesService().setup(actor=admin, reader_group_ids=(side.groups["reception"],), idempotency_key="center")
-    today = timezone.localdate()
+    # The clinic's day, which the scale follows: in UTC it is already the next one in the evening.
+    today = timezone.localdate(timezone=ZoneInfo("America/Sao_Paulo"))
     with clinic.as_user(side.reception) as actor:
         patient = PatientService().create(
             actor=actor,

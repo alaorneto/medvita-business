@@ -87,7 +87,7 @@ def test_the_link_carries_no_personal_data_and_the_date_is_kept_only_as_a_digest
     row = row_of(ready, asked.issued.request.sysid)
     token = asked.path.rstrip("/").rsplit("/", 1)[-1]
     stored = " ".join(str(getattr(row, item.attname)) for item in IntakeRequest._meta.concrete_fields)
-    assert token not in stored and BIRTH.isoformat() not in stored and "1980" not in stored
+    assert token not in stored and BIRTH.isoformat() not in stored and TYPED not in stored
     assert len(row.birth_check) == 64 and row.link_id is not None
     assert asked.issued.request.status == "pending" and asked.issued.request.deadline == asked.booked.starts_at
     assert asked.issued.url not in repr(asked.issued)
