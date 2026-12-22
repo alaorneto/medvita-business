@@ -448,7 +448,11 @@ class AuthorizationPanel:
 @dataclass(frozen=True, slots=True)
 class ReceiptLine:
     """A guide of a statement to receive: what the statement released, what was received, the charge's
-    balance and the amount proposed (``min(max(released - received, 0), balance)``), in centavos."""
+    balance and the amount proposed (``min(max(released - received, 0), balance)``), in centavos.
+
+    ``acceptable`` is what is left to accept of the guide's glosa (#254): what its latest statement glossed
+    less what the Finance already wrote off, up to the balance. ``charge_revision`` is the CAS of ``accept_gloss``.
+    """
 
     guide: GuideInfo
     released: int
@@ -456,6 +460,10 @@ class ReceiptLine:
     balance: int
     proposed: int
     done: bool
+    glossed: int = 0
+    written_off: int = 0
+    acceptable: int = 0
+    charge_revision: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -2148,9 +2156,21 @@ class InsuranceService(ServiceAPI):
             guide = link.guide
             charge = charges.get(guide.charge_id)
             balance = charge.balance if charge is not None else 0
+            written_off = charge.written_off_total if charge is not None else 0
             proposed = 0 if link.pk in done else min(max(link.released - guide.received_amount, 0), balance)
             lines.append(
-                ReceiptLine(guide_info(guide), link.released, guide.received_amount, balance, proposed, link.pk in done)
+                ReceiptLine(
+                    guide_info(guide),
+                    link.released,
+                    guide.received_amount,
+                    balance,
+                    proposed,
+                    link.pk in done,
+                    guide.glossed_amount,
+                    written_off,
+                    services.acceptable_gloss(guide.glossed_amount, written_off, balance),
+                    charge.revision if charge is not None else 0,
+                )
             )
         return tuple(lines)
 
@@ -2252,6 +2272,52 @@ class InsuranceService(ServiceAPI):
             total += amount
         return ReceiptResult(len(wanted), len(amounts) - len(wanted), total)
 
+    @service_method(read_only=False, since="0.5.0")
+    def accept_gloss(
+        self, *, actor: Any, statement_id: UUID, guide_id: UUID, amount: int, expected_revision: int
+    ) -> ReceiptLine:
+        """Accept the glosa of a guide, or ``amount`` of it: the Finance writes it off the guide's charge (#254).
+
+        The clinic will not receive it, so it leaves the open charges and is never counted as received.
+        The Finance keeps who wrote it off and the reason (the statement's number, nothing of the
+        patient); nothing is copied here, and undoing it is the reversal in the charge's page.
+        Autorização: alteração no livro; alteração no caixa da conta.
+        Erros: NotFound (demonstrativo ou guia fora dele); Forbidden; InvalidInput (``amount``: valor
+        inválido, ou acima da glosa ainda não baixada ou do saldo); Conflict("stale_revision") com a
+        revisão da conta (``charge_revision``); Conflict("write_offs_not_enabled") sem a conta de baixas
+        no caixa.
+        Efeitos: registra a baixa no Financeiro (``write_off_charge``).
+        """
+        from applications.med_finance.service_api import FinanceService
+
+        _book(actor, write=True)
+        row = _row(actor, Statement, statement_id, "statement_id", write=True, lock=True)
+        lines = {line.guide.sysid: line for line in self.receipt_lines(actor=actor, statement_id=row.pk)}
+        line = lines.get(as_uuid(guide_id, field="guide_id"))
+        if line is None:
+            raise NotFound()
+        if line.guide.charge_id is None or line.charge_revision != expected_revision:
+            raise Conflict("stale_revision")
+        if type(amount) is not int or not 1 <= amount <= line.acceptable:
+            raise InvalidInput(
+                {
+                    "amount": [
+                        gettext("Guia %(number)s: informe até o valor da glosa ainda não baixado.")
+                        % {"number": line.guide.number}
+                    ]
+                }
+            )
+        FinanceService().write_off_charge(
+            actor=actor,
+            charge_id=line.guide.charge_id,
+            amount=amount,
+            reason=gettext("Glosa aceita, demonstrativo %(number)s") % {"number": row.number},
+            expected_revision=expected_revision,
+            idempotency_key=f"insurance-gloss-{line.guide.sysid}-{expected_revision}",
+        )
+        lines = {item.guide.sysid: item for item in self.receipt_lines(actor=actor, statement_id=row.pk)}
+        return lines[line.guide.sysid]
+
     @service_method(read_only=True, since="0.4.0")
     def reconciliation(
         self, *, actor: Any, start: date, end: date, operator_id: UUID | None = None
@@ -2260,7 +2326,7 @@ class InsuranceService(ServiceAPI):
 
         Each total adds up the guides: billed is the guide's amount, received what this app registered
         in the Finance (less reversals), glossed what the latest statement glossed, and pending
-        ``max(billed - received - glossed, 0)`` per guide. The glossed part stays open in the Finance.
+        ``max(billed - received - glossed, 0)`` per guide. The glossed part stays open in the Finance until ``accept_gloss``.
         Autorização: leitura do livro.
         Erros: NotFound; InvalidInput para período inválido ou acima de 366 dias.
         Efeitos: nenhum.

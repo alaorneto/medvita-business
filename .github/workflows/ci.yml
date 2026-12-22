@@ -23,7 +23,7 @@ env:
   # referências do AGENTS.md e as versões mínimas dos manifestos.
   SKELETON_REF: v0.41.0
   SKELETON_REPOSITORY: alaorneto/skeleton
-  MEDVITA_CORE_REF: v0.30.0
+  MEDVITA_CORE_REF: v0.31.0
   RUFF_VERSION: "0.17.4"
 
 jobs:

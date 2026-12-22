@@ -63,6 +63,10 @@ def conflict_text(error: Conflict) -> str:
         ),
         "already_appealed": gettext("A glosa já tem recurso registrado."),
         "no_open_session": gettext("Abra o caixa padrão no Financeiro antes de registrar o recebimento."),
+        "write_offs_not_enabled": gettext(
+            "O caixa ainda não tem a conta de baixas no livro. Peça a quem administra a clínica para ativá-la em "
+            "Configurações › Financeiro › Caixas."
+        ),
         "not_insurance": gettext("A consulta não é de convênio."),
         "no_card": gettext("A consulta não tem carteirinha válida do paciente."),
         "no_operator": gettext("A operadora da carteirinha não está cadastrada nos Convênios."),
@@ -829,6 +833,7 @@ def statement(request: HttpRequest, organization_id: UUID, statement_id: UUID) -
             actor=request.user, patient_ids=tuple(dict.fromkeys(row.guide.patient_id for row in detail.guides))
         )
     }
+    receipt_lines = _receipt_lines(request.user, book, statement_id)
     return render(
         request,
         "med_insurance/statement.html",
@@ -840,7 +845,8 @@ def statement(request: HttpRequest, organization_id: UUID, statement_id: UUID) -
             "rows": [(row, patients.get(row.guide.patient_id)) for row in detail.guides],
             "analysis_domain": ANALYSIS_DOMAIN,
             "appeal_form": forms.AppealForm(),
-            "receipt_lines": _receipt_lines(request.user, book, statement_id),
+            "receipt_lines": receipt_lines,
+            "gloss_lines": [line for line in receipt_lines if line.acceptable or line.written_off],
             "receipt_form": forms.ReceiptForm(),
             "idempotency_key": uuid.uuid4().hex,
         },
@@ -928,6 +934,38 @@ def receive(request: HttpRequest, organization_id: UUID, statement_id: UUID) -> 
             request,
             gettext("Recebimento registrado: %(n)s guia(s), %(amount)s.")
             % {"n": result.registered, "amount": reais(result.amount)},
+        )
+    return target
+
+
+@require_POST
+@clinic_page()
+def accept_gloss(request: HttpRequest, organization_id: UUID, statement_id: UUID) -> HttpResponse:
+    """Accept the glosa of a guide (#254): the Finance writes it off the guide's charge."""
+    target = redirect("med_insurance:statement", organization_id, statement_id)
+    try:
+        guide_id = UUID(request.POST.get("guide_id", ""))
+        cents = forms.to_cents(request.POST.get("amount", ""))
+    except (ValueError, ValidationError):
+        messages.error(request, gettext("Use valores como 1.234,56."))
+        return target
+    try:
+        with transaction.atomic():
+            _service().accept_gloss(
+                actor=request.user,
+                statement_id=statement_id,
+                guide_id=guide_id,
+                amount=cents,
+                expected_revision=_revision(request),
+            )
+    except NotFound:
+        raise Http404 from None
+    except (InvalidInput, Conflict, Forbidden) as error:
+        _fail(request, error)
+    else:
+        messages.success(
+            request,
+            gettext("Glosa aceita: %(amount)s baixados da conta da guia no Financeiro.") % {"amount": reais(cents)},
         )
     return target
 
