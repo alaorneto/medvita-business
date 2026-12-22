@@ -1,5 +1,6 @@
 {% extends "med_patients/settings_base.html" %}{% load i18n %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Configuração" %} · {% translate "Assistente" %}{% block eyebrow %}{% endblock %}</p><h1>{% block heading %}{% endblock %}</h1>{% block description %}{% endblock %}</div></div>
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% if settings_current.eyebrow %}{{ settings_current.eyebrow }}{% else %}{% translate "Configuração" %} · {% translate "Assistente" %}{% endif %}{% block eyebrow %}{% endblock %}</p><h1>{% block heading %}{% endblock %}</h1>{% block description %}{% endblock %}</div></div>
+{% translate "Assistente" as own_name %}{% include "med_patients/_settings_tabs.html" with own_tabs="med_assistant/_settings_tab.html" own_label=own_name %}
 {% block body %}{% endblock %}
 {% endblock %}
