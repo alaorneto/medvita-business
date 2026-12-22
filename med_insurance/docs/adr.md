@@ -357,7 +357,7 @@ O ADR 6 decidiu o webservice TISS: configuração por operadora, senha cifrada, 
   - A tela nunca a mostra, e a senha em branco mantém a atual.
   - O endereço é `https://`, sem usuário nem senha.
 - **Hosts:**
-  - Nenhum host é declarado agora, como o ADR 6 manda: cada operadora entra por uma issue, depois da homologação. O manifesto fica sem `runtime.outbound_hosts`, porque o núcleo pede de 1 a 16 hosts quando a chave existe.
+  - Nenhum host é declarado agora, como o ADR 6 manda: cada operadora entra por uma issue, depois da homologação. O manifesto fica sem `runtime.outbound_hosts`, porque o núcleo recusa a lista vazia.
   - Até lá, o núcleo recusa a chamada antes do DNS, e a consulta fica "Sem resposta" com o motivo "endereço ainda não liberado".
   - Nenhum host foi inventado.
 
@@ -368,9 +368,9 @@ O ADR 6 decidiu o webservice TISS: configuração por operadora, senha cifrada, 
 
 ### Fora do escopo
 
-- A solicitação de procedimento e a situação da autorização (issue própria).
+- A solicitação de procedimento e a situação da autorização (#241).
 - O `codValidacao` e o `ausenciaCodValidacao` (token do beneficiário), que o XSD tem como opcionais.
-- O tempo-limite da chamada: o `timeout_seconds` do `OutboundService` (Skeleton 0.40.0) não está no núcleo instalado, e vale o padrão do núcleo.
+- O tempo-limite da chamada: vale o padrão do núcleo. Se uma operadora responder devagar, o `timeout_seconds` do `OutboundService` aumenta a espera.
 
 ### Perguntas abertas
 

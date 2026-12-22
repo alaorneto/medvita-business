@@ -5,7 +5,7 @@ with HTTP 500 and is still an answer: the body goes back with its status, and th
 answer decides. Only a cut body is ``Unavailable`` here; the core raises it for a network failure.
 The host must be in ``runtime.outbound_hosts`` of the manifest: each operator enters the list by an
 issue after its homologation (ADR 6). None is declared yet: the manifest has no ``outbound_hosts``
-(the core asks 1 to 16 hosts when the key is there), and the core refuses every call.
+(the core refuses an empty list), and the core refuses every call.
 """
 
 from __future__ import annotations
