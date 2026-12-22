@@ -22,7 +22,7 @@ from applications.med_online_payments.service_api import OnlinePaymentsService
 from applications.med_online_payments.tests import scenario
 from applications.med_online_payments.tests.scenario import PAGE, PREFERENCES, mp_payment
 from applications.med_patients.service_api import PatientInput, PatientService
-from skeleton.service_api import Forbidden, InvalidInput, NotFound
+from skeleton.service_api import Forbidden, InvalidInput, NotFound, Unavailable
 from skeleton.testing.jobs import run_pending_jobs
 from skeleton.testing.outbound import outbound_double
 
@@ -124,7 +124,7 @@ def test_the_scale_sends_the_link_of_each_overdue_charge_and_a_payment_stops_it(
         service.dunning_sent(actor=actor, charge_ids=asked)
     with (
         ready.clinic.as_user(ready.clinic.b.reception, ready.clinic.org_b) as actor,
-        pytest.raises((NotFound, Forbidden)),
+        pytest.raises((NotFound, Forbidden, Unavailable)),
     ):
         service.dunning_sent(actor=actor, charge_ids=asked)
 

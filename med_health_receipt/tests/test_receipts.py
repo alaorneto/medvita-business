@@ -431,12 +431,17 @@ def test_anonymizing_a_patient_with_an_issued_receipt_is_vetoed(scenario):
 
 
 def test_the_charge_panel_shows_the_situation(scenario):
+    """On the charge page, in the panels or in the side column of the finance (medvita-core#465)."""
+    from django.test import Client
+    from django.urls import reverse
+
     scenario.configure()
     payment = scenario.pay(scenario.patient())
     scenario.review()
-    with scenario.clinic.as_user(scenario.side.finance) as actor:
-        panels = FinanceService().charge_panels(actor=actor, charge_id=payment.charge_id)
-    assert "med_health_receipt.receipt" in [panel.code for panel in panels]
+    client = Client()
+    client.force_login(scenario.side.finance)
+    page = client.get(reverse("med_finance:charge", args=(scenario.clinic.org_a.pk, payment.charge_id)))
+    assert 'data-panel="med_health_receipt.receipt"' in page.content.decode()
 
 
 def test_the_receipts_page_shows_the_situation_in_the_base_tones(scenario):
