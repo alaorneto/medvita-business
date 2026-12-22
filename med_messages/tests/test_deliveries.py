@@ -195,11 +195,13 @@ def whatsapp_id(ready, patient):
 
 
 def test_only_the_admin_sees_the_usage_page(ready, whatsapp):
-    send_reminders(ready, 1)
+    (patient,) = send_reminders(ready, 1)
     org = ready.clinic.org_a.pk
+    # The month of the send: near the end of a month the reminder goes out in the next one.
+    month = {"month": timezone.localtime(ready.messages(patient)[0].sent_at).strftime("%Y-%m")}
     admin = Client()
     admin.force_login(ready.side.admin)
-    page = admin.get(reverse("med_messages:usage", args=(org,)))
+    page = admin.get(reverse("med_messages:usage", args=(org,)), month)
     assert page.status_code == 200 and "Utilidade" in page.content.decode()
     assert admin.get(reverse("med_messages:usage", args=(org,)), {"month": "2026-13"}).status_code == 400
     reception = Client()

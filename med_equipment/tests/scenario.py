@@ -24,8 +24,13 @@ from ..service_api import EquipmentInput, EquipmentService, PlanInput
 SP = ZoneInfo("America/Sao_Paulo")
 
 
+def today() -> date:
+    """The clinic's day: the server's, in UTC, is already the next one in the clinic's evening."""
+    return datetime.now(SP).date()
+
+
 def next_monday() -> date:
-    day = date.today() + timedelta(days=7)
+    day = today() + timedelta(days=7)
     return day + timedelta(days=(7 - day.weekday()) % 7)
 
 
@@ -69,7 +74,7 @@ class Scenario:
         return found
 
     def close(self, order: Any, **values: Any) -> Any:
-        arguments = {"performed_on": date.today(), "result": "approved"} | values
+        arguments = {"performed_on": today(), "result": "approved"} | values
         with self.clinic.as_user(self.side.reception) as actor:
             current = EquipmentService().order(actor=actor, order_id=order.sysid)
             found = EquipmentService().close_order(

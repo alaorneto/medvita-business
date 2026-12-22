@@ -116,7 +116,7 @@ def test_another_organization_and_a_reader_do_not_change_the_equipment(scenario)
                 actor=actor,
                 equipment_id=item.sysid,
                 status="in_service",
-                occurred_on=date.today(),
+                occurred_on=setup.today(),
                 expected_revision=item.revision,
             )
 
@@ -129,7 +129,7 @@ def test_the_lifecycle_keeps_every_step_and_switches_the_resource(scenario):
             actor=actor,
             equipment_id=item.sysid,
             status="in_service",
-            occurred_on=date.today(),
+            occurred_on=setup.today(),
             expected_revision=item.revision,
         )
         with pytest.raises(Conflict) as error:
@@ -137,7 +137,7 @@ def test_the_lifecycle_keeps_every_step_and_switches_the_resource(scenario):
                 actor=actor,
                 equipment_id=item.sysid,
                 status="received",
-                occurred_on=date.today(),
+                occurred_on=setup.today(),
                 expected_revision=item.revision,
             )
         assert error.value.code == "invalid_transition"
@@ -145,7 +145,7 @@ def test_the_lifecycle_keeps_every_step_and_switches_the_resource(scenario):
             actor=actor,
             equipment_id=item.sysid,
             status="inactive",
-            occurred_on=date.today(),
+            occurred_on=setup.today(),
             reason="Sem uso",
             expected_revision=item.revision,
         )
@@ -159,14 +159,14 @@ def test_the_lifecycle_keeps_every_step_and_switches_the_resource(scenario):
                 actor=actor,
                 equipment_id=item.sysid,
                 status="retired",
-                occurred_on=date.today(),
+                occurred_on=setup.today(),
                 expected_revision=item.revision,
             )
         item = service.change_status(
             actor=actor,
             equipment_id=item.sysid,
             status="retired",
-            occurred_on=date.today(),
+            occurred_on=setup.today(),
             retired_reason="discarded",
             expected_revision=item.revision,
         )
@@ -175,7 +175,7 @@ def test_the_lifecycle_keeps_every_step_and_switches_the_resource(scenario):
                 actor=actor,
                 equipment_id=item.sysid,
                 status="in_service",
-                occurred_on=date.today(),
+                occurred_on=setup.today(),
                 expected_revision=item.revision,
             )
     steps = [event.to_status for event in scenario.detail(item).timeline]
@@ -187,9 +187,9 @@ def test_the_lifecycle_keeps_every_step_and_switches_the_resource(scenario):
 
 def test_the_plans_say_when_and_the_dashboard_lists_the_late_ones(scenario):
     item = scenario.register()
-    plan = scenario.plan(item, starts_on=date.today() - timedelta(days=200))
+    plan = scenario.plan(item, starts_on=setup.today() - timedelta(days=200))
     assert plan.state == "overdue"
-    scenario.plan(item, kind="calibration", interval=12, starts_on=date.today())
+    scenario.plan(item, kind="calibration", interval=12, starts_on=setup.today())
     found = scenario.detail(item)
     assert found.equipment.plan_state == "overdue"
     assert {plan.state for plan in found.plans} == {"overdue", "ok"}
@@ -210,7 +210,7 @@ def test_an_open_order_blocks_the_resource_and_the_close_seals_it(scenario):
             actor=actor,
             equipment_id=item.sysid,
             status="in_service",
-            occurred_on=date.today(),
+            occurred_on=setup.today(),
             expected_revision=item.revision,
         )
     run_pending_jobs()
@@ -236,7 +236,7 @@ def test_an_open_order_blocks_the_resource_and_the_close_seals_it(scenario):
 
 def test_a_calibration_needs_its_certificate_and_moves_the_plan(scenario):
     item = scenario.register()
-    plan = scenario.plan(item, kind="calibration", interval=12, starts_on=date.today() - timedelta(days=400))
+    plan = scenario.plan(item, kind="calibration", interval=12, starts_on=setup.today() - timedelta(days=400))
     order = scenario.open(item, plan_id=plan.sysid, problem="")
     assert order.kind == "calibration"
     with pytest.raises(Conflict) as error:
@@ -245,7 +245,7 @@ def test_a_calibration_needs_its_certificate_and_moves_the_plan(scenario):
     scenario.attach("order", order.sysid)
     scenario.close(order)
     (moved,) = scenario.detail(item).plans
-    assert moved.last_done_on == date.today() and moved.state == "ok"
+    assert moved.last_done_on == setup.today() and moved.state == "ok"
 
 
 def test_a_failed_order_leaves_the_equipment_inactive(scenario):
@@ -264,7 +264,10 @@ def test_an_order_with_cost_becomes_one_bill_with_its_origin(scenario):
     item = scenario.register(supplier_id=scenario.supplier.sysid)
     order = scenario.open(item)
     scenario.close(
-        order, service_cost=150_000, category="med_finance.expense_services", due_date=date.today() + timedelta(days=30)
+        order,
+        service_cost=150_000,
+        category="med_finance.expense_services",
+        due_date=setup.today() + timedelta(days=30),
     )
     (cost,) = scenario.detail(item).costs
     assert (cost.amount, cost.error) == (150_000, "") and cost.bill_id is not None
@@ -288,7 +291,7 @@ def test_a_refused_bill_keeps_the_close_and_the_error(scenario):
         )
     order = scenario.open(item)
     closed = scenario.close(
-        order, parts_cost=5_000, category="med_finance.expense_services", due_date=date.today() + timedelta(days=10)
+        order, parts_cost=5_000, category="med_finance.expense_services", due_date=setup.today() + timedelta(days=10)
     )
     assert closed.status == "closed"
     (cost,) = scenario.detail(item).costs
@@ -298,7 +301,7 @@ def test_a_refused_bill_keeps_the_close_and_the_error(scenario):
 def test_the_acquisition_is_billed_once_and_depreciates(scenario):
     item = scenario.register(
         supplier_id=scenario.supplier.sysid,
-        acquired_on=date.today() - timedelta(days=95),
+        acquired_on=setup.today() - timedelta(days=95),
         acquisition_value=1_200_000,
         useful_life_months=60,
     )
@@ -307,14 +310,14 @@ def test_the_acquisition_is_billed_once_and_depreciates(scenario):
             actor=actor,
             equipment_id=item.sysid,
             category="med_finance.expense_other",
-            due_date=date.today() + timedelta(days=30),
+            due_date=setup.today() + timedelta(days=30),
             idempotency_key="acq",
         )
         again = EquipmentService().record_acquisition(
             actor=actor,
             equipment_id=item.sysid,
             category="med_finance.expense_other",
-            due_date=date.today() + timedelta(days=30),
+            due_date=setup.today() + timedelta(days=30),
             idempotency_key="acq-2",
         )
     assert made.bill_id is not None and again.sysid == made.sysid
@@ -331,9 +334,11 @@ def test_the_exports_name_the_list_and_are_logged(scenario):
     scenario.close(scenario.open(item), report="ok")
     with scenario.clinic.as_user(scenario.side.reception) as actor:
         inventory = EquipmentService().export_inventory(actor=actor)
-        orders = EquipmentService().export_orders(actor=actor, start=date.today() - timedelta(days=1), end=date.today())
+        orders = EquipmentService().export_orders(
+            actor=actor, start=setup.today() - timedelta(days=1), end=setup.today()
+        )
         with pytest.raises(InvalidInput):
-            EquipmentService().export_orders(actor=actor, start=date.today(), end=date.today() - timedelta(days=3))
+            EquipmentService().export_orders(actor=actor, start=setup.today(), end=setup.today() - timedelta(days=3))
     assert inventory.filename.startswith("equipamentos-") and inventory.rows == 2
     assert "'=cmd" in inventory.content and "Maria" not in inventory.content
     assert orders.filename.startswith("equipamentos-ordens-") and orders.rows == 1
@@ -351,7 +356,7 @@ def test_the_equipment_in_use_is_offered_as_a_consumable(scenario):
             actor=actor,
             equipment_id=item.sysid,
             status="in_service",
-            occurred_on=date.today(),
+            occurred_on=setup.today(),
             expected_revision=item.revision,
         )
         (offered,) = EquipmentService().consumable_items(actor=actor)
