@@ -83,10 +83,14 @@ class EquipmentForm(forms.Form):
         help_text=gettext_lazy("O recurso da agenda que este aparelho é: fica bloqueado durante a manutenção."),
     )
     acquired_on = forms.DateField(
-        label=gettext_lazy("Data de aquisição"), required=False, widget=forms.DateInput(attrs={"type": "date"})
+        label=gettext_lazy("Data de aquisição"),
+        required=False,
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
     warranty_until = forms.DateField(
-        label=gettext_lazy("Fim da garantia"), required=False, widget=forms.DateInput(attrs={"type": "date"})
+        label=gettext_lazy("Fim da garantia"),
+        required=False,
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
     acquisition_value = MoneyField(label=gettext_lazy("Valor de aquisição (R$)"), required=False)
     useful_life_months = forms.IntegerField(
@@ -107,7 +111,9 @@ class EquipmentForm(forms.Form):
 
 class StatusForm(forms.Form):
     status = forms.ChoiceField(label=gettext_lazy("Nova situação"), choices=Equipment.Status.choices)
-    occurred_on = forms.DateField(label=gettext_lazy("Data"), widget=forms.DateInput(attrs={"type": "date"}))
+    occurred_on = forms.DateField(
+        label=gettext_lazy("Data"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"})
+    )
     retired_reason = forms.ChoiceField(
         label=gettext_lazy("Motivo da baixa"),
         required=False,
@@ -123,7 +129,7 @@ class PlanForm(forms.Form):
     unit = forms.ChoiceField(label=gettext_lazy("Unidade"), choices=MaintenancePlan.Unit.choices)
     starts_on = forms.DateField(
         label=gettext_lazy("Contar a partir de"),
-        widget=forms.DateInput(attrs={"type": "date"}),
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
         help_text=gettext_lazy("A data da última execução antes do cadastro, ou de hoje."),
     )
     notice = forms.IntegerField(
@@ -165,7 +171,7 @@ class OrderForm(forms.Form):
 
 class CloseForm(forms.Form):
     performed_on = forms.DateField(
-        label=gettext_lazy("Data da execução"), widget=forms.DateInput(attrs={"type": "date"})
+        label=gettext_lazy("Data da execução"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"})
     )
     result = forms.ChoiceField(label=gettext_lazy("Resultado"), choices=ServiceOrder.Result.choices)
     restriction = forms.CharField(label=gettext_lazy("Restrição"), max_length=500, required=False)
@@ -178,7 +184,9 @@ class CloseForm(forms.Form):
         help_text=gettext_lazy("Com uma categoria e um custo, a conta vai para o financeiro."),
     )
     due_date = forms.DateField(
-        label=gettext_lazy("Vencimento da conta"), required=False, widget=forms.DateInput(attrs={"type": "date"})
+        label=gettext_lazy("Vencimento da conta"),
+        required=False,
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
 
     def __init__(self, *args: Any, categories: Any = (), **kwargs: Any) -> None:
@@ -196,7 +204,9 @@ class CloseForm(forms.Form):
 
 class AcquisitionForm(forms.Form):
     category = forms.ChoiceField(label=gettext_lazy("Categoria"))
-    due_date = forms.DateField(label=gettext_lazy("Vencimento"), widget=forms.DateInput(attrs={"type": "date"}))
+    due_date = forms.DateField(
+        label=gettext_lazy("Vencimento"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"})
+    )
 
     def __init__(self, *args: Any, categories: Any = (), **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -204,5 +214,5 @@ class AcquisitionForm(forms.Form):
 
 
 class PeriodForm(forms.Form):
-    start = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(attrs={"type": "date"}))
-    end = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(attrs={"type": "date"}))
+    start = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
+    end = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))

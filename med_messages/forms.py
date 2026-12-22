@@ -113,8 +113,12 @@ class MonthForm(forms.Form):
 
 
 class PeriodForm(forms.Form):
-    date_from = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(attrs={"type": "date"}))
-    date_to = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(attrs={"type": "date"}))
+    date_from = forms.DateField(
+        label=gettext_lazy("De"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"})
+    )
+    date_to = forms.DateField(
+        label=gettext_lazy("Até"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"})
+    )
 
 
 class CampaignForm(forms.Form):
@@ -139,7 +143,9 @@ class CampaignForm(forms.Form):
         ),
     )
     template = forms.ChoiceField(label=gettext_lazy("Modelo"))
-    send_date = forms.DateField(label=gettext_lazy("Dia do envio"), widget=forms.DateInput(attrs={"type": "date"}))
+    send_date = forms.DateField(
+        label=gettext_lazy("Dia do envio"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"})
+    )
     send_time = forms.TimeField(
         label=gettext_lazy("Hora do envio"), initial="09:00", widget=forms.TimeInput(attrs={"type": "time"})
     )
