@@ -1,6 +1,6 @@
-{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{{ title }} · {% translate "Estoque" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><h1>{{ title }}</h1><p class="page-description">{{ description }}</p></div><a class="btn btn-ghost" href="{% url 'med_inventory:home' organization_id %}">{% translate "Voltar ao estoque" %}</a></div>
-<form method="post" class="card max-w-4xl">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% include "skeleton/web/components/form-errors.html" %}{% include "med_inventory/_form_grid.html" %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{{ button }}</button></div></form>
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{{ title }}</h1><p class="page-description">{{ description }}</p></div></div>
+<form method="post" class="card mb-6">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
+<div class="form-actions"><a class="btn btn-secondary" href="{% url 'med_inventory:home' organization_id %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{{ title }}</button></div></form>
 {% endblock %}

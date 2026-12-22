@@ -1,6 +1,6 @@
 {% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Estoque" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0"><h1>{% translate "Estoque" %}</h1></div></div>
-{% include "skeleton/web/components/empty-state.html" with message=_("O estoque ainda não foi configurado nesta organização, ou você não o consulta.") hint=_("A configuração cria o livro do estoque e diz quem registra as entradas e quem consulta.") icon="tables"|concept_icon %}
-<p><a class="btn btn-secondary" href="{% url 'med_inventory:setup' organization_id %}">{% translate "Configurar o estoque" %}</a></p>
+{% if can_set_up %}{% url 'med_inventory:setup' organization_id as setup_url %}{% include "skeleton/web/components/empty-state.html" with message=_("O estoque ainda não está configurado") hint=_("Ou você não o consulta. A configuração diz quem registra as entradas e quem consulta.") icon="tables"|concept_icon action_url=setup_url action_label=_("Configurar estoque") %}
+{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Você não consulta o estoque, ou ele ainda não foi configurado") hint=_("Peça a quem administra a clínica para configurar o estoque ou dar o acesso a você.") icon="tables"|concept_icon %}{% endif %}
 {% endblock %}
