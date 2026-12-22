@@ -16,7 +16,7 @@ Os indicadores não podem ler modelo de outra app nem guardar dado pessoal. Os e
 - **Granularidade.** O fato é por consulta, e o indicador é agregado no pedido, pelo período e pelas agendas que o ator lê. Não há tabela por dia: o volume de uma clínica cabe numa agregação indexada por organização, agenda e início.
 - **Reprocessamento.** Os fatos contam da configuração em diante. O gestor importa o histórico de até 92 dias por vez, pelo `appointments` da agenda como ele; o fato importado não tem a hora da marcação nem o motivo, e um evento posterior o completa.
 - **Retenção.** O fato não tem dado pessoal e fica enquanto houver o quadro; nada é excluído.
-- **Convênios pelos eventos dele (#28).** A app é opcional, então não entra nas dependências nem é importada: um consumidor aceita os eventos `med_insurance.guide_issued`, `guide_reconciled` e `guide_cancelled`, que levam a situação da guia (faturado, pago, glosado), e grava um fato por guia (`InsuranceFact`). É o único dinheiro guardado aqui, porque o Financeiro não conhece a glosa. Só o vê quem lê algum caixa, como os outros valores.
+- **Convênios pelos eventos dele (#28).** A app é opcional, então não entra nas dependências nem é importada: um consumidor aceita os eventos `med_insurance.guide_issued` e `guide_reconciled`, que levam a situação da guia (faturado, pago, glosado), e grava um fato por guia (`InsuranceFact`). É o único dinheiro guardado aqui, porque o Financeiro não conhece a glosa. Só o vê quem lê algum caixa, como os outros valores.
 
 ## Consequences
 

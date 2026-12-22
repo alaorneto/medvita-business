@@ -10,7 +10,7 @@ Os indicadores de gestão da clínica (#24), no grupo **Gestão** do trilho: a a
 
 - `InsightsBoard`: contêiner, um por organização, criado no assistente de configuração (passo "Indicadores", ordem 70): a administração da clínica cuida dele (metas e importação) e o financeiro o consulta, por padrão.
 - `AppointmentFact`: uma consulta como os eventos a contaram: a consulta, a agenda e o tipo pelo `sysid`, o modo, a modalidade, a situação, o início e o fim, a hora da marcação (do evento de marcação), a hora, o motivo e a origem do cancelamento, a fonte (eventos ou histórico) e a última revisão aplicada. Nunca o paciente.
-- `InsuranceFact`: uma guia de convênio como os eventos a contaram: a guia e a operadora pelo `sysid`, o nome da operadora, o dia da consulta, o faturado, o pago e o glosado em centavos, se foi cancelada e a última revisão aplicada. Nunca o paciente, a carteirinha, o procedimento nem o número da guia.
+- `InsuranceFact`: uma guia de convênio como os eventos a contaram: a guia e a operadora pelo `sysid`, o nome da operadora, o dia da consulta, o faturado, o pago e o glosado em centavos e a última revisão aplicada. Nunca o paciente, a carteirinha, o procedimento nem o número da guia.
 - `Goal`: a meta de um profissional num mês, em receita recebida (centavos) ou consultas realizadas.
 
 **Agenda (#26).** Por agenda e no total, pelos dias locais do início das consultas:
@@ -26,7 +26,7 @@ Os indicadores de gestão da clínica (#24), no grupo **Gestão** do trilho: a a
 
 **Convênios (#28).** Com o Convênios ativo na organização, e para quem lê algum caixa do Financeiro, as guias das consultas do período por operadora e no total:
 
-- **Faturado**, **pago** e **glosado** são a situação da guia no último evento: um recurso aceito sai do glosado. A guia cancelada não conta.
+- **Faturado**, **pago** e **glosado** são a situação da guia no último evento: um recurso aceito sai do glosado.
 - **Taxa de glosa** = glosado ÷ faturado. **Sem resposta** = o que a operadora ainda não pagou nem glosou.
 - As guias contam a partir da configuração dos indicadores. O filtro de agenda e de profissional não vale aqui: o evento não os leva.
 - Sem o Convênios ativo, o painel some; os fatos ficam e voltam com ele.

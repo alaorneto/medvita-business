@@ -30,7 +30,7 @@ EVENTS = (
     "modality_changed",
 )
 INSURANCE_PREFIX = "med_insurance.guide_"
-INSURANCE_EVENTS = tuple(f"{INSURANCE_PREFIX}{suffix}" for suffix in ("issued", "reconciled", "cancelled"))
+INSURANCE_EVENTS = tuple(f"{INSURANCE_PREFIX}{suffix}" for suffix in ("issued", "reconciled"))
 STATUSES = ("scheduled", "confirmed", "arrived", "in_progress", "completed", "no_show", "cancelled")
 
 
@@ -114,7 +114,7 @@ def on_guide_event(envelope: Any) -> None:
     board = _board()
     data = dict(envelope.data)
     operator = _uuid(data.get("operator"))
-    billed, paid, denied = (_centavos(data.get(name)) for name in ("billed", "paid", "denied"))
+    billed, paid, denied = (_centavos(data.get(name)) for name in ("amount", "received_amount", "glossed_amount"))
     try:
         performed_on = date.fromisoformat(str(data.get("performed_on")))
     except ValueError:
@@ -131,7 +131,6 @@ def on_guide_event(envelope: Any) -> None:
     fact.operator_name = str(data.get("operator_name", ""))[:120]
     fact.performed_on = performed_on
     fact.billed, fact.paid, fact.denied = billed, paid, denied
-    fact.is_cancelled = envelope.event_type == f"{INSURANCE_PREFIX}cancelled"
     fact.last_revision = max(revision, fact.last_revision)
     fact.save()
 

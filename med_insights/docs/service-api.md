@@ -30,7 +30,7 @@ A autorização de cada método está na docstring dele.
 ## Pontos de extensão usados
 
 - **Medvita Core:** os eventos `med_scheduling.appointment_booked`, `_rescheduled`, `_confirmed`, `_arrived`, `_arrival_undone`, `_started`, `_completed`, `_no_show`, `_cancelled` e `_modality_changed`; `SchedulingService.schedules`, `professionals`, `professional`, `day_plan` e `appointments`; `FinanceService.receipts_report` e `receivables`; `clinic_timezone`, `clinic_today`, `setup_flow` e `register_setup_step("med_insights.board", order 70)`.
-- **Convênios (opcional):** os eventos `med_insurance.guide_issued`, `guide_reconciled` e `guide_cancelled`.
+- **Convênios (opcional):** os eventos `med_insurance.guide_issued` e `guide_reconciled`.
 - **Núcleo:** `register_consumer`, `ApplicationService.is_enabled`, `AccessService` e `OrganizationService`.
 
 A app não publica eventos nem oferece registries.

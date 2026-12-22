@@ -86,7 +86,6 @@ class InsuranceFact(OrganizationRecord):
     billed = models.PositiveBigIntegerField()
     paid = models.PositiveBigIntegerField(default=0)
     denied = models.PositiveBigIntegerField(default=0)
-    is_cancelled = models.BooleanField(default=False)
     last_revision = models.PositiveIntegerField(default=0)
     immutable_fields = ("board_id", "guide_id")
 

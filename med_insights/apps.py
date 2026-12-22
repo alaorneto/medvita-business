@@ -72,7 +72,6 @@ class MedInsightsConfig(AppConfig):
                     "billed",
                     "paid",
                     "denied",
-                    "is_cancelled",
                 ),
                 write_fields=(),
                 access_parent="board",

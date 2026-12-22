@@ -645,8 +645,8 @@ class InsightsService(ServiceAPI):
     def insurance(self, *, actor: Any, start: date, end: date) -> InsuranceReport | None:
         """Billed against denied per health plan operator, over the guides of the visits of the period.
 
-        From what the events of the Convênios app told of each guide since this app was set up; a
-        cancelled guide is out. ``None`` while the Convênios app is not active in the organization.
+        From what the events of the Convênios app told of each guide since this app was set up.
+        ``None`` while the Convênios app is not active in the organization.
         Autorização: leitura do quadro e de algum caixa do Financeiro, como os outros valores em dinheiro.
         Erros: NotFound sem quadro ou para quem não lê caixa nenhum; InvalidInput para período
         invertido ou acima de 366 dias.
@@ -663,7 +663,7 @@ class InsightsService(ServiceAPI):
             return None
         found = list(
             _queryset(InsuranceFact, actor)
-            .filter(board=board, is_cancelled=False, performed_on__gte=start, performed_on__lte=end)
+            .filter(board=board, performed_on__gte=start, performed_on__lte=end)
             .order_by("performed_on", "last_revision", "sysid")
             .values("operator_id", "operator_name", "billed", "paid", "denied")
         )
