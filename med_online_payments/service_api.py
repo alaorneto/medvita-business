@@ -34,7 +34,7 @@ from skeleton.service_api import (
 
 from .dunning import LINK_MESSAGES
 from .models import DunningNotice, PaymentAccount, PaymentLink, Prepayment, TerminalCharge
-from .reconciliation import BankLineInfo, LedgerAccountChoice, StatementInfo, Suggestion
+from .reconciliation import BankLineInfo, BankPeriod, LedgerAccountChoice, PeriodLine, StatementInfo, Suggestion
 
 APP_LABEL = "med_online_payments"
 ACCOUNT_TABLE = "med_online_payments.paymentaccount"
@@ -44,11 +44,13 @@ LIVE = (PaymentLink.Status.PENDING, PaymentLink.Status.OPEN)
 __all__ = [
     "AccountInfo",
     "BankLineInfo",
+    "BankPeriod",
     "ConnectionInfo",
     "DunningInfo",
     "LedgerAccountChoice",
     "LinkInfo",
     "OnlinePaymentsService",
+    "PeriodLine",
     "PortalPrepayment",
     "StatementInfo",
     "Suggestion",
@@ -698,6 +700,33 @@ class OnlinePaymentsService(ServiceAPI):
         from . import reconciliation
 
         return reconciliation.imported_until(actor, _account(actor), ledger_account_id=ledger_account_id)
+
+    @service_method(read_only=True, since="0.6.0")
+    def bank_period(self, *, actor: Any, start: date, end: date) -> tuple[BankPeriod, ...]:
+        """The bank lines of the days ``start`` to ``end`` by ledger account: how many, and how many without a pair (#231).
+
+        Only the accounts with a line in the period, the clinic's bank first; empty for who does not read
+        the ledger.
+        Autorização: leitura da conta de pagamento online e do livro.
+        Erros: NotFound para conta ilegível; InvalidInput para período invertido ou de mais de um ano.
+        Efeitos: nenhum.
+        """
+        from . import reconciliation
+
+        return reconciliation.period_accounts(actor, _account(actor), start=start, end=end)
+
+    @service_method(read_only=True, since="0.6.0")
+    def bank_period_lines(self, *, actor: Any, start: date, end: date) -> tuple[PeriodLine, ...]:
+        """The bank lines of the days ``start`` to ``end`` with the ledger entry of each pair, for the accountant (#231).
+
+        Without the bank's text, which may name who paid.
+        Autorização: leitura da conta de pagamento online e do livro.
+        Erros: NotFound para conta ilegível; InvalidInput para período inválido ou com mais de 5.000 lançamentos.
+        Efeitos: nenhum.
+        """
+        from . import reconciliation
+
+        return reconciliation.period_lines(actor, _account(actor), start=start, end=end)
 
     @service_method(read_only=True, since="0.4.0")
     def open_bank_lines(self, *, actor: Any, ledger_account_id: UUID) -> tuple[BankLineInfo, ...]:

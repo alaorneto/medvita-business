@@ -41,6 +41,7 @@ BOOK_TABLE = "med_health_receipt.healthreceiptbook"
 RECEIPT_TABLE = "med_health_receipt.healthreceipt"
 REVIEW_LIMIT = 200
 PAGE_SIZE = 25
+PERIOD_MAX_DAYS = 366
 
 __all__ = [
     "BatchFile",
@@ -51,6 +52,7 @@ __all__ = [
     "MonthSummary",
     "MonthlyReport",
     "PendingReceipts",
+    "PeriodReceipts",
     "ProfessionalMonth",
     "ReceiptInfo",
     "ReceiptPage",
@@ -201,6 +203,22 @@ class MonthSummary:
     to_issue: int
     to_cancel: int
     total: int
+
+
+@dataclass(frozen=True, slots=True)
+class PeriodReceipts:
+    """How many receipts a period has, for who closes the month (#231): counts only, never an amount or a person.
+
+    By the day of the payment; ``receipts`` leaves out the discarded and cancelled ones, ``to_issue`` waits
+    for the number of the official app and ``to_cancel`` for its cancellation; ``to_review`` are the payments
+    registered in the period that nobody turned into a receipt yet. ``professionals`` have receipts in it.
+    """
+
+    receipts: int
+    to_issue: int
+    to_cancel: int
+    to_review: int
+    professionals: tuple[UUID, ...]
 
 
 def receipt_info(row: HealthReceipt) -> ReceiptInfo:
@@ -1015,3 +1033,43 @@ class HealthReceiptService(ServiceAPI):
             for name in ("receipts", "issued", "to_issue", "to_cancel", "total")
         )
         return MonthSummary(year, month, lines, *sums)
+
+    @service_method(read_only=True, since="0.6.0")
+    def period_receipts(self, *, actor: Any, start: date, end: date) -> PeriodReceipts:
+        """How many receipts of the payments of the days ``start`` to ``end`` there are, and how many still wait (#231).
+
+        Autorização: a de ``receipts``.
+        Erros: NotFound sem livro legível; InvalidInput para período invertido ou de mais de um ano.
+        Efeitos: nenhum.
+        """
+        from datetime import timedelta
+
+        from django.db.models import Count, Q
+
+        from skeleton.access.policies import authorized_queryset
+
+        if type(start) is not date or type(end) is not date or not 0 <= (end - start).days <= PERIOD_MAX_DAYS:
+            raise InvalidInput({"start": [gettext("Informe um período válido, de até um ano.")]})
+        first, last = _day_start(actor, start), _day_start(actor, end + timedelta(days=1))
+        status = HealthReceipt.Status
+        waiting = (status.IN_REVIEW, status.PENDING, status.SENT, status.REJECTED)
+        found = list(
+            _visible(actor)
+            .filter(paid_at__gte=first, paid_at__lt=last)
+            .order_by()
+            .values("professional_id")
+            .annotate(
+                receipts=Count("pk", filter=~Q(status__in=(status.DISCARDED, status.CANCELLED))),
+                to_issue=Count("pk", filter=Q(status__in=waiting)),
+                to_cancel=Count("pk", filter=Q(status=status.CANCEL_PENDING)),
+            )
+            .order_by("professional_id")
+        )
+        notices = authorized_queryset(PaymentNotice, user=actor, action="read").filter(
+            book=_book(actor), status=PaymentNotice.Status.NEW, created_at__gte=first, created_at__lt=last
+        )
+        return PeriodReceipts(
+            *(sum(row[name] for row in found) for name in ("receipts", "to_issue", "to_cancel")),
+            notices.count(),
+            tuple(row["professional_id"] for row in found if row["receipts"]),
+        )

@@ -183,6 +183,10 @@ class MonthLine:
     payer_name: str
 
 
+# A cell a spreadsheet would run as a formula: the payer's name comes from the registration.
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+
 def month_csv(lines: list[MonthLine]) -> str:
     """The month's totals for the accountant: one line per NFS-e and the totals, ``;`` separated."""
     buffer = io.StringIO()
@@ -199,7 +203,7 @@ def month_csv(lines: list[MonthLine]) -> str:
                 line.status,
                 f"{line.amount // 100},{line.amount % 100:02d}",
                 line.payer_document,
-                line.payer_name,
+                "'" + line.payer_name if line.payer_name.startswith(FORMULA_START) else line.payer_name,
             )
         )
         if line.status == "cancelada":
