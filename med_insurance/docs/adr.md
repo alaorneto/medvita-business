@@ -292,7 +292,8 @@ A operadora deposita, de uma vez, o que liberou nos demonstrativos. A conta de c
 - **Pelo Financeiro, como a pessoa:**
   - Cada valor é um `register_payment` da conta da guia, com `issue_receipt=False`: o recibo do caixa é do paciente, e quem paga é a operadora.
   - É preciso o caixa padrão aberto (`no_open_session`), como em qualquer recebimento.
-  - A chave é por demonstrativo e guia, e um registro `GuideReceipt` por demonstrativo e guia (restrição do banco) impede o segundo pagamento, mesmo de outra pessoa.
+  - A chave é por demonstrativo e guia, e um registro `GuideReceipt` vivo por demonstrativo e guia (restrição do banco) impede o segundo pagamento, mesmo de outra pessoa.
+  - O recebimento estornado no Financeiro não conta: a guia pode ser recebida de novo do mesmo demonstrativo (o depósito digitado errado). A chave do pagamento leva quantos recebimentos a guia já teve nesse demonstrativo, para não devolver o estornado.
 - **Tudo ou nada:**
   - Os valores são conferidos contra o saldo de cada conta antes de qualquer pagamento, e a recusa diz o número da guia.
   - Tudo roda numa transação com o demonstrativo travado.

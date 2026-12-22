@@ -11,11 +11,10 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
-from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.http import require_POST
 
-from applications.med_patients.service_api import PatientService, clinic_page
+from applications.med_patients.service_api import PatientService, clinic_page, clinic_today
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 
 from . import forms, services
@@ -932,7 +931,7 @@ def reconciliation(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         book = service.book(actor=request.user)
     except NotFound:
         return _empty(request, organization_id)
-    today = timezone.localdate()
+    today = clinic_today(actor=request.user)
     initial = {"start": today.replace(day=1), "end": today}
     form = forms.ReconciliationForm(
         request.GET or None, initial=initial, operators=service.operators(actor=request.user)

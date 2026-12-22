@@ -464,9 +464,10 @@ class Gloss(OrganizationRecord):
 class GuideReceipt(OrganizationRecord):
     """What the operator deposited for a guide of a statement, registered in the Finance as a payment (#110).
 
-    One per statement and guide (database constraint): confirming the statement again registers
-    nothing more. The payment is the Finance's; when it is reversed there (``payment_reversed``),
-    the receipt gets ``reversed_at`` and the guide's ``received_amount`` drops by its amount.
+    One live receipt per statement and guide (database constraint): confirming the statement again
+    registers nothing more. The payment is the Finance's; when it is reversed there
+    (``payment_reversed``), the receipt gets ``reversed_at``, the guide's ``received_amount`` drops by
+    its amount, and the guide can be received again from the same statement (a deposit typed wrong).
     """
 
     guide = models.ForeignKey(Guide, on_delete=models.PROTECT, related_name="+")
@@ -483,7 +484,7 @@ class GuideReceipt(OrganizationRecord):
         constraints = OrganizationRecord.Meta.constraints + [
             models.UniqueConstraint(
                 fields=("organization", "statement_guide"),
-                condition=Q(deleted_at__isnull=True),
+                condition=Q(deleted_at__isnull=True, reversed_at__isnull=True),
                 name="med_insurance_one_receipt_per_statement_guide",
             ),
             models.CheckConstraint(condition=Q(amount__gt=0), name="med_insurance_receipt_amount"),

@@ -2012,9 +2012,9 @@ class InsuranceService(ServiceAPI):
             )
         )
         done = set(
-            GuideReceipt.objects.filter(organization_id=row.organization_id, statement=row).values_list(
-                "statement_guide_id", flat=True
-            )
+            GuideReceipt.objects.filter(
+                organization_id=row.organization_id, statement=row, reversed_at__isnull=True
+            ).values_list("statement_guide_id", flat=True)
         )
         charges = {
             item.sysid: item
@@ -2047,7 +2047,8 @@ class InsuranceService(ServiceAPI):
 
         ``amounts`` is ``(guide_id, centavos)`` for guides of the statement; 0 skips a guide. Each one
         goes to the Finance as the actor (``register_payment``, no receipt to the patient), once per
-        statement and guide: confirming again registers nothing more. All or nothing: an amount above
+        statement and guide: confirming again registers nothing more, unless the earlier receipt was
+        reversed in the Finance (a deposit typed wrong is received again). All or nothing: an amount above
         the balance of the guide's charge refuses the whole confirmation, naming the guide.
         Autorização: alteração no livro; alteração no caixa da conta.
         Erros: NotFound; Forbidden; InvalidInput (``amounts``: guia fora do demonstrativo, valor
@@ -2072,9 +2073,9 @@ class InsuranceService(ServiceAPI):
             ).select_related("guide")
         }
         done = set(
-            GuideReceipt.objects.filter(organization_id=row.organization_id, statement=row).values_list(
-                "statement_guide_id", flat=True
-            )
+            GuideReceipt.objects.filter(
+                organization_id=row.organization_id, statement=row, reversed_at__isnull=True
+            ).values_list("statement_guide_id", flat=True)
         )
         finance = FinanceService()
         wanted: list[tuple[StatementGuide, int]] = []
@@ -2102,13 +2103,15 @@ class InsuranceService(ServiceAPI):
         total = 0
         for link, amount in wanted:
             charge = charges[link.guide.charge_id]
+            # A receipt reversed in the Finance frees the guide: the next one is another payment.
+            earlier = GuideReceipt.objects.filter(organization_id=row.organization_id, statement_guide=link).count()
             payment = finance.register_payment(
                 actor=actor,
                 charge_id=charge.sysid,
                 method=method,
                 amount=amount,
                 expected_revision=charge.revision,
-                idempotency_key=f"insurance-receipt-{link.pk}",
+                idempotency_key=f"insurance-receipt-{link.pk}-{earlier}",
                 issue_receipt=False,
             )
             GuideReceipt(

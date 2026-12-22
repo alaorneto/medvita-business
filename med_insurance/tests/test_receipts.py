@@ -117,6 +117,36 @@ def test_a_reversal_in_the_finance_is_followed_by_the_guide(scenario):
     assert by_number(scenario)["00000001"].received_amount == 0
 
 
+def test_a_deposit_typed_wrong_is_reversed_and_received_again(scenario):
+    _, made = imported(scenario)
+    scenario.open_desk()
+    guides = by_number(scenario)
+    first = guides["00000001"]
+    scenario.receive(made.sysid, amounts=[(first.sysid, 1_500)])  # R$ 15,00 typed for R$ 150,00
+    with scenario.as_finance() as actor:
+        (payment,) = FinanceService().payments(actor=actor, charge_id=first.charge_id)
+        FinanceService().reverse_payment(
+            actor=actor, payment_id=payment.sysid, reason="Valor digitado errado", expected_revision=payment.revision
+        )
+    run_pending_jobs()
+    assert by_number(scenario)["00000001"].received_amount == 0
+    with scenario.as_finance() as actor:
+        lines = {
+            line.guide.number: line for line in InsuranceService().receipt_lines(actor=actor, statement_id=made.sysid)
+        }
+    assert (lines["00000001"].done, lines["00000001"].proposed) == (False, 15_000)
+    again = scenario.receive(made.sysid, amounts=[(first.sysid, 15_000)])
+    assert (again.registered, again.amount) == (1, 15_000)
+    assert by_number(scenario)["00000001"].received_amount == 15_000
+    with scenario.as_finance() as actor:
+        payments = FinanceService().payments(actor=actor, charge_id=first.charge_id)
+    assert sorted((item.status, item.amount) for item in payments) == [("registered", 15_000), ("reversed", 1_500)]
+    # A repeated confirmation still registers nothing.
+    repeated = scenario.receive(made.sysid, amounts=[(first.sysid, 15_000)])
+    assert (repeated.registered, repeated.repeated) == (0, 1)
+    assert by_number(scenario)["00000001"].received_amount == 15_000
+
+
 def test_the_report_adds_up_the_guides(scenario):
     operator, made = imported(scenario)
     before = report(scenario)

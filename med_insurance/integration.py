@@ -146,8 +146,6 @@ def keeps_patient(*, patient_id: UUID) -> str | None:
 
 def patient_data(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...]:
     """Section of the data subject's report: each guide (number, operator, situation) and eligibility check the actor reads."""
-    from django.utils import timezone
-
     from skeleton.service_api import NotFound
 
     from .models import EligibilityCheck, Guide, InsuranceBook, Operator
@@ -167,12 +165,17 @@ def patient_data(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...]
         )
         for row in rows[:100]
     )
+    from zoneinfo import ZoneInfo
+
+    from applications.med_patients.service_api import clinic_timezone
+
+    zone = ZoneInfo(clinic_timezone(actor=actor).name)
     states = dict(EligibilityCheck.Status.choices)
     checks = _queryset(EligibilityCheck, actor).filter(book=book, patient_id=patient_id).order_by("created_at", "sysid")
     return guides + tuple(
         (
             gettext("Consulta de elegibilidade de %(day)s")
-            % {"day": timezone.localtime(row.created_at).strftime("%d/%m/%Y")},
+            % {"day": row.created_at.astimezone(zone).strftime("%d/%m/%Y")},
             " · ".join(
                 part for part in (str(states[row.status]), row.card_number, names.get(row.operator_id, "")) if part
             ),
