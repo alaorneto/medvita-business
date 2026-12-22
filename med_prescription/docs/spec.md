@@ -99,7 +99,7 @@ A busca é sem acento nem caixa e aceita parte de palavra. A página mostra a ve
 
 **Renovação pelo portal (#131).**
 
-1. No portal do paciente, o painel "Renovação de receita" da página inicial e a página `/portal/<org>/apps/med_prescription/renovar/` listam as receitas comuns emitidas no último ano para os pacientes da pessoa (no máximo 20), com os medicamentos e a resposta do último pedido. A receita de controle especial nunca aparece.
+1. No portal do paciente, o cartão "Renovar receita" da página inicial, só para quem tem o que renovar, leva à página `/portal/<org>/apps/med_prescription/renovar/`, que lista as receitas comuns emitidas no último ano para os pacientes da pessoa (no máximo 20), com os medicamentos e a resposta do último pedido. A receita de controle especial nunca aparece.
 2. A pessoa pede a renovação, com uma mensagem opcional ao médico. O pedido vai ao autor da receita, que recebe o aviso "Pedido de renovação de receita" na caixa de entrada, sem paciente nem medicamento. Pedir de novo com um pedido pendente não cria outro.
 3. Em **Atendimento › Renovações de receita**, o autor vê os pedidos pendentes das receitas que emitiu, com o paciente, os medicamentos e a mensagem.
 4. **Aprovar e abrir a receita** cria o rascunho no mesmo prontuário, com os itens da receita de origem. O médico confere, revisa e emite pelo fluxo normal. **Recusar** pede o motivo, que a pessoa lê no portal; depois dela, a pessoa pode pedir de novo.

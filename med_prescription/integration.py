@@ -70,12 +70,19 @@ def document_panel(*, actor: Any, document_id: Any, request: Any = None) -> dict
     return {"prescription": info, "sharing": info.sharing, "channel_label": channel, "can_share": pad.writable}
 
 
-def portal_panel(*, request: Any, actor: Any, organization_id: Any) -> dict[str, Any] | None:
-    """Panel "Renovação de receita" of the portal's home (#131): only when there is a prescription to renew."""
+def portal_link(*, request: Any, actor: Any, organization_id: Any) -> Any:
+    """The card "Renovar receita" of the portal's home (#131, #227): only when there is a prescription to renew."""
+    from skeleton.system.slots import Highlight
+
     from .service_api import PrescriptionService
 
-    rows = PrescriptionService().portal_renewables(actor=actor)
-    return {"renewables": rows[:3], "more": len(rows) > 3} if rows else None
+    if not PrescriptionService().portal_renewables(actor=actor):
+        return None
+    return Highlight(
+        label=gettext("Renovar receita"),
+        value=gettext("Peça ao médico sem marcar consulta"),
+        href_name="med_prescription_portal:renewals",
+    )
 
 
 RENEWAL_NOTICE = "med_prescription.renewal_requested"
@@ -156,12 +163,12 @@ def contributions() -> tuple[Any, ...]:
             template="med_prescription/_chart_panel.html",
         ),
         SlotContribution(
-            slot="med_portal.home_panels",
+            slot="med_portal.home_links",
             name="med_prescription.renewals",
             owner_app=APP_LABEL,
             label=gettext_lazy("Renovação de receita"),
-            context=portal_panel,
-            template="med_prescription/portal_panel.html",
+            context=portal_link,
+            icon="documents",
             order=30,
         ),
         SlotContribution(

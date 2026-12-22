@@ -124,7 +124,10 @@ class LinkInfo:
 
 @dataclass(frozen=True, slots=True)
 class PortalPrepayment:
-    """What the portal shows of a prepayment (#49): the time, the amount, the deadline and the provider's page."""
+    """What the portal shows of a prepayment (#49): the time, the amount, the deadline and the provider's page.
+
+    ``url`` is empty while the provider's page is being made (#227).
+    """
 
     sysid: UUID
     patient_id: UUID
@@ -133,6 +136,7 @@ class PortalPrepayment:
     amount: int
     deadline: datetime
     url: str
+    appointment_id: UUID | None = None
 
 
 def account_info(row: PaymentAccount, *, writable: bool) -> AccountInfo:
@@ -396,7 +400,8 @@ class OnlinePaymentsService(ServiceAPI):
     def portal_prepayments(self, *, actor: Any) -> tuple[PortalPrepayment, ...]:
         """In the portal (#49): the appointments of the person's patients waiting for the prepayment, with the page.
 
-        Only the ones whose link is open before the deadline; the soonest deadline first.
+        Only the ones whose link is open, or still being made (``url`` empty, #227), before the deadline;
+        the soonest deadline first.
         Autorização: só no portal, pelo vínculo do paciente com o escopo ``act`` (agir por ele).
         Erros: Forbidden fora do portal; NotFound sem acesso externo ativo.
         Efeitos: nenhum.
@@ -412,7 +417,7 @@ class OnlinePaymentsService(ServiceAPI):
                 patient_id__in=patients,
                 status=Prepayment.Status.WAITING,
                 deadline__gt=timezone.now(),
-                link__status=PaymentLink.Status.OPEN,
+                link__status__in=(PaymentLink.Status.PENDING, PaymentLink.Status.OPEN),
             )
             .order_by("deadline", "sysid")[:20]
         )
@@ -424,7 +429,8 @@ class OnlinePaymentsService(ServiceAPI):
                 as_utc(row.starts_at),
                 row.link.amount,
                 as_utc(row.deadline),
-                row.link.url,
+                row.link.url if row.link.status == PaymentLink.Status.OPEN else "",
+                row.appointment_id,
             )
             for row in rows
         )
