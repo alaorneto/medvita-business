@@ -14,7 +14,7 @@ Em divergência, vale o do núcleo; depois, o do Medvita Core. Este arquivo guar
 1. `README.md` e este arquivo.
 2. `docs/architecture.md` e `docs/roadmap.md`, que diz a fase e a ordem dos epics.
 3. Os `AGENTS.md` acima e o `docs/extension-points.md` do Medvita Core, que diz por onde uma app se pluga.
-4. `docs/development.md` (ambiente, testes e o que o CI roda), `docs/extension-points.md` (o checklist de toda app nova e o que cada app vai oferecer) `docs/compliance.md` (base legal e retenção de cada app) e `docs/releasing.md` (como os pacotes são publicados).
+4. `docs/development.md` (ambiente, testes e o que o CI roda), `docs/extension-points.md` (o checklist de toda app nova e o que cada app vai oferecer), `docs/compliance.md` (base legal e retenção de cada app) e `docs/releasing.md` (como os pacotes são publicados).
 5. O `AGENTS.md` e a `docs/spec.md` da app em que vai trabalhar, quando ela existir. A app de referência `tests/apps/med_business_example/` é o modelo mínimo.
 
 ## Fronteiras do repositório
