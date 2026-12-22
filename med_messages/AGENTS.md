@@ -6,7 +6,7 @@ Regras do repositório: [`../AGENTS.md`](../AGENTS.md), e por ele as do núcleo 
 
 Mensagens aos pacientes sobre o próprio atendimento (lembrete, confirmação, cancelamento, lista de espera, pesquisa e retorno), pelo canal e pelo consentimento de contato do cadastro do Medvita Core; e campanhas a segmentos prontos, pelo consentimento de marketing próprio.
 
-**Não faz:** canal próprio, finalidade de consentimento além da de marketing, cópia de telefone ou e-mail, segmento por dado clínico e anexo de mídia nas conversas (a imagem, o áudio ou o documento que o paciente manda fica registrado só pelo tipo, #125).
+**Não faz:** canal próprio, finalidade de consentimento além da de marketing, cópia de telefone ou e-mail, segmento por dado clínico, envio de mídia ao paciente e leitura do conteúdo do arquivo que ele manda (transcrição, OCR).
 
 A caixa de conversas (#125–#127) recebe o que o paciente escreve no WhatsApp da clínica, deixa a recepção responder dentro da janela de 24 horas da Meta e tem um assistente que marca e remarca pela agenda.
 
@@ -21,7 +21,7 @@ A caixa de conversas (#125–#127) recebe o que o paciente escreve no WhatsApp d
 
 1. Toda mensagem é decidida por `PatientService.contact_for` com `med_patients.contact` (na campanha, com `med_messages.marketing`, nunca a de contato); sem `allowed`, ela fica "Não enviada" e nada sai.
 2. O envio chama `recheck` logo antes do provedor: a revogação vale para a fila.
-3. Telefone, e-mail, nome e texto nunca são gravados na app nem vão para evento, log, erro, URL ou nome de arquivo; o motivo é um código. A única exceção é a caixa de conversas: o número e o nome do perfil de quem escreve e o texto trocado ficam na conversa, como campos pessoais, e o texto é apagado depois de dois anos (`med_messages.conversation_retention`).
+3. Telefone, e-mail, nome e texto nunca são gravados na app nem vão para evento, log, erro, URL ou nome de arquivo; o motivo é um código. A única exceção é a caixa de conversas: o número e o nome do perfil de quem escreve e o texto trocado ficam na conversa, como campos pessoais, e o texto é apagado depois de dois anos (`med_messages.conversation_retention`). O arquivo que o paciente manda (#211) fica só como anexo da mensagem no `FileService` do núcleo, com nome gerado, e sai com o texto.
 4. `queue` e `recheck` são só do sistema.
 5. Um modelo só tem os marcadores `{data}`, `{hora}`, `{local}`, `{profissional}`, `{telefone}` e `{link}` (o de campanha, só `{descadastro}`); o tipo de atendimento nunca sai numa mensagem.
 6. Na hora do envio, a consulta e o contato são lidos de novo: remarcada, cancelada, regra desligada ou sem consentimento, nada sai.

@@ -294,7 +294,7 @@ def inbox_done(*, actor: Any) -> bool:
 
 
 def register_inbox() -> None:
-    """The patients' conversations (#120): the send of the answers, the retention and the vocabulary."""
+    """The patients' conversations (#120): the send of the answers, the media, the retention and the vocabulary."""
     from datetime import timedelta
 
     from django.utils.translation import gettext_lazy
@@ -309,6 +309,16 @@ def register_inbox() -> None:
         JobType(
             code=inbox.SEND_JOB,
             handler=inbox.send_job,
+            payload_schema={"message_id": "uuid"},
+            run_as="system",
+            owner_app=APP_LABEL,
+            queue="default",
+        )
+    )
+    register_job_type(
+        JobType(
+            code=inbox.MEDIA_JOB,
+            handler=inbox.media_job,
             payload_schema={"message_id": "uuid"},
             run_as="system",
             owner_app=APP_LABEL,
@@ -333,10 +343,23 @@ def register_inbox() -> None:
             "failed": (gettext_lazy("Falhou"), "danger"),
         },
     )
+    register_status(
+        MEDIA_DOMAIN,
+        {
+            "pending": (gettext_lazy("Chegando"), "neutral"),
+            "stored": (gettext_lazy("Guardado"), "success"),
+            "too_large": (gettext_lazy("Grande demais"), "warning"),
+            "unsupported": (gettext_lazy("Tipo não guardado"), "warning"),
+            "quota_exceeded": (gettext_lazy("Sem espaço"), "danger"),
+            "failed": (gettext_lazy("Não baixado"), "danger"),
+            "removed": (gettext_lazy("Apagado"), "neutral"),
+        },
+    )
 
 
 CONVERSATION_DOMAIN = "med_messages.conversation"
 ANSWER_DOMAIN = "med_messages.conversation_answer"
+MEDIA_DOMAIN = "med_messages.conversation_media"
 
 
 def register_all() -> None:

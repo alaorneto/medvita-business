@@ -27,7 +27,7 @@
       "med_messages"
     ],
     "leaves": [
-      "0009_record_infrastructure"
+      "0011_record_infrastructure"
     ]
   },
   "name": "Mensagens",
@@ -158,7 +158,8 @@
       }
     ],
     "outbound_hosts": [
-      "graph.facebook.com"
+      "graph.facebook.com",
+      "lookaside.fbsbx.com"
     ],
     "public_links": [
       {
