@@ -1,0 +1,2 @@
+/* The printed receipt leaves out how to call the clinic: the receipt itself says who issued it. */
+@media print { .portal-contact { display: none; } }

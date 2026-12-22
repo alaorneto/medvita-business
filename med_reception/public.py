@@ -134,7 +134,7 @@ def kiosk(visit: PublicLinkVisit) -> HttpResponse | PublicLinkPage:
             KIOSK, {"refused": True, "last": visit.failures_left <= 1, "back_after": KIOSK_ANSWER}, status=401
         )
     _record_arrival(notice, CheckIn.Via.KIOSK)
-    return PublicLinkPage(KIOSK, {"arrived": True, "label": panel_label(notice), "back_after": KIOSK_ANSWER})
+    return PublicLinkPage(KIOSK, {"arrived": True, **_call(notice), "back_after": KIOSK_ANSWER})
 
 
 def _step(number: int, *, cpf: str = "", incomplete: bool = False) -> dict[str, Any]:
@@ -156,25 +156,30 @@ def desk_qr(visit: PublicLinkVisit) -> HttpResponse | PublicLinkPage:
     if _device(visit, Device.Kind.DESK_QR) is None:
         return HttpResponse(status=404)
     if visit.method != "POST":
-        return PublicLinkPage(DESK_QR, {})
+        return PublicLinkPage(DESK_QR, {"clinics": clinics_of(None)})
     notice = _arrival(visit.form.get("cpf", ""), visit.form.get("birth_date", ""))
     if notice is None:
-        return PublicLinkPage(DESK_QR, {"refused": True, "last": visit.failures_left <= 1}, status=401)
+        return PublicLinkPage(
+            DESK_QR, {"refused": True, "last": visit.failures_left <= 1, "clinics": clinics_of(None)}, status=401
+        )
     _record_arrival(notice, CheckIn.Via.DESK_QR)
-    return PublicLinkPage(DESK_QR, {"arrived": True, "label": panel_label(notice), **_contact(notice)})
+    return PublicLinkPage(DESK_QR, {"arrived": True, **_call(notice), "clinics": clinics_of(notice)})
 
 
-def _contact(notice: Any) -> dict[str, str]:
-    """The clinic as the foot of a page shows it: the name, the address and the phone, from the agenda."""
-    phone = notice.clinic_phone or ""
-    digits = re.sub(r"\D", "", phone)
-    place = "/".join(part for part in (notice.clinic_city, notice.clinic_state) if part)
-    return {
-        "clinic": notice.clinic_name,
-        "clinic_address": ", ".join(part for part in (notice.clinic_address, place) if part),
-        "clinic_phone": phone if digits else "",
-        "clinic_phone_url": f"tel:{'+' if phone.strip().startswith('+') else ''}{digits}" if digits else "",
-    }
+def clinics_of(notice: Any) -> tuple[Any, ...]:
+    """The clinic at the foot of the page: the practice of the appointment when there are several, or all of them."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    found = SchedulingService().clinic_contacts(actor=None)
+    if notice is None or len(found) < 2:
+        return found
+    wanted = tuple(" ".join(text.split()) for text in (notice.clinic_name, notice.clinic_address, notice.clinic_phone))
+    return tuple(item for item in found if (item.name, item.address, item.phone) == wanted)[:1] or found
+
+
+def _call(notice: Any) -> dict[str, Any]:
+    """How the panel will call the person: the number of the arrival in an arrival-order session, or the initials."""
+    return {"arrival_number": notice.arrival_number, "label": panel_label(notice)}
 
 
 def _local_time(notice: Any) -> str:
@@ -213,16 +218,14 @@ def check_in(visit: PublicLinkVisit) -> HttpResponse | PublicLinkPage:
     today = notice.starts_at.astimezone(zone).date() == timezone.now().astimezone(zone).date()
     already = notice.status == "arrived"
     context: dict[str, Any] = {
-        **_contact(notice),
+        "clinics": clinics_of(notice),
         "time": _local_time(notice),
         "day": notice.starts_at.astimezone(zone).date(),
         "today": today,
         "can_tell": today and notice.status in OPEN,
     }
     if visit.method != "POST":
-        return PublicLinkPage(
-            CHECK_IN, {**context, "arrived": already, "label": panel_label(notice) if already else ""}
-        )
+        return PublicLinkPage(CHECK_IN, {**context, "arrived": already, **(_call(notice) if already else {})})
     try:
         answered = SchedulingService().check_in_by_patient(
             actor=None, appointment_id=row.appointment_id, patient_id=row.patient_id
@@ -233,6 +236,4 @@ def check_in(visit: PublicLinkVisit) -> HttpResponse | PublicLinkPage:
     noted = _record_arrival(answered, CheckIn.Via.LINK)
     # The hour only when it is the one of this answer: the reception may have registered the arrival before.
     told_at = noted.arrived_at.astimezone(zone).strftime("%H:%M") if noted and not already else ""
-    return PublicLinkPage(
-        CHECK_IN, {**context, "arrived": True, "label": panel_label(answered), "arrived_time": told_at}
-    )
+    return PublicLinkPage(CHECK_IN, {**context, "arrived": True, **_call(answered), "arrived_time": told_at})

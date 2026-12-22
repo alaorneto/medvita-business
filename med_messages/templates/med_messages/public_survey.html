@@ -11,4 +11,4 @@
 <textarea id="survey-comment" name="comment" rows="3" maxlength="1000" class="mt-1 w-full">{{ comment }}</textarea>
 <p class="mt-1 text-xs/5 text-body-subtle">{% translate "Não escreva diagnóstico nem dado de saúde. O comentário fica com a clínica." %}</p>
 <button type="submit" class="btn btn-primary mt-4 w-full">{% translate "Enviar resposta" %}</button></form>{% endif %}
-{% include "med_messages/_clinic_contact.html" %}{% endblock %}
+{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}{% endblock %}

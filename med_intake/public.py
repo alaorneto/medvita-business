@@ -20,7 +20,6 @@ the registration.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -65,15 +64,20 @@ def _notice(row: IntakeRequest) -> Any:
         return None
 
 
-def _contact(notice: Any) -> dict[str, str]:
-    """The clinic as the foot of the page shows it, from the agenda: its name and the phone, when there is one."""
-    phone = (notice.clinic_phone or "").strip()
-    digits = re.sub(r"\D", "", phone)
-    return {
-        "clinic": notice.clinic_name,
-        "clinic_phone": phone if digits else "",
-        "clinic_phone_url": f"tel:{'+' if phone.startswith('+') else ''}{digits}" if digits else "",
-    }
+def clinics_of(notice: Any) -> tuple[Any, ...]:
+    """The clinic at the foot of the page: the practice of the appointment when there are several, or all of them."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    found = SchedulingService().clinic_contacts(actor=None)
+    if notice is None or len(found) < 2:
+        return found
+    wanted = tuple(" ".join(text.split()) for text in (notice.clinic_name, notice.clinic_address, notice.clinic_phone))
+    return tuple(item for item in found if (item.name, item.address, item.phone) == wanted)[:1] or found
+
+
+def _contact(notice: Any) -> dict[str, Any]:
+    """The clinic as the page shows it, from the agenda: its name at the top and how to talk to it at the foot."""
+    return {"clinic": notice.clinic_name, "clinics": clinics_of(notice)}
 
 
 def _when(notice: Any) -> dict[str, str]:
@@ -267,10 +271,10 @@ def answer(visit: PublicLinkVisit) -> PublicLinkPage:
         rows = rows.select_for_update()
     row = rows.first()
     if row is None or row.status != IntakeRequest.Status.PENDING:
-        return _closed(GONE, 404)
+        return _closed(GONE, 404, {"clinics": clinics_of(None)})
     notice = _notice(row)
     if notice is None or notice.status not in requesting.SENDABLE:
-        return _closed(GONE, 404)
+        return _closed(GONE, 404, {"clinics": clinics_of(None)})
     base: dict[str, Any] = _contact(notice)
     if row.deadline <= timezone.now():
         return _closed(LATE, 410, {**base, "late": True})
@@ -283,7 +287,7 @@ def answer(visit: PublicLinkVisit) -> PublicLinkPage:
 
 
 def answer_in_portal(
-    row: IntakeRequest, *, when: dict[str, str], post: bool, form: Mapping[str, str]
+    row: IntakeRequest, *, when: dict[str, Any], post: bool, form: Mapping[str, str]
 ) -> PublicLinkPage:
     """The same steps in the patient portal (#47): the portal's link already identifies the patient.
 
@@ -296,7 +300,7 @@ def answer_in_portal(
     return _verified(form if post else {}, row, base)
 
 
-def portal_sent(row: IntakeRequest | None, *, when: dict[str, str], missing: str) -> PublicLinkPage:
+def portal_sent(row: IntakeRequest | None, *, when: dict[str, Any], missing: str) -> PublicLinkPage:
     """After sending in the portal: "Respostas enviadas", or the section with a required answer missing."""
     base: dict[str, Any] = {**when, "portal": True}
     if row is None or not missing:
