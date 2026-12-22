@@ -9,9 +9,9 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.31.0,<0.32.0",
-    "io.medvita.patients": ">=0.31.0,<0.32.0",
-    "io.medvita.records": ">=0.31.0,<0.32.0"
+    "io.medvita.finance": ">=0.31.1,<0.32.0",
+    "io.medvita.patients": ">=0.31.1,<0.32.0",
+    "io.medvita.records": ">=0.31.1,<0.32.0"
   },
   "description": "Estoque de materiais, medicamentos e vacinas por local e lote, com entrada que gera a conta a pagar, baixa pelo atendimento, alertas de mínimo e de validade e inventário periódico.",
   "files": [],
