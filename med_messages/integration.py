@@ -1,19 +1,14 @@
-"""How the Messages app plugs into Medvita Core: the setup step, the patient's tab and the data subject's report."""
+"""How the Messages app plugs into Medvita Core: the patient's tab, the data subject's report, the menu,
+the notice of a forwarded conversation and the slot beside a conversation."""
 
 from __future__ import annotations
 
 from typing import Any
 from uuid import UUID
 
-from django.utils.translation import gettext
+from django.utils.translation import gettext, gettext_lazy
 
 APP_LABEL = "med_messages"
-
-
-def setup_done(*, actor: Any) -> bool:
-    from .service_api import MessagesService
-
-    return MessagesService().is_set_up(actor=actor)
 
 
 def reads_history(*, actor: Any, patient_id: UUID) -> bool:
@@ -129,8 +124,6 @@ def contributions() -> tuple[Any, ...]:
 
 def register_reminders() -> None:
     """The reminders (#88): the schedule's events plan them, a job sends each one, the meters count them."""
-    from django.utils.translation import gettext_lazy
-
     from skeleton.events.registry import register_consumer
     from skeleton.jobs.registry import JobType, register_job_type
     from skeleton.service_api.billing import register_usage_meter
@@ -237,8 +230,6 @@ def register_returns() -> None:
 
 def register_campaigns() -> None:
     """The campaigns (#129): the app's own marketing consent purpose and the job that runs each campaign."""
-    from django.utils.translation import gettext_lazy
-
     from applications.med_patients.service_api import ConsentPurpose, register_consent_purpose
     from skeleton.jobs.registry import JobType, register_job_type
 
@@ -266,8 +257,104 @@ def register_campaigns() -> None:
     )
 
 
+FORWARD_NOTICE = "med_messages.conversation_forwarded"
+CONVERSATION_PANELS = "med_messages.conversation_panels"
+
+
+def _live_forward(user: Any, value: object) -> Any:
+    """The forward of a notice, while the person still has it and may still answer it."""
+    from skeleton.access.policies import authorized_queryset
+
+    from .models import ConversationForward
+
+    try:
+        pk = UUID(str(value))
+    except ValueError:
+        return None
+    rows = authorized_queryset(ConversationForward, user=user, action="read")
+    return rows.filter(pk=pk, owner_id=user.pk, ended_at__isnull=True).first()
+
+
+def forward_link(user: Any, row: Any) -> str | None:
+    """Where the notice leads: the conversation, or nowhere once it went back or to someone else."""
+    from django.core.exceptions import PermissionDenied
+    from django.urls import reverse
+
+    try:
+        forward = _live_forward(user, row.payload.get("forward"))
+    except PermissionDenied:
+        return None
+    if forward is None:
+        return None
+    return reverse("med_messages:conversation", args=(row.organization_id, forward.conversation_id))
+
+
+def forward_authorized(user: Any, notification: Any) -> bool:
+    """Re-checked at fan-out: the conversation is still with who the notice is for."""
+    from django.core.exceptions import PermissionDenied
+
+    try:
+        return _live_forward(user, notification.payload.get("forward")) is not None
+    except PermissionDenied:
+        return False
+
+
+def notify_forward(*, actor: Any, row: Any) -> None:
+    """Tell the professional of a conversation forwarded to them (#228): never the patient, the number or the note."""
+    from skeleton.service_api.notifications import NotificationService, Recipients
+
+    NotificationService().notify(
+        actor=actor,
+        type_code=FORWARD_NOTICE,
+        recipients=Recipients(users=(row.owner,)),
+        payload=(("forward", str(row.pk)),),
+        dedupe_key=f"{FORWARD_NOTICE}:{row.pk}",
+    )
+
+
+def register_forwards() -> None:
+    """The notice of a forwarded conversation and the slot beside a conversation (#228)."""
+    from skeleton.notifications.registry import NotificationType, register_notification_type
+    from skeleton.system.slots import Slot, declare_slot
+
+    register_notification_type(
+        NotificationType(
+            code=FORWARD_NOTICE,
+            label="Conversa encaminhada para você",  # A plain string: the core inbox returns it as is.
+            payload_fields=("forward",),
+            owner_app=APP_LABEL,
+            open_url=forward_link,
+            authorize=forward_authorized,
+            description=gettext_lazy("Quando alguém da clínica encaminha a você a conversa de um paciente."),
+            title=gettext_lazy("Conversa encaminhada para você"),
+            body=gettext_lazy("Um paciente espera sua resposta em Mensagens."),
+        )
+    )
+    declare_slot(
+        Slot(
+            name=CONVERSATION_PANELS,
+            owner_app=APP_LABEL,
+            kind="panel",
+            subject=("patient_id",),
+            label=gettext_lazy("Painéis da conversa"),
+            description=gettext_lazy(
+                "Painéis de outras apps ao lado da conversa com um paciente, como o plano alimentar vigente. Cada um "
+                "autoriza a leitura do paciente pelo próprio serviço."
+            ),
+            audience="member",
+            limit=4,
+        )
+    )
+
+
 def register_deliveries() -> None:
-    """The delivery of each message (#92): Meta's webhook, its verifier and the job that applies each call."""
+    """The delivery of each message (#92): Meta's webhook, its verifier and the job that applies each call.
+
+    And the check of the clinic's WhatsApp (#228): once a day, and when the settings ask for it.
+    """
+    from datetime import timedelta
+
+    from skeleton.jobs.periodic import register_periodic
     from skeleton.jobs.registry import JobType, register_job_type
     from skeleton.service_api.inbound_webhooks import register_inbound_webhook
 
@@ -284,20 +371,22 @@ def register_deliveries() -> None:
             queue="default",
         )
     )
+    register_job_type(
+        JobType(
+            code=deliveries.CHECK_JOB,
+            handler=deliveries.check_job,
+            run_as="system",
+            owner_app=APP_LABEL,
+            queue="default",
+        )
+    )
+    register_periodic(deliveries.CHECK_JOB, deliveries.CHECK_JOB, every=timedelta(days=1))
     register_inbound_webhook(f"{APP_LABEL}.{deliveries.WEBHOOK_CODE}", WebhookVerifier(), deliveries.STATUS_JOB)
-
-
-def inbox_done(*, actor: Any) -> bool:
-    from .service_api import InboxService
-
-    return InboxService().is_set_up(actor=actor)
 
 
 def register_inbox() -> None:
     """The patients' conversations (#120): the send of the answers, the media, the retention and the vocabulary."""
     from datetime import timedelta
-
-    from django.utils.translation import gettext_lazy
 
     from skeleton.jobs.periodic import register_periodic
     from skeleton.jobs.registry import JobType, register_job_type
@@ -363,12 +452,13 @@ MEDIA_DOMAIN = "med_messages.conversation_media"
 
 
 def register_all() -> None:
-    """Called in ``ready()``: the reminders, the notices of other apps (#184), the setup step, the data subject's
-    section and the patient's tab."""
-    from applications.med_patients.service_api import SetupStep, register_patient_data_provider, register_setup_step
+    """Called in ``ready()``: the reminders, the notices of other apps (#184), the data subject's section, the
+    patient's tab, the menu and the forwards. The clinic setup assistant has no step of this app (#228): the
+    messages are optional and turned on in Configurações › Mensagens e portal."""
+    from applications.med_patients.service_api import register_patient_data_provider
     from skeleton.system.slots import contribute
 
-    from . import notices
+    from . import menu, notices
 
     register_reminders()
     register_answers()
@@ -378,11 +468,9 @@ def register_all() -> None:
     register_returns()
     register_campaigns()
     register_inbox()
+    register_forwards()
+    menu.register_menu()
     notices.register()
     register_patient_data_provider("med_messages.messages", patient_data)
-    register_setup_step(SetupStep("med_messages.center", gettext("Mensagens"), "med_messages:setup", setup_done, 60))
-    register_setup_step(
-        SetupStep("med_messages.inbox", gettext("Conversas"), "med_messages:inbox_setup", inbox_done, 61)
-    )
     for contribution in contributions():
         contribute(contribution)
