@@ -68,9 +68,11 @@ def test_pages_use_only_the_services_and_no_inline_code():
 
 def test_the_administration_builds_and_publishes_a_form(ready):
     client = client_for(ready.a.admin)
-    page = client.get(url(ready, "settings"))
+    screen = client.get(url(ready, "settings"))
+    assert screen.status_code == 302 and screen["Location"] == url(ready, "settings_forms")
+    page = client.get(url(ready, "settings_forms"))
     assert page.status_code == 200
-    assert "Anamnese geral" in page.content.decode() and "Ligar tipo de consulta" in page.content.decode()
+    assert "Anamnese geral" in page.content.decode() and "Envio por tipo de consulta" in page.content.decode()
     page = client.get(url(ready, "form_new"))
     token = re.search(r'name="token" value="([0-9a-f-]{36})"', page.content.decode()).group(1)
     created = client.post(url(ready, "form_new"), {"name": "Retorno", "description": "", "token": token})
@@ -162,12 +164,29 @@ def test_an_appointment_type_is_linked_from_the_settings(ready):
     with ready.as_user(ready.a.admin) as admin:
         kind = SchedulingService().appointment_types(actor=admin)[0]
     form_id = form_of(ready, "Anamnese geral").form.sysid
+    html = client.get(url(ready, "settings_types")).content.decode()
+    assert url(ready, "type_link_add") in html and "Nenhum tipo de consulta recebe" in html
+    assert "Ligar tipo de consulta" in client.get(url(ready, "type_link_add")).content.decode()
     posted = client.post(
         url(ready, "type_link_add"), {"appointment_type": str(kind.sysid), "form": str(form_id), "days_before": "3"}
     )
     assert posted.status_code == 302
-    page = client.get(url(ready, "settings")).content.decode()
+    page = client.get(url(ready, "settings_types")).content.decode()
     assert "Consulta" in page and "Nenhum tipo de consulta recebe" not in page
+    # With every type linked, the page to link one goes back to the list.
+    assert client.get(url(ready, "type_link_add"))["Location"] == url(ready, "settings_types")
+
+
+def test_the_situation_of_each_form_says_what_is_not_published(ready):
+    client = client_for(ready.a.admin)
+    with ready.as_user(ready.a.admin) as admin:
+        IntakeService().create_form(actor=admin, name="Retorno", idempotency_key="return")
+        detail = next(row for row in IntakeService().forms(actor=admin) if row.name == "Anamnese geral")
+    html = client.get(url(ready, "settings_forms")).content.decode()
+    assert "Ativo" in html and "Não publicado" in html and "Mudanças não publicadas" not in html
+    with ready.as_user(ready.a.admin) as admin:
+        IntakeService().add_section(actor=admin, form_id=detail.sysid, title="Sono", expected_revision=detail.revision)
+    assert "Mudanças não publicadas" in client.get(url(ready, "settings_forms")).content.decode()
 
 
 def test_who_does_not_change_the_center_never_gets_the_pages(ready):
@@ -175,7 +194,9 @@ def test_who_does_not_change_the_center_never_gets_the_pages(ready):
     for user in (ready.a.reception, ready.a.finance, ready.b.admin):
         client = client_for(user)
         for address in (
-            url(ready, "settings"),
+            url(ready, "settings_forms"),
+            url(ready, "settings_types"),
+            url(ready, "type_link_add"),
             url(ready, "form", detail.form.sysid),
             url(ready, "version", detail.form.sysid, detail.versions[0].sysid),
         ):
@@ -189,9 +210,11 @@ def test_who_does_not_change_the_center_never_gets_the_pages(ready):
 def test_the_setup_step_creates_the_center(clinic):
     clinic.activate("med_intake")
     client = client_for(clinic.a.admin)
-    page = client.get(url(clinic, "settings"))
-    assert page.status_code == 200 and "Configurar a Pré-consulta" in page.content.decode()
-    assert client.get(url(clinic, "setup")).status_code == 200
+    page = client.get(url(clinic, "settings_forms"))
+    assert page.status_code == 200 and "Criar formulários" in page.content.decode()
+    step = client.get(url(clinic, "setup"))
+    assert step.status_code == 200 and "Não é preciso para começar a atender" in step.content.decode()
+    assert "Agora não" in step.content.decode()
     with clinic.as_user(clinic.a.admin) as admin:
         reception = str(clinic.a.groups["reception"])
         assert not IntakeService().is_set_up(actor=admin)

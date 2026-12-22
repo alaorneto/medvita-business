@@ -13,12 +13,14 @@ nothing, as it should. The patient's answers wait in the request's draft until t
 them: then they are sealed, the link's revocation is queued and ``med_intake.form_answered`` goes out with the
 request, the appointment and the patient's ids only.
 
-Before the birth date the page shows only the clinic's name; after it, the appointment's date and
-the form. It never shows the patient's name, a document or anything of the registration.
+Before the birth date the page shows only the clinic's name and how to talk to it; after it, the
+appointment's date and the form (#229). It never shows the patient's name, a document or anything of
+the registration.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -36,7 +38,9 @@ from .models import IntakeAnswer, IntakeRequest
 TEMPLATE = "med_intake/public_answer.html"
 EVENT = "med_intake.form_answered"
 GONE = gettext_lazy("Este link não pode ser usado. Fale com a clínica.")
-LATE = gettext_lazy("O prazo desta pré-consulta terminou com o início da consulta. Fale com a clínica.")
+LATE = gettext_lazy(
+    "A consulta já começou. Se faltou contar alguma coisa, diga durante o atendimento ou fale com a clínica."
+)
 BLOCKED = gettext_lazy(
     "A data de nascimento não conferiu cinco vezes e este link foi bloqueado. Fale com a clínica para receber um novo."
 )
@@ -59,6 +63,17 @@ def _notice(row: IntakeRequest) -> Any:
         return SchedulingService().appointment_notice(actor=None, appointment_id=row.appointment_id)
     except NotFound:
         return None
+
+
+def _contact(notice: Any) -> dict[str, str]:
+    """The clinic as the foot of the page shows it, from the agenda: its name and the phone, when there is one."""
+    phone = (notice.clinic_phone or "").strip()
+    digits = re.sub(r"\D", "", phone)
+    return {
+        "clinic": notice.clinic_name,
+        "clinic_phone": phone if digits else "",
+        "clinic_phone_url": f"tel:{'+' if phone.startswith('+') else ''}{digits}" if digits else "",
+    }
 
 
 def _when(notice: Any) -> dict[str, str]:
@@ -256,9 +271,9 @@ def answer(visit: PublicLinkVisit) -> PublicLinkPage:
     notice = _notice(row)
     if notice is None or notice.status not in requesting.SENDABLE:
         return _closed(GONE, 404)
-    base: dict[str, Any] = {"clinic": notice.clinic_name}
+    base: dict[str, Any] = _contact(notice)
     if row.deadline <= timezone.now():
-        return _closed(LATE, 410, base)
+        return _closed(LATE, 410, {**base, "late": True})
     if visit.method != "POST":
         return _page({**base, "step": "birth"})
     typed = visit.form.get("birth_date", "")
@@ -323,11 +338,17 @@ def _verified(form: Mapping[str, str], row: IntakeRequest, base: dict[str, Any])
     return _show(definition, first[0], draft, base)
 
 
-def _position(definition: dict[str, Any], section: dict[str, Any], answers: dict[str, Any]) -> tuple[int, int]:
-    visible = [item["key"] for item in answering.visible_sections(definition, answers)]
-    if section["key"] not in visible:
-        visible.append(section["key"])
-    return visible.index(section["key"]) + 1, len(visible) + 1  # The review is the last step.
+def _steps(definition: dict[str, Any], answers: dict[str, Any], section: dict[str, Any] | None) -> list[dict]:
+    """The parts of the form and the review, which is the last one; without ``section``, at the review."""
+    parts = [(item["key"], item["title"]) for item in answering.visible_sections(definition, answers)]
+    if section is not None and section["key"] not in [key for key, _ in parts]:
+        parts.append((section["key"], section["title"]))
+    parts.append(("", gettext("Revisão")))
+    current = [key for key, _ in parts].index(section["key"] if section is not None else "") + 1
+    return [
+        {"number": number, "label": title, "current": number == current, "done": number < current}
+        for number, (_, title) in enumerate(parts, start=1)
+    ]
 
 
 def _show(
@@ -342,7 +363,7 @@ def _show(
     status: int = 200,
 ) -> PublicLinkPage:
     earlier = _without(answers, section)
-    number, total = _position(definition, section, answers)
+    steps = _steps(definition, answers, section)
     context = {
         **base,
         "step": "section",
@@ -354,9 +375,8 @@ def _show(
             fields if fields is not None else _fields_of(definition, section, answers),
             errors or {},
         ),
-        "number": number,
-        "total": total,
-        "first": number == 1,
+        "steps": steps,
+        "first": steps[0]["current"],
         "error": message or (gettext("Confira as respostas marcadas abaixo.") if errors else ""),
     }
     return _page(context, status=status)
@@ -403,8 +423,14 @@ def _section_post(
 
 
 def _review(definition: dict[str, Any], answers: dict[str, Any], base: dict[str, Any]) -> PublicLinkPage:
-    total = len(answering.visible_sections(definition, answers)) + 1
-    return _page({**base, "step": "review", "summary": _summary(definition, answers), "number": total, "total": total})
+    return _page(
+        {
+            **base,
+            "step": "review",
+            "summary": _summary(definition, answers),
+            "steps": _steps(definition, answers, None),
+        }
+    )
 
 
 def _submit(

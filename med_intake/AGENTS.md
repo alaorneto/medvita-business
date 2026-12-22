@@ -34,5 +34,6 @@ Formulários de pré-consulta da clínica, respondidos pelo paciente antes da co
 
 ## Revisões e envio
 
+- Fora da aba Pré-consulta e do atendimento, nenhuma contribuição mostra resposta: o destaque do paciente da vez só diz quando ela chegou. A aba lê uma resposta por vez, e só ela entra na trilha.
 - A revisão de cadastro só expõe destinos `patient.*` e `coverage.*`. Leitura clínica exige prontuário legível e `record_read`. A resposta selada nunca recebe a decisão do revisor.
 - O consumidor de agenda apenas sinaliza o trabalho. O job com o ator da configuração revalida permissões antes de pedir o formulário. O job de sistema de envio recebe só o identificador do pedido.

@@ -1,6 +1,6 @@
 """Pages of the Pré-consulta app: every read and write goes through IntakeService and the other apps' services.
 
-Configurações › Pré-consulta is the administration's: the form builder, the published versions and
+Configurações › Prontuário › Pré-consulta is the administration's: the form builder, the published versions and
 the form of each appointment type. A page the actor does not change is a 404, as for a missing form.
 """
 
@@ -14,6 +14,8 @@ from django.contrib import messages
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
+from django.urls import NoReverseMatch, reverse
+from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
@@ -23,7 +25,7 @@ from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 
 from . import definition as spec
 from . import forms
-from .integration import SETUP_STEP
+from .integration import FORM_DOMAIN, ITEM_DOMAIN, SETUP_STEP
 from .service_api import IntakeService, QuestionInput
 
 READER_PROFILES = ("med_patients.reception", "med_patients.physician", "med_patients.health_professional")
@@ -221,15 +223,15 @@ def setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except Conflict as error:
                 form.add_error(None, _conflict(error))
             else:
-                messages.success(request, gettext("Pré-consulta configurada, com o formulário “Anamnese geral”."))
-                return redirect("med_patients:clinic_setup", organization_id)
+                messages.success(request, gettext("Formulários criados. Comece conferindo a “Anamnese geral”."))
+                return redirect("med_intake:settings_forms", organization_id)
     return render(request, "med_intake/setup.html", {**context, "form": form, "done": False}, status=status)
 
 
 # ------------------------------------------------------------------------------------ settings
 
 
-def _settings_context(request: HttpRequest, organization_id: UUID, **given: Any) -> dict[str, Any]:
+def _settings_context(request: HttpRequest, organization_id: UUID) -> dict[str, Any]:
     service = _service()
     try:
         center = service.center(actor=request.user)
@@ -259,7 +261,6 @@ def _settings_context(request: HttpRequest, organization_id: UUID, **given: Any)
             }
             for link in links
         ],
-        "link_form": given.get("link_form") or forms.TypeLinkForm(kinds=unlinked, forms_=usable),
         "can_link": bool(usable) and bool(unlinked),
     }
 
@@ -267,10 +268,42 @@ def _settings_context(request: HttpRequest, organization_id: UUID, **given: Any)
 @require_GET
 @clinic_page()
 def settings(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """Configurações › Pré-consulta: the forms and the form of each appointment type."""
+    """The screen of Configurações › Prontuário: it opens on the forms."""
+    return redirect("med_intake:settings_forms", organization_id)
+
+
+def _settings_page(request: HttpRequest, organization_id: UUID, view: str) -> HttpResponse:
+    """One of the two views of the tab, or how to turn the app on."""
     if not _service().is_set_up(actor=request.user):
         return render(request, "med_intake/settings.html", {"organization_id": organization_id, "not_set_up": True})
-    return render(request, "med_intake/settings.html", _settings_context(request, organization_id))
+    views = (
+        (gettext("Formulários"), "med_intake:settings_forms", "forms"),
+        (gettext("Envio por tipo de consulta"), "med_intake:settings_types", "types"),
+    )
+    segments = [
+        {"label": label, "url": reverse(name, args=(organization_id,)), "current": code == view}
+        for label, name, code in views
+    ]
+    context = _settings_context(request, organization_id)
+    return render(
+        request,
+        "med_intake/settings.html",
+        {**context, "view": view, "segments": segments, "form_domain": FORM_DOMAIN},
+    )
+
+
+@require_GET
+@clinic_page()
+def settings_forms(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The forms the patient answers before the appointment."""
+    return _settings_page(request, organization_id, "forms")
+
+
+@require_GET
+@clinic_page()
+def settings_types(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The form each appointment type receives, and how many days before."""
+    return _settings_page(request, organization_id, "types")
 
 
 @clinic_page()
@@ -309,7 +342,7 @@ def form_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         token=token,
         heading=gettext("Novo formulário"),
         submit=gettext("Criar formulário"),
-        back_url_name="med_intake:settings",
+        back_url_name="med_intake:settings_forms",
     )
 
 
@@ -588,13 +621,15 @@ def version(request: HttpRequest, organization_id: UUID, form_id: UUID, version_
 # ------------------------------------------------------------------------------------ appointment types
 
 
-@require_POST
 @clinic_page()
 def type_link_add(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """Give an appointment type a form, from the settings page."""
+    """Give an appointment type a form, on its own page."""
     context = _settings_context(request, organization_id)
-    form = forms.TypeLinkForm(request.POST, kinds=context["unlinked_kinds"], forms_=context["usable_forms"])
-    if form.is_valid():
+    if not context["can_link"]:
+        messages.info(request, gettext("Todos os tipos de consulta já têm formulário, ou falta publicar um."))
+        return redirect("med_intake:settings_types", organization_id)
+    form = forms.TypeLinkForm(request.POST or None, kinds=context["unlinked_kinds"], forms_=context["usable_forms"])
+    if request.method == "POST" and form.is_valid():
         values = form.cleaned_data
         try:
             with transaction.atomic():
@@ -613,9 +648,15 @@ def type_link_add(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             form.add_error("appointment_type" if error.code == "type_linked" else None, _conflict(error))
         else:
             messages.success(request, gettext("Tipo de consulta ligado ao formulário."))
-            return redirect("med_intake:settings", organization_id)
-    context = _settings_context(request, organization_id, link_form=form)
-    return render(request, "med_intake/settings.html", context, status=400)
+            return redirect("med_intake:settings_types", organization_id)
+    return _page(
+        request,
+        organization_id,
+        form,
+        heading=gettext("Ligar tipo de consulta"),
+        submit=gettext("Ligar tipo de consulta"),
+        back_url_name="med_intake:settings_types",
+    )
 
 
 @clinic_page()
@@ -652,7 +693,7 @@ def type_link(request: HttpRequest, organization_id: UUID, link_id: UUID) -> Htt
             form.add_error(None, _conflict(error))
         else:
             messages.success(request, gettext("Tipo de consulta salvo."))
-            return redirect("med_intake:settings", organization_id)
+            return redirect("med_intake:settings_types", organization_id)
     return _page(
         request,
         organization_id,
@@ -660,7 +701,7 @@ def type_link(request: HttpRequest, organization_id: UUID, link_id: UUID) -> Htt
         revision=link.revision,
         heading=item["kind"],
         submit=gettext("Salvar"),
-        back_url_name="med_intake:settings",
+        back_url_name="med_intake:settings_types",
     )
 
 
@@ -684,6 +725,10 @@ def send(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> H
         sendable = service.sendable_forms(actor=request.user)
     except (NotFound, Forbidden):
         raise Http404 from None
+    try:
+        patient_name = PatientService().summary(actor=request.user, patient_id=appointment.patient_id).display_name
+    except NotFound:
+        patient_name = ""
     asked = {row.form_id for row in requests}
     choices = [(str(row.sysid), row.name) for row in sendable if row.sysid not in asked]
     form = forms.SendForm(request.POST if request.POST.get("op") == "request" else None, choices=choices)
@@ -723,6 +768,7 @@ def send(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> H
         {
             "organization_id": organization_id,
             "appointment": appointment,
+            "patient_name": patient_name,
             "requests": requests,
             "form": form,
             "has_choices": bool(choices),
@@ -734,22 +780,30 @@ def send(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> H
     )
 
 
+def _with_today(rows: Any) -> list[dict[str, Any]]:
+    return [{"row": row, "today": timezone.localdate(row.appointment_at) == timezone.localdate()} for row in rows]
+
+
 @never_cache
 @require_GET
 @clinic_page()
 def pending(request, organization_id, patient_id=None):
+    """The registrations to review, the nearest appointment first."""
     try:
         rows = _service().pending(actor=request.user, patient_id=patient_id)
     except (Forbidden, NotFound):
         raise Http404 from None
     return render(
-        request, "med_intake/review.html", {"organization_id": organization_id, "pending": rows, "queue": True}
+        request,
+        "med_intake/review.html",
+        {"organization_id": organization_id, "pending": _with_today(rows), "one_patient": patient_id is not None},
     )
 
 
 @never_cache
 @clinic_page()
 def registration(request, organization_id, request_id):
+    """What the patient informed that differs from the registration: apply what is checked, or dismiss it."""
     try:
         if request.method == "POST":
             op = request.POST.get("op")
@@ -763,7 +817,10 @@ def registration(request, organization_id, request_id):
                 coverage_token=request.POST.get("coverage", ""),
                 selected=selected if op == "apply" else (),
             )
-            messages.success(request, gettext("Cadastro revisado."))
+            if op == "apply":
+                messages.success(request, gettext("Cadastro atualizado com o que foi marcado."))
+            else:
+                messages.success(request, gettext("Revisão dispensada. O cadastro ficou como estava."))
             return redirect("med_intake:pending", organization_id)
         review = _service().registration(actor=request.user, request_id=request_id)
     except (Forbidden, NotFound):
@@ -775,13 +832,55 @@ def registration(request, organization_id, request_id):
             )
         else:
             messages.error(request, _errors(exc) if isinstance(exc, InvalidInput) else _conflict(exc))
+        # What the person was reviewing opens again; a registration that cannot change goes back to the queue.
+        again = isinstance(exc, InvalidInput) or exc.code == "stale_revision"
+        if request.method == "POST" and again:
+            return redirect("med_intake:registration", organization_id, request_id)
         return redirect("med_intake:pending", organization_id)
-    return render(request, "med_intake/review.html", {"organization_id": organization_id, "review": review})
+    changed = [field for field in review.fields if field.changed]
+    return render(
+        request,
+        "med_intake/registration.html",
+        {
+            "organization_id": organization_id,
+            "review": review,
+            "changed": changed,
+            "same": len(review.fields) - len(changed),
+        },
+    )
+
+
+def _patient_tabs(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> list[dict[str, Any]]:
+    tabs = []
+    for tab in PatientService().page_tabs(actor=request.user, patient_id=patient_id):
+        try:
+            url = reverse(tab.url_name, args=(organization_id, patient_id))
+        except NoReverseMatch:
+            continue
+        tabs.append(
+            {"url": url, "current": tab.url_name == "med_intake:clinical", "icon": tab.icon, "label": tab.label}
+        )
+    return tabs
+
+
+def _asked_answer(request: HttpRequest) -> UUID | None:
+    """The answer the page was asked to show (``?answer=``, an id that names nobody), or the latest."""
+    value = request.GET.get("answer", "")
+    if not value:
+        return None
+    try:
+        return UUID(value)
+    except ValueError:
+        raise Http404 from None
 
 
 @never_cache
 @clinic_page()
 def clinical(request, organization_id, patient_id, chart_id=None, encounter_id=None):
+    """The tab "Pré-consulta" of the patient: one answer by section, what goes to the lists and to the encounter.
+
+    With ``encounter_id`` (the action of the draft) the answer goes to that encounter; the POST takes it there.
+    """
     try:
         if request.method == "POST" and encounter_id:
             _service().import_answer(
@@ -790,35 +889,66 @@ def clinical(request, organization_id, patient_id, chart_id=None, encounter_id=N
                 request_id=request.POST.get("answer"),
                 selected=tuple(request.POST.getlist("selected")),
             )
+            messages.success(request, gettext("Respostas levadas ao atendimento. Confira antes de assinar."))
             return redirect("med_records:encounter_edit", organization_id, encounter_id)
-        from django.urls import NoReverseMatch, reverse
-
-        patients = PatientService()
-        header = patients.header(actor=request.user, patient_id=patient_id)
-        tabs = []
-        for tab in patients.page_tabs(actor=request.user, patient_id=patient_id):
-            try:
-                url = reverse(tab.url_name, args=(organization_id, patient_id))
-            except NoReverseMatch:
-                continue
-            tabs.append(
-                {"url": url, "current": tab.url_name == "med_intake:clinical", "icon": tab.icon, "label": tab.label}
-            )
-        answers = _service().clinical_answers(actor=request.user, patient_id=patient_id, encounter_id=encounter_id)
+        header = PatientService().header(actor=request.user, patient_id=patient_id)
+        answers = _service().patient_answers(
+            actor=request.user, patient_id=patient_id, request_id=_asked_answer(request), encounter_id=encounter_id
+        )
     except (Forbidden, NotFound):
         raise Http404 from None
     except (InvalidInput, Conflict) as exc:
         messages.error(request, _errors(exc) if isinstance(exc, InvalidInput) else _conflict(exc))
         return redirect("med_intake:clinical", organization_id, patient_id)
+    actions = []
+    if answers.current is not None and answers.draft_id is None and answers.writable:
+        actions.append(
+            {
+                "label": gettext("Iniciar atendimento"),
+                "url": reverse("med_records:encounter_new", args=(organization_id, answers.chart_id)),
+                "icon": "encounter",
+            }
+        )
     return render(
         request,
-        "med_intake/review.html",
+        "med_intake/clinical.html",
         {
             "organization_id": organization_id,
             "answers": answers,
-            "encounter_id": encounter_id,
+            "answer": answers.current,
+            "item_domain": ITEM_DOMAIN,
+            "header_actions": actions,
             "patient": header,
             "patient_header": header,
-            "tabs": tabs,
+            "tabs": _patient_tabs(request, organization_id, patient_id),
         },
     )
+
+
+@never_cache
+@require_POST
+@clinic_page()
+def include(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    """ "Incluir": one informed allergy or medication into the lists of the chart."""
+    answer = request.POST.get("answer", "")
+    try:
+        with transaction.atomic():
+            _service().include_item(
+                actor=request.user, patient_id=patient_id, request_id=answer, key=request.POST.get("item", "")
+            )
+    except (Forbidden, NotFound):
+        raise Http404 from None
+    except (InvalidInput, Conflict) as exc:
+        messages.error(request, _errors(exc) if isinstance(exc, InvalidInput) else _conflict(exc))
+    else:
+        messages.success(request, gettext("Incluído na lista do prontuário."))
+    page = reverse("med_intake:clinical", args=(organization_id, patient_id))
+    return redirect(f"{page}?answer={UUID(str(answer))}" if _is_uuid(answer) else page)
+
+
+def _is_uuid(value: str) -> bool:
+    try:
+        UUID(value)
+    except ValueError:
+        return False
+    return True

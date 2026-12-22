@@ -1,6 +1,7 @@
-{% extends "skeleton/portal/base.html" %}{% load i18n %}
+{% extends "skeleton/portal/base.html" %}{% load i18n static %}
 {% block title %}{% translate "Pré-consulta" %} · {% firstof organization_brand.display_name site_name %}{% endblock %}
+{% block extrahead %}{{ block.super }}<link rel="stylesheet" href="{% static 'med_intake/med_intake.css' %}">{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Portal do paciente" %}</p><h1>{% translate "Pré-consulta" %}</h1>{% if date %}<p class="page-description">{% blocktranslate %}Consulta de {{ date }} às {{ time }}.{% endblocktranslate %}</p>{% endif %}</div></div>
+<div class="page-header"><div class="min-w-0"><h1>{% if step == "done" %}{% translate "Respostas enviadas. Obrigado." %}{% elif step == "review" %}{% translate "Confira antes de enviar" %}{% else %}{% translate "Pré-consulta" %}{% endif %}</h1>{% if date and step != "done" %}<p class="page-description">{% blocktranslate %}Consulta de {{ date }} às {{ time }}.{% endblocktranslate %} {% if step == "review" %}{% translate "Depois de enviadas, as respostas não mudam." %}{% else %}{% translate "Pode parar e continuar depois, até a hora da consulta." %}{% endif %}</p>{% endif %}</div></div>
 <div class="card max-w-2xl">{% include "med_intake/_answer_steps.html" %}</div>
 {% endblock %}
