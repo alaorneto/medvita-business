@@ -184,7 +184,8 @@ def settings_terms(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         rows = service.terms(actor=request.user)
     except NotFound:
         return render(request, "med_portal/settings_terms.html", {**context, "not_set_up": True})
-    context |= {"terms": rows, "can_add": portal.writable and bool(_free_purposes(request, rows))}
+    can_add = portal.writable and bool(_free_purposes(request, rows))
+    context |= {"terms": rows, "writable": portal.writable, "can_add": can_add}
     return render(request, "med_portal/settings_terms.html", context)
 
 

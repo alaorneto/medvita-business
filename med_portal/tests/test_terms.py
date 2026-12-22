@@ -148,6 +148,9 @@ def test_the_clinic_pages(ready):
     assert new.status_code == 302
     with ready.clinic.as_user(ready.side.admin) as actor:
         assert PortalService().terms(actor=actor)[0].version == 2
+    # The only purpose of the clinic has its term now: no button that leads nowhere, and why.
+    listing = admin.get(base).content.decode()
+    assert "Novo termo" not in listing and "todas já têm o seu" in listing
     # Who only reads the portal sees the terms and writes none; the other clinic sees neither.
     doctor = Client()
     doctor.force_login(ready.side.doctor)
