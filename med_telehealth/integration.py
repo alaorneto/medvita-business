@@ -191,24 +191,53 @@ def send_links() -> None:
 # --------------------------------------------------------------------------- the appointment's buttons
 
 
-def can_enter(*, actor: Any, appointment_id: UUID) -> bool:
-    """``visible`` of "Entrar na teleconsulta": the professional of the schedule, inside the room's window."""
+def _entry(actor: Any, appointment_id: UUID) -> str:
+    """ "enter" for the professional of the schedule inside the room's window, "room" for who reads it, or ""."""
+    from skeleton.service_api import Forbidden, NotFound
+    from skeleton.service_api.memo import request_memo
+
     from .service_api import TelehealthService
 
-    return TelehealthService().can_enter(actor=actor, appointment_id=appointment_id)
+    def read() -> str:
+        service = TelehealthService()
+        if service.can_enter(actor=actor, appointment_id=appointment_id):
+            return "enter"
+        try:
+            service.room(actor=actor, appointment_id=appointment_id)
+        except (NotFound, Forbidden):
+            return ""
+        return "room"
+
+    return str(request_memo("med_telehealth.entry", str(appointment_id), read))
+
+
+def can_enter(*, actor: Any, appointment_id: UUID) -> bool:
+    """``visible`` of "Entrar na teleconsulta": the professional of the schedule, inside the room's window."""
+    return _entry(actor, appointment_id) == "enter"
 
 
 def has_room(*, actor: Any, appointment_id: UUID) -> bool:
-    """``visible`` of "Sala da teleconsulta": who reads the room of the appointment."""
-    from skeleton.service_api import Forbidden, NotFound
+    """``visible`` of "Sala da teleconsulta": who reads the room, out of the time to enter it."""
+    return _entry(actor, appointment_id) == "room"
+
+
+def follows_rooms(*, actor: Any = None, **subject: Any) -> bool:
+    """``visible`` of the tab of the Agenda (#230): who reads the teleconsultations, and everyone before they are
+    set up, so that the page says what is missing instead of hiding it."""
+    from skeleton.service_api import NotFound
+    from skeleton.service_api.memo import request_memo
 
     from .service_api import TelehealthService
 
-    try:
-        TelehealthService().room(actor=actor, appointment_id=appointment_id)
-    except (NotFound, Forbidden):
-        return False
-    return True
+    def read() -> bool:
+        service = TelehealthService()
+        try:
+            service.telehealth(actor=actor)
+        except NotFound:
+            return not service.is_set_up(actor=actor)
+        return True
+
+    return bool(request_memo("med_telehealth.follows_rooms", "tab", read))
 
 
 def portal_tasks(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
@@ -266,14 +295,24 @@ def contributions() -> tuple[Any, ...]:
 
     return (
         SlotContribution(
+            slot="med_scheduling.tabs",
+            name="med_telehealth.rooms_tab",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Teleconsultas"),
+            order=10,
+            visible=follows_rooms,
+            url_name="med_telehealth:home",
+        ),
+        # The room's page opens the video in another window and goes on to the encounter (#230).
+        SlotContribution(
             slot="med_scheduling.appointment_actions",
             name="med_telehealth.enter",
             owner_app=APP_LABEL,
             label=gettext_lazy("Entrar na teleconsulta"),
             order=10,
             visible=can_enter,
-            url_name="med_telehealth:enter",
-            method="post",
+            url_name="med_telehealth:room",
+            method="get",
         ),
         SlotContribution(
             slot="med_scheduling.appointment_actions",
@@ -377,5 +416,12 @@ def register_all() -> None:
     )
     register_document_note(f"{APP_LABEL}.issued_remotely", document_note)
     register_setup_step(
-        SetupStep("med_telehealth.rooms", gettext("Telemedicina"), "med_telehealth:setup", setup_done, 64)
+        SetupStep(
+            "med_telehealth.rooms",
+            gettext("Telemedicina"),
+            "med_telehealth:setup",
+            setup_done,
+            64,
+            gettext_lazy("Consulta por vídeo, com o termo do paciente e o registro no prontuário"),
+        )
     )

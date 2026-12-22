@@ -1,0 +1,6 @@
+{% extends "med_patients/settings_base.html" %}{% load i18n %}{# #230: a page of Configuração › Prontuário: the settings menu on the side and the tabs of the area. #}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% if settings_current.eyebrow %}{{ settings_current.eyebrow }}{% else %}{% translate "Configuração" %} · {% translate "Prontuário" %}{% endif %}</p><h1>{% block heading %}{% endblock %}</h1>{% block description %}{% endblock %}</div></div>
+{% translate "Configuração da assinatura digital" as own_label %}{% include "med_patients/_settings_tabs.html" with own_tabs="med_signature/_settings_nav.html" %}
+{% block body %}{% endblock %}
+{% endblock %}

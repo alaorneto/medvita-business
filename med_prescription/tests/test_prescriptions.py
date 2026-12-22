@@ -15,6 +15,7 @@ from django.core.management import CommandError, call_command
 from django.test import Client
 from django.urls import reverse
 
+from applications.med_records.service_api import RecordsService
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 
 from .. import services
@@ -185,18 +186,115 @@ def test_only_who_reads_the_pad_and_the_chart_sees_it(ready):
 # ------------------------------------------------------------------------------------- pages
 
 
-def test_the_button_of_the_chart_panel_posts_with_the_token_of_the_page(ready):
-    """#246: the form is in a panel the core draws, and a browser's post needs the CSRF token there."""
+def test_the_new_prescription_is_kept_only_when_something_is_saved(ready):
+    """#230: "Nova receita" opens the page; the draft exists from the first save, once, with the token of the page."""
     organization = ready.side.organization.pk
     client = client_for(ready.side.doctor)
     client.handler.enforce_csrf_checks = True
     text = client.get(reverse("med_records:patient_section", args=(organization, ready.patient_id))).content.decode()
-    start = reverse("med_prescription:start", args=(organization, ready.chart_id))
-    form = text[text.index(f'action="{start}"') :].split("</form>")[0]
-    fields = dict(re.findall(r'name="([^"]+)" value="([^"]*)"', form))
-    assert client.post(start, fields).status_code == 302
+    new = reverse("med_prescription:new", args=(organization, ready.patient_id, ready.chart_id))
+    assert f'href="{new}"' in text and "Nenhuma receita neste prontuário." in text
+    page = client.get(new).content.decode()
+    service = PrescriptionService()
+    with ready.doctor() as doctor:
+        assert service.prescriptions(actor=doctor, chart_id=ready.chart_id) == ()
+    form = page[page.index('id="rx-form"') :].split("</form>")[0]
+    fields = dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', form))
+    fields |= {f"items-0-{key}": value for key, value in AMOXICILLIN.items()}
+    saved = client.post(new, {**fields, "kind": "common", "action": "save"})
+    assert saved.status_code == 302 and saved["Location"] != new
+    client.post(new, {**fields, "kind": "common", "action": "save"})  # The same page sent twice: one draft.
+    with ready.doctor() as doctor:
+        (header,) = service.prescriptions(actor=doctor, chart_id=ready.chart_id)
+    assert header.item_count == 1 and header.encounter_id is None
     del fields["csrfmiddlewaretoken"]
-    assert client.post(start, fields).status_code == 403
+    assert client.post(new, {**fields, "action": "save"}).status_code == 403
+
+
+def test_a_medicine_is_added_and_taken_out_without_saving_first(ready):
+    """#230: "Acrescentar medicamento" keeps what is typed and opens one more; "Retirar" takes out only its own."""
+    organization = ready.side.organization.pk
+    client = client_for(ready.side.doctor)
+    info = ready.start()
+    url = reverse("med_prescription:edit", args=(organization, info.header.sysid))
+    fields = {f"items-0-{key}": value for key, value in AMOXICILLIN.items()}
+    added = client.post(
+        url, {"expected_revision": info.revision, "item_count": 1, **fields, "action": "add_row"}
+    ).content.decode()
+    assert 'value="Amoxicilina"' in added and 'name="items-1-medication"' in added and "autofocus" in added
+    with ready.doctor() as doctor:
+        info = PrescriptionService().prescription(actor=doctor, prescription_id=info.header.sysid)
+    fields |= {f"items-1-{key}": value for key, value in CREAM.items()}
+    client.post(url, {"expected_revision": info.revision, "item_count": 2, **fields, "action": "save"})
+    with ready.doctor() as doctor:
+        info = PrescriptionService().prescription(actor=doctor, prescription_id=info.header.sysid)
+    client.post(url, {"expected_revision": info.revision, "item_count": 2, **fields, "action": "remove_row:0"})
+    with ready.doctor() as doctor:
+        info = PrescriptionService().prescription(actor=doctor, prescription_id=info.header.sysid)
+    assert [item.medication for item in info.items] == ["Creme de ureia 10%"]
+
+
+def encounter_of(ready, key: str = "e1"):
+    with ready.doctor() as doctor:
+        return RecordsService().start_encounter(actor=doctor, chart_id=ready.chart_id, idempotency_key=key).header
+
+
+def test_the_prescription_opens_inside_the_encounter_and_returns_to_it(ready):
+    """#230: the draft of the encounter, the review before signing and "Meus rascunhos" know the prescription."""
+    organization = ready.side.organization.pk
+    client = client_for(ready.side.doctor)
+    encounter = encounter_of(ready)
+    back = reverse("med_records:encounter_edit", args=(organization, encounter.sysid))
+    new = reverse(
+        "med_prescription:new_in_encounter", args=(organization, ready.patient_id, ready.chart_id, encounter.sysid)
+    )
+    assert f'href="{new}"' in client.get(back).content.decode()
+    page = client.get(new).content.decode()
+    assert f'href="{back}"' in page and "Voltar ao atendimento" in page
+    form = page[page.index('id="rx-form"') :].split("</form>")[0]
+    fields = dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', form))
+    fields |= {f"items-0-{key}": value for key, value in AMOXICILLIN.items()}
+    assert client.post(new, {**fields, "kind": "common", "action": "save"}).status_code == 302
+    with ready.doctor() as doctor:
+        (header,) = PrescriptionService().prescriptions(actor=doctor, chart_id=ready.chart_id)
+        (draft,) = PrescriptionService().own_drafts(actor=doctor)
+    assert header.encounter_id == encounter.sysid
+    assert (draft.sysid, draft.item_count, draft.patient_name) == (header.sysid, 1, "Paciente Receita")
+    edit = reverse("med_prescription:edit", args=(organization, header.sysid))
+    beside = client.get(back).content.decode()
+    assert f'href="{edit}"' in beside and "em rascunho" in beside
+    drafts = client.get(reverse("med_records:drafts", args=(organization,))).content.decode()
+    assert f'href="{edit}"' in drafts and "Receita com 1 medicamento" in drafts and "Amoxicilina" not in drafts
+
+
+def test_a_prescription_only_enters_an_encounter_of_its_own_chart(ready):
+    other_chart, _ = scenario.chart(ready.clinic, ready.side, "Outra Pessoa")
+    with ready.doctor() as doctor:
+        other = RecordsService().start_encounter(actor=doctor, chart_id=other_chart, idempotency_key="o1").header
+        with pytest.raises(InvalidInput):
+            PrescriptionService().start_prescription(
+                actor=doctor, chart_id=ready.chart_id, encounter_id=other.sysid, idempotency_key="x"
+            )
+    organization = ready.side.organization.pk
+    url = reverse(
+        "med_prescription:new_in_encounter", args=(organization, ready.patient_id, ready.chart_id, other.sysid)
+    )
+    assert client_for(ready.side.doctor).get(url).status_code == 404
+
+
+def test_the_drafts_are_only_the_authors_and_an_empty_one_does_not_show(ready):
+    clinic, service = ready.clinic, PrescriptionService()
+    ready.start("empty")
+    info = ready.fill(ready.start(), AMOXICILLIN)
+    with ready.doctor() as doctor:
+        assert [item.sysid for item in service.own_drafts(actor=doctor)] == [info.header.sysid]
+    colleague = clinic.add_member(ready.side, "caio-a@clinic.example.test", "physicians")
+    with clinic.as_user(colleague) as other:
+        assert service.own_drafts(actor=other) == ()
+    with clinic.as_user(ready.side.reception) as reception, pytest.raises(NotFound):
+        service.own_drafts(actor=reception)
+    with clinic.as_user(clinic.b.doctor, clinic.b.organization) as foreign, pytest.raises(NotFound):
+        service.own_drafts(actor=foreign)
 
 
 def test_the_chart_panel_and_the_pages_prescribe_and_review(ready):
@@ -209,7 +307,7 @@ def test_the_chart_panel_and_the_pages_prescribe_and_review(ready):
     assert started.status_code == 302
     edit_url = started["Location"]
     page = client.get(edit_url)
-    assert page.status_code == 200 and "Catálogo de medicamentos" in page.content.decode()
+    assert page.status_code == 200 and "Buscar no catálogo da Anvisa" in page.content.decode()
     with ready.doctor() as doctor:
         prescription_id = PrescriptionService().prescriptions(actor=doctor, chart_id=ready.chart_id)[0].sysid
         info = PrescriptionService().prescription(actor=doctor, prescription_id=prescription_id)
@@ -239,3 +337,6 @@ def test_the_reception_does_not_reach_the_pages(ready):
     client = client_for(ready.side.reception)
     assert client.get(reverse("med_prescription:edit", args=(organization, info.header.sysid))).status_code == 404
     assert client.post(reverse("med_prescription:start", args=(organization, ready.chart_id))).status_code == 404
+    new = reverse("med_prescription:new", args=(organization, ready.patient_id, ready.chart_id))
+    assert client.get(new).status_code == 404 and client.post(new, {"action": "save"}).status_code == 404
+    assert client.get(reverse("med_prescription:renewals", args=(organization,))).status_code == 404

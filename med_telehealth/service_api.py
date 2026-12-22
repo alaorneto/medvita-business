@@ -619,6 +619,21 @@ class TelehealthService(ServiceAPI):
             return False
         return _is_professional(actor, row)
 
+    @service_method(read_only=True, since="0.6.0")
+    def attends(self, *, actor: Any, appointment_id: UUID) -> bool:
+        """Whether the actor is the professional of the appointment's schedule, whatever the hour (#230).
+
+        Who attends enters the room, when it is open, and writes the encounter; everyone else only follows it.
+        Autorização: leitura da teleconsulta e da consulta.
+        Erros: nenhum: sem sala ou sem leitura, ``False``.
+        Efeitos: nenhum.
+        """
+        try:
+            row = _room(actor, appointment_id)
+        except (NotFound, Forbidden):
+            return False
+        return _is_professional(actor, row)
+
     @service_method(read_only=False, since="0.4.0")
     def enter(self, *, actor: Any, appointment_id: UUID) -> IssuedRoomLink:
         """The professional's entry into the room: a link of a few minutes that signs the credential and redirects.

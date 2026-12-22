@@ -27,7 +27,7 @@
       "med_prescription"
     ],
     "leaves": [
-      "0010_record_infrastructure"
+      "0012_record_infrastructure"
     ]
   },
   "name": "Prescrição",
@@ -64,15 +64,7 @@
     "default_enabled": false,
     "documentation_root": "docs",
     "model_ui": [],
-    "navigation": [
-      {
-        "action": "update",
-        "label": "Renovações de receita",
-        "subject": "Atendimento",
-        "table_key": "med_prescription.prescriptionpad",
-        "url_name": "med_prescription:renewals"
-      }
-    ],
+    "navigation": [],
     "portal_urls": "applications.med_prescription.portal_urls",
     "public_links": [
       {

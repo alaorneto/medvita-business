@@ -11,7 +11,8 @@
 | `pad(*, actor) -> PadInfo` | O receituário e se o ator prescreve |
 | `search_medications(*, actor, query, limit=20) -> tuple[MedicationOption, ...]` | Busca no catálogo da Anvisa por produto ou princípio ativo |
 | `catalog_version(*, actor) -> str` | O mês dos arquivos da Anvisa do catálogo carregado |
-| `start_prescription(*, actor, chart_id, idempotency_key) -> PrescriptionInfo` | Começa a receita do prontuário |
+| `start_prescription(*, actor, chart_id, encounter_id=None, idempotency_key) -> PrescriptionInfo` | Começa a receita do prontuário; `encounter_id` (0.6.0) a liga a um atendimento do mesmo prontuário; o de outro é `InvalidInput` |
+| `own_drafts(*, actor, limit=50) -> tuple[DraftInfo, ...]` | As receitas em rascunho do ator com algum medicamento, nos prontuários que ele lê, da mais recente à mais antiga (0.6.0, #230) |
 | `prescriptions(*, actor, chart_id) -> tuple[PrescriptionHeader, ...]` | As receitas emitidas do prontuário e os rascunhos do ator |
 | `prescription(*, actor, prescription_id) -> PrescriptionInfo` | Uma receita com os itens; a leitura vai para a trilha |
 | `update_prescription(*, actor, prescription_id, items, expected_revision, kind=None, justification=None) -> PrescriptionInfo` | Troca os itens do rascunho e, quando dados, o tipo escolhido (`common` ou `special`) e a justificativa do art. 60 da Portaria 344 |
@@ -27,6 +28,8 @@
 | `portal_renewables(*, actor) -> tuple[RenewableInfo, ...]` | No portal (`allow_external`, #131): as receitas comuns do último ano dos pacientes da pessoa, com a resposta do último pedido |
 | `request_renewal(*, actor, prescription_id, note="") -> RenewableInfo` | No portal (`allow_external`, #131): pede a renovação ao autor; um pedido pendente é devolvido como está |
 | `renewal_requests(*, actor) -> tuple[RenewalInfo, ...]` | Os pedidos pendentes das receitas do ator (#131) |
+| `renewal_request(*, actor, request_id) -> RenewalInfo` | Um pedido pendente das receitas do ator (0.6.0, #230) |
+| `pending_renewals(*, actor) -> int` | Quantos pedidos esperam o ator, para o Início (0.6.0, #230) |
 | `approve_renewal(*, actor, request_id, expected_revision) -> PrescriptionInfo` | Abre o rascunho com os itens da receita de origem; só o autor (#131) |
 | `refuse_renewal(*, actor, request_id, reason, expected_revision) -> RenewalInfo` | Recusa com o motivo que a pessoa lê no portal; só o autor (#131) |
 
@@ -39,7 +42,8 @@
 | `PadInfo` | `sysid`, `name`, `writable`, `revision` |
 | `MedicationOption` | `sysid`, `product`, `active_ingredient`, `category`, `therapeutic_class`, `forms`, `restriction`, `hospital_only` |
 | `PrescriptionItem` | `medication`, `product_ref`, `presentation`, `quantity`, `route`, `dosage` |
-| `PrescriptionHeader` | `sysid`, `chart_id`, `status`, `kind` (o escolhido no rascunho; o emitido depois), `author_id`, `item_count`, `document_id`, `issued_at`, `created_at` |
+| `PrescriptionHeader` | `sysid`, `chart_id`, `status`, `kind` (o escolhido no rascunho; o emitido depois), `author_id`, `item_count`, `document_id`, `issued_at`, `created_at`, `encounter_id` e `sent_at` (0.6.0, com padrão) |
+| `DraftInfo` | `sysid`, `chart_id`, `patient_id`, `patient_name`, `item_count`, `updated_at` (0.6.0): quantos medicamentos, nunca quais |
 | `PrescriptionInfo` | `header`, `patient_id`, `items`, `writable`, `revision`, `kind` (o tipo com que sai), `controls`, `justification`, `duplicates` (só no rascunho de quem o altera), `sharing` (só na receita emitida com link) |
 | `SharingInfo` | `active`, `expires_at`, `sent_at`, `channel` (`email`, ou vazio quando o link foi entregue na página) |
 | `FavoriteInfo` | `sysid`, `name`, `items`, `revision` (#134) |
@@ -49,7 +53,7 @@
 | `DuplicateAlert` | `number`, `medication_id`, `name`, `dose`, `route`, `frequency`: o item que cita um medicamento em uso do prontuário (#103), só informativo |
 | `PrescriptionReview` | `prescription`, `allergy_ids` |
 | `RenewableInfo` | `prescription_id`, `patient_id`, `patient_name`, `issued_at`, `medications`, `request_id`, `request_status`, `refusal` (#131) |
-| `RenewalInfo` | `sysid`, `source_id`, `chart_id`, `patient_id`, `patient_name`, `medications`, `note`, `status`, `created_at`, `renewal_id`, `revision` (#131) |
+| `RenewalInfo` | `sysid`, `source_id`, `chart_id`, `patient_id`, `patient_name`, `medications`, `note`, `status`, `created_at`, `renewal_id`, `revision` (#131), `source_issued_at` (0.6.0, com padrão) |
 
 ## Erros
 
@@ -59,7 +63,7 @@
 
 - **Registries de `med_records`:** `register_document_kind("med_prescription.prescription")`.
 - **Registries de `med_patients`:** `register_setup_step("med_prescription.pad", order 75)`.
-- **Encaixes:** `med_records.chart_overview` (`med_prescription.prescriptions`) e `med_records.document_panels` (`med_prescription.document`, #104).
+- **Encaixes:** `med_records.chart_overview` (`med_prescription.prescriptions`), `med_records.document_panels` (`med_prescription.document`, #104) e, desde a 0.6.0 (#230), `med_records.chart_actions` (`med_prescription.new`), `med_records.encounter_draft_panels` (`med_prescription.encounter`), `med_records.sign_review` (`med_prescription.sign_review`), `med_records.drafts` (`med_prescription.drafts`), `med_records.work_tabs` (`med_prescription.renewals_tab`), `med_records.template_tabs` (`med_prescription.favorites_tab`) e `med_patients.home_to_finish` (`med_prescription.home_renewals`).
 - **Serviços do Prontuário:** `chart`, `medications`, `allergies`, `draft_document`, `update_document`, `document`, `document_allergy_alerts`, `issue_document`, `document_pdfs`, `issue_document_pdf` e `record_read`.
 - **Pacientes:** `contact_for` com `med_patients.contact` e `clinic_timezone` (#104).
 - **Núcleo (#104):** `PublicLinkService` (`issue`, `attach_document`, `revoke`) e `register_public_link("med_prescription.download")`; `DocumentService().get` para achar o PDF derivado (assinado); `MailService().send`.
@@ -73,4 +77,4 @@ A app não oferece registries.
 
 - 0.1.0: primeira versão (epic #99).
 - 0.4.0: a renovação pelo portal do paciente (#131): `portal_renewables`, `request_renewal`, `renewal_requests`, `approve_renewal`, `refuse_renewal`, `RenewableInfo` e `RenewalInfo`, e o evento `med_prescription.renewal_requested`.
-- 0.6.0: o cartão "Renovar receita" na página inicial do portal (#227).
+- 0.6.0: o cartão "Renovar receita" na página inicial do portal (#227). Prescrever de dentro do atendimento (#230): `start_prescription(encounter_id=)`, `own_drafts` (`DraftInfo`), `renewal_request`, `pending_renewals`, e, com padrão, `encounter_id` e `sent_at` em `PrescriptionHeader` e `source_issued_at` em `RenewalInfo`. "Renovações de receita" sai do menu e vira aba do Prontuário.

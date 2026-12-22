@@ -5,7 +5,7 @@ from . import views
 app_name = "med_signature"
 urlpatterns = [
     path("setup/", views.setup, name="setup"),
-    # Configurações › Assinatura digital: the clinic's A1 (the administrator).
+    # Configuração › Prontuário › Assinatura digital: the clinic's A1 (the administrator).
     path("settings/", views.settings, name="settings"),
     path("settings/<uuid:certificate_id>/retire/", views.settings_retire, name="settings_retire"),
     # Assinatura digital, in the account menu: the professional's accounts at the PSC.
