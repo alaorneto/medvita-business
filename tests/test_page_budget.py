@@ -64,6 +64,7 @@ from applications.med_interop.tests import labs as interop_labs
 from applications.med_interop.tests import scenario as interop
 from applications.med_interop.tests import test_lab_results as interop_results
 from applications.med_inventory.tests import scenario as inventory
+from applications.med_messages.service_api import InboxService
 from applications.med_messages.tests import scenario as messages
 from applications.med_messages.tests import test_deliveries as deliveries
 from applications.med_messages.tests import test_inbox as inbox
@@ -116,7 +117,7 @@ MIN_ROUTES = {
     "med_intake": 11,
     "med_interop": 10,
     "med_inventory": 7,
-    "med_messages": 13,
+    "med_messages": 20,
     "med_nfse": 4,
     "med_online_payments": 3,
     "med_packages": 4,
@@ -341,6 +342,15 @@ def _messages(clinic, request) -> Prepared:
         deliveries.post(ready, inbox.received(inbox.text("wamid.in", inbox.WA_PATIENT, "Bom dia"))).status_code == 200
     )
     run_pending_jobs()
+    # And forwarded to the professional (#228), who reaches it from a list of their own.
+    (conversation,) = inbox.conversations(ready)
+    with clinic.as_user(clinic.a.reception) as actor:
+        InboxService().forward(
+            actor=actor,
+            conversation_id=conversation.sysid,
+            to_user_id=clinic.a.doctor.pk,
+            expected_revision=conversation.revision,
+        )
     return Prepared(
         (
             url(clinic, "med_messages:patient", patient.sysid),

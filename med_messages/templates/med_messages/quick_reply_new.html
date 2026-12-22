@@ -1,0 +1,6 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Nova resposta pronta" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'med_messages:inbox' organization_id %}">{% translate "Conversas" %}</a></li><li><a href="{% url 'med_messages:quick_replies' organization_id %}">{% translate "Respostas prontas" %}</a></li><li><span aria-current="page">{% translate "Nova resposta pronta" %}</span></li></ol></nav>
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Nova resposta pronta" %}</h1><p class="page-description">{% translate "Quem responde ajusta o texto antes de enviar." %}</p></div></div>
+<form method="post" class="card max-w-3xl">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}<div class="form-actions"><a class="btn btn-secondary" href="{% url 'med_messages:quick_replies' organization_id %}">{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Criar resposta" %}</button></div></form>
+{% endblock %}

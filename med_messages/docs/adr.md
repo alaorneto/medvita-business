@@ -239,3 +239,24 @@ A recepção precisa ler e responder o que o paciente escreve no WhatsApp da cl�
 - A mídia depende do Skeleton 0.40.0 (anexo e remoção por job de sistema, resposta de até 16 MiB, áudio e vídeo pelo conteúdo). Enviar mídia ao paciente e ler o conteúdo do arquivo (transcrição, OCR) ficam fora.
 - A recepção abre o arquivo fora da página (o navegador baixa ou mostra). Levar o arquivo para o cadastro do paciente fica para uma issue própria.
 - O assistente segue as regras da marcação online da agenda (antecedência, horizonte, tipos publicados); quem não as tem ligadas não oferece horários e passa a conversa à recepção.
+
+## 3. Mensagens por perfil e a resposta do paciente (#228)
+
+**Situação:** aceita, na 0.6.0.
+
+### Context
+
+A recepção responde e às vezes só o profissional sabe a resposta, e a caixa não podia ser aberta a ele inteira. O paciente que confirmava pelo link não conseguia mais mudar de ideia, porque o link aceitava uma resposta só.
+
+### Decision
+
+- **Encaminhar cria um registro do profissional.** `ConversationForward` herda de `SecuredRecord`, tem o profissional como dono e visibilidade privada. A leitura da conversa por ele vem desse registro vivo, e não de uma concessão na caixa, que abriria todas as conversas.
+- **O link de resposta vale até a consulta, com até 100 respostas.** O número é o teto do núcleo. O que protege a consulta não é o uso único e sim a hora que a página mostrou, conferida pela agenda em cada resposta.
+- **O nome do profissional aparece na página do link.** A mensagem já podia levá-lo (`{profissional}`). O tipo de atendimento e a especialidade continuam de fora.
+- **A semana de horários é uma cópia da do portal.** Uma app não importa módulo da outra (`skeleton.E019`), e a peça ainda não existe no Medvita Core. Um teste da raiz exige que as cópias fiquem iguais.
+- **O estado do token é conferido por um job.** O núcleo não diz a uma página se um segredo existe, e uma página não lê segredo.
+
+### Consequences
+
+- O link expira na hora original da consulta: remarcada para depois, a resposta seguinte sai pelo lembrete novo.
+- O arquivo que o paciente manda não abre para o profissional que recebeu a conversa, porque o anexo segue a leitura da caixa.

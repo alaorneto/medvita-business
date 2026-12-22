@@ -19,6 +19,8 @@ from .models import Message
 
 WEBHOOK_CODE = "whatsapp"
 STATUS_JOB = "med_messages.whatsapp_status"
+CHECK_JOB = "med_messages.check_whatsapp"
+TOKEN_STORED, TOKEN_MISSING = "stored", "missing"
 RANK = {status: position for position, status in enumerate(DELIVERY_STATUSES, start=1)}
 
 
@@ -93,3 +95,25 @@ def status_job(*, delivery_id: Any) -> None:
     if delivery.body_purged or center is None:
         return
     handle_whatsapp(delivery.json(), phone_number_id=center.whatsapp_phone_number_id)
+
+
+def check_job() -> str:
+    """The job ``med_messages.check_whatsapp`` (#228): whether the clinic's token is stored, and only that.
+
+    A page never reads a secret, so the settings show what this job last found. Nothing is asked of
+    Meta: a token it refuses still counts as stored, and the send says why it failed.
+    """
+    from skeleton.service_api.app_secrets import AppSecretService
+
+    from .backends.whatsapp import TOKEN_SECRET_NAME
+    from .models import MessageCenter
+
+    center = MessageCenter.objects.order_by("created_at").first()
+    if center is None:
+        return ""
+    secret = AppSecretService().get(actor=None, name=TOKEN_SECRET_NAME)
+    state = TOKEN_MISSING if secret is None else TOKEN_STORED
+    if center.whatsapp_token_state != state:
+        center.whatsapp_token_state = state
+        center.save(update_fields={"whatsapp_token_state"})
+    return state

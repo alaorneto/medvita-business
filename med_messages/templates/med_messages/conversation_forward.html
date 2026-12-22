@@ -1,0 +1,12 @@
+{% extends "skeleton/web/base.html" %}{% load i18n med_patients_labels %}{% block title %}{% translate "Encaminhar a conversa" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url list_url organization_id %}">{% translate "Conversas" %}</a></li><li><a href="{% url 'med_messages:conversation' organization_id item.sysid %}">{{ name|patient_phone }}</a></li><li><span aria-current="page">{% translate "Encaminhar" %}</span></li></ol></nav>
+<div class="page-header"><div class="min-w-0"><h1>{% blocktranslate with name=name|patient_phone %}Encaminhar a conversa de {{ name }}{% endblocktranslate %}</h1>{% if last %}<p class="page-description">{% blocktranslate %}Última mensagem: {{ last }}{% endblocktranslate %}</p>{% endif %}</div></div>
+{% if options %}<form method="post" class="card max-w-3xl">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{{ form.expected_revision }}
+<h2 class="section-heading mb-3">{% translate "Quem vai responder" %}</h2>
+<fieldset class="form-field mb-5"><legend class="mb-2">{% translate "Para quem" %}</legend><div class="choice-cards">{% for option in options %}<label class="choice-card"><input type="radio" name="to" value="{{ option.value }}" required{% if option.checked %} checked{% endif %}><span class="choice-card-body"><span class="choice-card-title">{{ option.label }}</span>{% if option.hint %}<span class="choice-card-text">{{ option.hint }}</span>{% endif %}</span></label>{% endfor %}</div>{{ form.to.errors }}</fieldset>
+{% include "skeleton/web/components/form-field.html" with field=form.note %}
+<p class="text-sm/6 text-body">{% translate "Quem recebe é avisado e passa a ver só esta conversa. A resposta sai pelo WhatsApp da clínica." %}</p>
+<div class="form-actions"><a class="btn btn-secondary" href="{% url 'med_messages:conversation' organization_id item.sysid %}">{% translate "Voltar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="share" class="size-4" only %}{% translate "Encaminhar conversa" %}</button></div></form>
+{% else %}{% url 'med_messages:conversation' organization_id item.sysid as back_url %}{% include "skeleton/web/components/empty-state.html" with message=_("Não há para quem encaminhar.") hint=_("Só recebe conversa um profissional da agenda ligado a uma pessoa da clínica.") action_url=back_url action_label=_("Voltar para a conversa") %}{% endif %}
+{% endblock %}
