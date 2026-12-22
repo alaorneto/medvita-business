@@ -121,6 +121,13 @@ def settings_portal(request: HttpRequest, organization_id: UUID) -> HttpResponse
     return render(request, "med_portal/settings_portal.html", {**context, "form": form, "done": False}, status=status)
 
 
+@require_safe
+@clinic_page()
+def patient_access(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    """The way of a notice in another app to the panel with the invitations, on the patient's page (#227)."""
+    return redirect("med_patients:detail", organization_id, patient_id)
+
+
 @require_POST
 @clinic_page()
 def invite(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
