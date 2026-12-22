@@ -39,6 +39,7 @@ A caixa de conversas (#125–#127) recebe o que o paciente escreve no WhatsApp d
 
 17. Nenhuma página lê o token do WhatsApp: o job `med_messages.check_whatsapp` diz só se ele está gravado (`MessageCenter.whatsapp_token_state`), e é isso que a aba WhatsApp mostra.
 18. `timetable.py` e `_slot_days.html` são cópias dos de `med_portal` (uma app não importa módulo da outra): `tests/test_shared_pages.py` exige que fiquem iguais.
+19. O que as listas da agenda dizem de uma mensagem sai só por `marks.py` (`register_row_marks`), uma leitura para a lista inteira, com palavras que nunca dizem o tipo de atendimento.
 
 ## Testes e especificação
 

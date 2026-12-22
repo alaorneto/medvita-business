@@ -458,7 +458,7 @@ def register_all() -> None:
     from applications.med_patients.service_api import register_patient_data_provider
     from skeleton.system.slots import contribute
 
-    from . import menu, notices
+    from . import marks, menu, notices
 
     register_reminders()
     register_answers()
@@ -471,6 +471,7 @@ def register_all() -> None:
     register_forwards()
     menu.register_menu()
     notices.register()
+    marks.register()
     register_patient_data_provider("med_messages.messages", patient_data)
     for contribution in contributions():
         contribute(contribution)

@@ -26,6 +26,8 @@
 | `survey_report(*, actor, date_from, date_to) -> tuple[SurveyReportRow, ...]` | NPS, média e comentários por profissional no período; só quem altera a central |
 | `month_usage(*, actor, month) -> tuple[UsageRow, ...]` | As mensagens enviadas no mês por canal e categoria, com entregues, lidas, falhas e o custo estimado do WhatsApp; só quem altera a central |
 | `appointment_messages(*, actor, appointment_id) -> tuple[MessageInfo, ...]` | As mensagens de uma consulta, para o painel; leitura da central e da consulta |
+| `reminder_states(*, actor, appointment_ids) -> tuple[MessageState, ...]` | O lembrete do horário atual de até 200 consultas, para as listas da agenda; leitura da central e de cada consulta (desde 0.6.0) |
+| `offer_states(*, actor, entry_ids) -> tuple[MessageState, ...]` | A última oferta de horário ainda por vir a até 200 entradas da lista de espera; leitura da central e do cadastro do paciente (desde 0.6.0) |
 | `campaigns(*, actor) -> tuple[CampaignInfo, ...]` | As campanhas, a de envio mais recente primeiro, com as mensagens contadas por situação; só quem altera a central (#129) |
 | `schedule_campaign(*, actor, name, segment, template_id, send_at, idempotency_key, inactive_months) -> CampaignInfo` | Agenda uma campanha a um segmento pronto; só quem altera a central |
 | `cancel_campaign(*, actor, campaign_id, expected_revision) -> CampaignInfo` | Cancela a campanha e o que dela está na fila |
@@ -59,7 +61,7 @@
 
 ## DTOs
 
-`CenterInfo`, `CampaignInfo` (sem paciente: só as mensagens contadas por situação), `MessageInfo`, `TemplateInfo`, `ReminderRuleInfo`, `SurveyRuleInfo`, `SurveyReportRow` (média em `Decimal`, sem o paciente) e `UsageRow` (custo em `Decimal`, `None` fora do WhatsApp), congelados, com datas em UTC. `MessageInfo` traz o tipo, a finalidade, o canal, a situação, o motivo em código e, no lembrete, a hora de saída, a de envio e a resposta do paciente pelo link (`answer`: `confirmed`, `cancelled`, `rescheduled` (desde 0.6.0), `accepted`, `declined`, `answered` ou `unsubscribed`, e `answered_at`) e o que o provedor disse (`delivered_at`, `read_at`); nunca o contato, o texto nem o token do link. `CenterInfo` traz os identificadores da Meta e, desde 0.6.0, `whatsapp_token_state` (`stored`, `missing` ou vazio, ainda não conferido), nunca o token.
+`CenterInfo`, `CampaignInfo` (sem paciente: só as mensagens contadas por situação), `MessageInfo`, `MessageState` (desde 0.6.0: a linha, a situação, o motivo, a resposta e a hora do envio, sem paciente), `TemplateInfo`, `ReminderRuleInfo`, `SurveyRuleInfo`, `SurveyReportRow` (média em `Decimal`, sem o paciente) e `UsageRow` (custo em `Decimal`, `None` fora do WhatsApp), congelados, com datas em UTC. `MessageInfo` traz o tipo, a finalidade, o canal, a situação, o motivo em código e, no lembrete, a hora de saída, a de envio e a resposta do paciente pelo link (`answer`: `confirmed`, `cancelled`, `rescheduled` (desde 0.6.0), `accepted`, `declined`, `answered` ou `unsubscribed`, e `answered_at`) e o que o provedor disse (`delivered_at`, `read_at`); nunca o contato, o texto nem o token do link. `CenterInfo` traz os identificadores da Meta e, desde 0.6.0, `whatsapp_token_state` (`stored`, `missing` ou vazio, ainda não conferido), nunca o token.
 
 ## Pontos de extensão usados
 
@@ -69,6 +71,7 @@
   - `register_notice_sender("whatsapp", notices.queue_notice)` (#184): os avisos que outras apps pedem pelo `PatientService.send_notice`. Devolve `queued` ou `duplicate`; `Conflict("idempotency_mismatch")` para a mesma chave com outro texto; `Unavailable` sem central, sem modelo do tipo `med_messages.notice` ou sem cota; `InvalidInput` para texto vazio ou com mais de 900 caracteres numa linha;
   - a app não tem passo no assistente de configuração (#228): a central e a caixa são ligadas em Configurações › Mensagens e portal;
   - `register_patient_data_provider("med_messages.messages")`.
+- **Medvita Core, desde 0.6.0 (#228):** `register_row_marks` da agenda, com `med_messages.reminder` (a situação do lembrete na Recepção de outro dia) e `med_messages.offer` (a oferta já enviada, na lista de espera e na vaga aberta).
 - **Encaixe:** `med_patients.tabs` (`med_messages.history_tab`).
 - **Núcleo, desde 0.6.0 (#228):** `NotificationService` (o aviso `med_messages.conversation_forwarded`), `register_navigation_visibility` e `register_navigation_count` (a entrada "Mensagens" de cada perfil) e o job diário `med_messages.check_whatsapp`.
 
@@ -82,7 +85,7 @@ A app não publica eventos.
 ## Histórico de versões
 
 - 0.1.0: primeira versão (epic #85).
-- 0.6.0: mensagens por perfil (#228): encaminhar uma conversa, a conferência do token, a remarcação pelo link e o encaixe `med_messages.conversation_panels`.
+- 0.6.0: mensagens por perfil (#228): encaminhar uma conversa, a situação do lembrete na Recepção e da oferta na lista de espera, a conferência do token, a remarcação pelo link e o encaixe `med_messages.conversation_panels`.
 
 ## Mensagens com link de outra app
 

@@ -32,6 +32,7 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 - **Envio.** Um job do núcleo (`med_messages.send`) por mensagem, na hora de saída, com idempotência pelo `sysid` da mensagem. Antes do provedor, o consentimento e o contato são lidos de novo (`contact_for`). Erro passageiro (`rate_limited`, `provider_error`, `network_error`) tenta de novo em 5, 15, 60 e 180 minutos, até 5 tentativas. Erro final deixa "Falhou" com o código.
 - **Cobrança.** O consumo (`med_messages.whatsapp_utility`, `med_messages.email`) é registrado na transação que enfileira. Cota esgotada deixa "Não enviada" com `quota_exceeded`. Falha final ou cancelamento devolvem o consumo.
 - **WhatsApp da clínica.** O administrador grava o identificador do número e o da conta na Meta em Configurações › Mensagens e portal › WhatsApp, e o token em Configurações › Apps › Mensagens (segredo `whatsapp_token`, cifrado, só escrita). A aba mostra o passo que falta (#228): os números, o token ou a conferência dos modelos. Uma página não lê segredo: o job `med_messages.check_whatsapp`, diário e a pedido ("Conferir"), grava só se o token existe. Se a Meta aprovou os modelos, a app não sabe e diz "A conferir". Sem eles, a mensagem falha com `not_connected`. O cadastro do número pela Meta (Embedded Signup) e a criação dos modelos lá ficam fora desta versão.
+- **Na Recepção de outro dia (#228).** A linha da consulta mostra a situação do lembrete do horário atual: ainda não saiu, enviado, entregue, lido sem resposta, respondido, não entregue ou não aceita mensagem. O lembrete de um horário de antes da remarcação não aparece.
 
 **Confirmação, remarcação e cancelamento por link (#89, #228).**
 
@@ -45,6 +46,7 @@ Mensagens aos pacientes sobre o próprio atendimento: lembrete, confirmação, c
 - **Quando.** O evento `appointment_cancelled` oferece o horário pelo `waitlist_offer_candidates` da agenda. A lista só vem com a opção da agenda "Oferecer vagas canceladas à lista de espera" ligada (decisão da recepção), com o horário livre e por vir, na ordem do Medvita Core: prioridade alta primeiro, depois a mais antiga.
 - **Um de cada vez.** A oferta vai ao primeiro da lista ainda sem oferta, com o modelo "Vaga liberada" e um link (escopo `offer`) válido até o início. Sem resposta em 2 horas, ou com "Não quero", vai ao seguinte. Paciente sem consentimento ou sem canal fica "Não enviada" e é pulado.
 - **Aceite.** "Quero este horário" marca pela agenda (`book_from_waitlist_by_patient`). Uma oferta anterior continua valendo até o início: o primeiro aceite fica com o horário e o seguinte vê "Este horário já foi ocupado", sem mudar nada. Na hora do envio, a lista é lida de novo: horário já ocupado ou entrada fora da lista cancela a oferta (`offer_closed`).
+- **Na lista de espera e na vaga aberta (#228).** Cada paciente que já recebeu a oferta de um horário ainda por vir mostra quando a recebeu, que não a quis ou que ela não foi entregue (`register_row_marks` da agenda).
 - **Fora.** Prioridade clínica e o cadastro da lista de espera são do Medvita Core.
 
 **Pesquisa de satisfação (#91).**

@@ -55,6 +55,8 @@ from .models import (
 APP_LABEL = "med_messages"
 CENTER_TABLE = "med_messages.messagecenter"
 HISTORY_LIMIT = 100
+# Rows of a list of the agenda asked at once: what Medvita Core's ``row_marks`` asks for.
+MAX_ROWS = 200
 _KEY = re.compile(r"^[A-Za-z0-9:._-]{1,200}$")
 
 __all__ = [
@@ -71,6 +73,7 @@ __all__ = [
     "InboxService",
     "QuickReplyInfo",
     "MessageInfo",
+    "MessageState",
     "MessagesService",
     "ReminderRuleInfo",
     "SurveyReportRow",
@@ -135,6 +138,20 @@ class MessageInfo:
     answered_at: datetime | None = None
     delivered_at: datetime | None = None
     read_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MessageState:
+    """What happened to the message about one row of a list of the agenda (#228): no patient, contact or text.
+
+    ``row_id`` is the appointment or the waitlist entry; ``at`` is when the message went, None before.
+    """
+
+    row_id: UUID
+    status: str
+    reason: str = ""
+    answer: str = ""
+    at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1302,6 +1319,68 @@ class MessagesService(ServiceAPI):
         rows = authorized_queryset(Message, user=actor, action="read").filter(center=center, subject_id=appointment)
         return tuple(message_info(row) for row in rows.order_by("-created_at", "sysid")[:HISTORY_LIMIT])
 
+    @service_method(read_only=True, since="0.6.0")
+    def reminder_states(self, *, actor: Any, appointment_ids: tuple[UUID, ...]) -> tuple[MessageState, ...]:
+        """The reminder of each appointment, for the lists of the agenda: the last one that left the queue,
+        or the one still in it. Only of the time the appointment has now, never of one it was moved from.
+
+        Autorização: leitura da central e de cada consulta (``SchedulingService.appointments_by_id``); as
+        ilegíveis e as sem lembrete ficam de fora.
+        Erros: NotFound sem central legível; InvalidInput para mais de 200 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+
+        from . import reminders
+
+        center = _center(actor)
+        wanted = _row_ids(appointment_ids, "appointment_ids")
+        rows = _queryset(Message, actor).filter(center=center, kind=reminders.REMINDER, subject_id__in=wanted)
+        rows = list(rows.exclude(status=Message.Status.CANCELLED).order_by("send_at", "created_at", "sysid"))
+        having = tuple({row.subject_id: None for row in rows})
+        scheduling = SchedulingService()
+        starts = {
+            item.sysid: item.starts_at
+            for first in range(0, len(having), 50)
+            for item in scheduling.appointments_by_id(actor=actor, appointment_ids=having[first : first + 50])
+        }
+        found: dict[UUID, Message] = {}
+        for row in rows:
+            if row.subject_starts_at != starts.get(row.subject_id):
+                continue
+            if row.status != Message.Status.QUEUED or row.subject_id not in found:
+                found[row.subject_id] = row
+        return tuple(_message_state(pk, found[pk]) for pk in wanted if pk in found)
+
+    @service_method(read_only=True, since="0.6.0")
+    def offer_states(self, *, actor: Any, entry_ids: tuple[UUID, ...]) -> tuple[MessageState, ...]:
+        """The last offer of a freed time made to each waitlist entry, while that time is still ahead.
+
+        Autorização: leitura da central e do cadastro de cada paciente (``PatientService.summaries``); os
+        ilegíveis e os sem oferta ficam de fora.
+        Erros: NotFound sem central legível; InvalidInput para mais de 200 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from django.utils import timezone
+
+        from applications.med_patients.service_api import PatientService
+
+        from . import reminders
+
+        center = _center(actor)
+        wanted = _row_ids(entry_ids, "entry_ids")
+        rows = _queryset(Message, actor).filter(
+            center=center,
+            kind=reminders.WAITLIST_OFFER,
+            waitlist_entry_id__in=wanted,
+            subject_starts_at__gt=timezone.now(),
+        )
+        rows = rows.exclude(status=Message.Status.CANCELLED).order_by("created_at", "sysid")
+        found = {row.waitlist_entry_id: row for row in rows}
+        patients = tuple({row.patient_id: None for row in found.values()})
+        readable = {item.sysid for item in PatientService().summaries(actor=actor, patient_ids=patients)}
+        return tuple(_message_state(pk, found[pk]) for pk in wanted if pk in found and found[pk].patient_id in readable)
+
     # ---------------------------------------------------------------- campaigns (#129)
 
     @service_method(read_only=True, since="0.1.0")
@@ -1540,6 +1619,16 @@ class QuickReplyInfo:
     text: str
     is_active: bool
     revision: int
+
+
+def _row_ids(values: Any, field: str) -> tuple[UUID, ...]:
+    if not isinstance(values, tuple) or len(values) > MAX_ROWS:
+        raise InvalidInput({field: [gettext("Informe até 200 linhas.")]})
+    return tuple(dict.fromkeys(as_uuid(item, field=field) for item in values))
+
+
+def _message_state(row_id: UUID, row: Message) -> MessageState:
+    return MessageState(row_id=row_id, status=row.status, reason=row.reason, answer=row.answer, at=row.sent_at)
 
 
 def _queryset(model: type, actor: Any, action: str = "read") -> Any:
