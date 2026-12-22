@@ -9,9 +9,9 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.30.0,<0.31.0",
-    "io.medvita.patients": ">=0.30.0,<0.31.0",
-    "io.medvita.scheduling": ">=0.30.0,<0.31.0"
+    "io.medvita.finance": ">=0.31.0,<0.32.0",
+    "io.medvita.patients": ">=0.31.0,<0.32.0",
+    "io.medvita.scheduling": ">=0.31.0,<0.32.0"
   },
   "description": "Faturamento de convênios: operadoras pelo registro ANS, tabelas de preço por procedimento TUSS, a carteirinha do paciente ligada à operadora e as guias de consulta e SP/SADT das consultas realizadas, cada uma com a conta no Financeiro.",
   "files": [],

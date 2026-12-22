@@ -242,6 +242,11 @@ def analysis(situation: str, amount: int, released: int, glossed: int) -> str:
     return "partial"
 
 
+def acceptable_gloss(glossed: int, written_off: int, balance: int) -> int:
+    """What is left to accept of a guide's glosa (#254): never above what its charge still has to receive."""
+    return max(min(glossed - written_off, balance), 0)
+
+
 def pending(amount: int, received: int, glossed: int) -> int:
     """What is still to come from the operator for a guide: billed less received and glossed, never below zero."""
     return max(amount - received - glossed, 0)

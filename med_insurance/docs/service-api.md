@@ -52,6 +52,7 @@ A autorização de cada método está na docstring dele e no resumo de [spec.md]
 | `appeal_gloss(*, actor, gloss_id, text, expected_revision) -> GlossInfo` | Registra o recurso de uma glosa |
 | `receipt_lines(*, actor, statement_id) -> tuple[ReceiptLine, ...]` | As guias de um demonstrativo a receber e o valor proposto de cada uma |
 | `receive_statement(*, actor, statement_id, amounts, method, idempotency_key) -> ReceiptResult` | Registra no Financeiro o que a operadora depositou por guia, tudo ou nada |
+| `accept_gloss(*, actor, statement_id, guide_id, amount, expected_revision) -> ReceiptLine` | Aceita a glosa da guia, ou parte dela: baixa o valor da conta no Financeiro (#254) |
 | `reconciliation(*, actor, start, end, operator_id) -> ReconciliationReport` | Faturado, recebido, glosado e pendente por operadora no período |
 | `webservice(*, actor, operator_id) -> WebserviceInfo \| None` | O webservice TISS da operadora, sem a senha |
 | `configure_webservice(*, actor, operator_id, eligibility_url, login, password, is_active, expected_revision, authorization_url, authorization_status_url) -> WebserviceInfo` | Os endereços (os da autorização, `None` mantém), o login e a senha (cifrada) do webservice |
@@ -114,5 +115,6 @@ A app consome:
 
 ## Histórico de versões
 
+- 0.5.0: o aceite da glosa (#254): `accept_gloss` e, no fim de `ReceiptLine`, com padrão, `glossed`, `written_off`, `acceptable` e `charge_revision`.
 - 0.5.0: a autorização prévia (#241): `appointment_authorization`, `request_authorization` e `refresh_authorization`, os endereços da autorização em `configure_webservice` e os campos da autorização na guia.
 - 0.4.0: a app nasce, com todos os métodos e eventos acima (#106–#111).

@@ -310,7 +310,7 @@ A operadora deposita, de uma vez, o que liberou nos demonstrativos. A conta de c
 ### Consequences
 
 - As contas das guias pagas ficam quitadas no Financeiro, e as glosadas em parte ficam parcialmente pagas.
-- **A parte glosada fica em aberto no Financeiro.** O Core não tem a baixa parcial (abatimento) de uma conta por origem, então a conta glosada não fecha sozinha. A conciliação mostra a glosa, e o abatimento é uma issue do Medvita Core.
+- **A parte glosada fica em aberto no Financeiro** até a clínica aceitar a glosa (ADR 12). A conciliação mostra a glosa.
 - O pagamento da operadora chega à NFS-e e à Receita Saúde pelo `payment_registered`, como qualquer pagamento:
   - a NFS-e, quando a clínica emite pelo CNPJ, vai à operadora, que é a pagadora da conta;
   - a Receita Saúde recusa o pagador com CNPJ (`payer_is_company`).
@@ -319,7 +319,7 @@ A operadora deposita, de uma vez, o que liberou nos demonstrativos. A conta de c
 ### Fora do escopo
 
 - O demonstrativo de pagamento (`demonstrativoPagamento`) e a leitura do extrato bancário.
-- O abatimento da glosa no Financeiro (issue do Core).
+- O abatimento da glosa no Financeiro (depois, no ADR 12).
 - A NFS-e por fatura da operadora, em vez de uma por recebimento de guia.
 
 ### Perguntas abertas
@@ -435,3 +435,27 @@ O ADR 6 decidiu as quatro operações do webservice TISS, e o ADR 10 fez só a e
 ### Perguntas abertas
 
 - As do ADR 6 e, na homologação de cada operadora: se ela aceita o pedido sem indicação clínica, se devolve a senha na própria resposta e se aceita de novo o mesmo número de guia.
+
+## 12. A glosa aceita é uma baixa no Financeiro (#254)
+
+## Context
+
+A conta de uma guia glosada ficava em aberto para sempre (ADR 9). O Medvita Core 0.31 tem a baixa do saldo que não será recebido (`write_off_charge`, `alaorneto/medvita-core#468`).
+
+## Decision
+
+- **Uma pessoa aceita, por guia, na tela do demonstrativo.** Importar o demonstrativo não baixa nada: a clínica pode recorrer.
+- **O limite é a glosa do demonstrativo mais recente da guia menos o já baixado, até o saldo da conta.** Um demonstrativo antigo aberto na tela não aceita uma glosa que a operadora já reviu.
+- **O Convênios não guarda a baixa.** O saldo e o baixado são lidos da conta a cada tela, então o estorno no Financeiro não precisa de consumidor. Uma cópia foi descartada: o evento do estorno identifica a conta, não a baixa, e a cópia poderia divergir.
+- **A revisão da conta é o CAS e faz parte da chave da baixa.** Dois cliques, ou duas pessoas, baixam uma vez.
+- **O motivo leva só o número do demonstrativo,** sem paciente nem guia.
+
+### Consequences
+
+- A conta da guia recebida em parte com a glosa aceita fica "Encerrada com baixa" no Financeiro.
+- O recebido, o repasse, os Indicadores e a conciliação não mudam: a glosa já era mostrada à parte.
+- Os caixas antigos precisam da conta de baixas no livro, ativada uma vez em Configurações › Financeiro › Caixas.
+
+### Fora do escopo
+
+- Aceitar item por item: o valor é por guia, e a pessoa o diminui.

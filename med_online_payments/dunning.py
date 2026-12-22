@@ -225,8 +225,11 @@ def _skip(notice: DunningNotice, reason: str) -> None:
 
 
 def on_charge_closed(envelope: Any) -> None:
-    """``med_finance.charge_paid`` and ``charge_cancelled``: the waiting step of the charge is not sent."""
-    reason = "paid" if envelope.event_type.endswith("_paid") else "cancelled"
+    """``med_finance.charge_paid``, ``charge_cancelled`` and ``charge_written_off``: the waiting step is not sent.
+
+    A write-off of part of the balance (#254) stops it too: the link was asked for the balance before it.
+    """
+    reason = envelope.event_type.rpartition(".charge_")[2]
     _stop(envelope.record_sysid, reason)
 
 
