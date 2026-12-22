@@ -29,7 +29,7 @@
       "med_online_payments"
     ],
     "leaves": [
-      "0006_record_infrastructure"
+      "0008_record_infrastructure"
     ]
   },
   "name": "Pagamento online",
@@ -70,10 +70,11 @@
           "id": "settings",
           "kind": "custom",
           "label": "Pagamento online",
-          "order": 30,
+          "order": 20,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.finance",
           "url_name": "med_online_payments:settings"
         }
       ],
@@ -102,8 +103,9 @@
     "navigation": [
       {
         "action": "update",
-        "label": "Conciliação bancária",
-        "subject": "Gestão",
+        "label": "Conciliação",
+        "order": 450,
+        "subject": "Financeiro",
         "table_key": "med_online_payments.paymentaccount",
         "url_name": "med_online_payments:reconciliation"
       }

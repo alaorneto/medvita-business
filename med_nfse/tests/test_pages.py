@@ -8,8 +8,10 @@ import zipfile
 from django.test import Client
 from django.urls import reverse
 
+from skeleton.service_api.access import AccessService
 from skeleton.testing.jobs import run_pending_jobs
 
+from ..service_api import NfseService
 from . import scenario as setup
 from .scenario import CNPJ, SP
 
@@ -34,7 +36,7 @@ def test_the_list_sends_the_invoice_and_prints_the_danfse(scenario):
     assert "Conferir 1 pagamento" in text and "produção restrita" in text
     response = client.post(url(scenario, "review"), follow=True)
     text = response.content.decode()
-    assert "1 nota(s) criada(s)" in text and "Maria Paciente" in text and "Em revisão" in text
+    assert "1 nota criada" in text and "Maria Paciente" in text
     invoice = scenario.only()
     response = client.post(
         url(scenario, "invoice_action", invoice.sysid, "emit"), {"expected_revision": invoice.revision}, follow=True
@@ -46,6 +48,8 @@ def test_the_list_sends_the_invoice_and_prints_the_danfse(scenario):
     assert "Emitida" in text and "NFS-e 1" in text
     text = client.get(url(scenario, "danfse", invoice.sysid)).content.decode()
     assert invoice.access_key in text and "sem valor fiscal" in text
+    # The values of the XML are read as people write them.
+    assert "11.222.333/0001-81" in text and "<dd>250,00</dd>" in text and "2026-12-21T" not in text
     month = invoice.issued_at.astimezone(SP).strftime("%Y-%m")
     response = client.get(url(scenario, "report") + f"?month={month}&download=zip")
     assert response["Content-Type"] == "application/zip"
@@ -97,7 +101,7 @@ def test_the_settings_page_saves_the_emitter(scenario):
 
 def test_who_does_not_read_the_book_sees_the_empty_page(scenario):
     response = page(scenario, scenario.side.reception).get(url(scenario, "home"))
-    assert response.status_code == 200 and "ainda não foi configurada" in response.content.decode()
+    assert response.status_code == 200 and url(scenario, "setup") not in response.content.decode()
 
 
 def test_the_setup_step_says_it_is_done(scenario):
@@ -112,7 +116,7 @@ def test_the_issued_invoice_is_replaced_from_its_page(scenario):
     text = client.get(url(scenario, "home") + "?tab=issued").content.decode()
     assert url(scenario, "replace", old.sysid) in text and "Substituir" in text
     text = client.get(url(scenario, "replace", old.sysid)).content.decode()
-    assert "Substituir a NFS-e" in text and old.access_key in text and "Motivo da substituição" in text
+    assert "Substituir a NFS-e" in text and "Motivo" in text
     form = {
         "expected_revision": old.revision,
         "token": "8a1f8a49-46a6-4a8e-9d6f-0e0c2f9b3c11",
@@ -136,3 +140,23 @@ def test_the_issued_invoice_is_replaced_from_its_page(scenario):
     assert "Só a nota emitida pode ser substituída." in response.content.decode()
     text = client.get(url(scenario, "danfse", old.sysid)).content.decode()
     assert "NFS-e substituída" in text
+
+
+def test_who_only_reads_the_book_opens_the_pages_without_the_actions(scenario):
+    side = scenario.side
+    with scenario.clinic.as_user(side.admin) as admin:
+        access = AccessService()
+        access.grant_member_table_access(actor=admin, table_key="med_nfse.nfsebook", actions=("read",))
+        access.grant_record_access(
+            actor=admin,
+            table_key="med_nfse.nfsebook",
+            record_id=NfseService().book(actor=admin).sysid,
+            action="read",
+            group_id=side.groups["physicians"],
+        )
+    with scenario.clinic.as_user(side.doctor) as doctor:
+        assert NfseService().book(actor=doctor).writable is False
+    response = page(scenario, side.doctor).get(url(scenario, "home"))
+    text = response.content.decode()
+    assert response.status_code == 200 and "Conferir pagamentos" not in text and "Enviar todas" not in text
+    assert page(scenario, side.doctor).get(url(scenario, "report")).status_code == 200

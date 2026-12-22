@@ -75,9 +75,18 @@
       {
         "action": "read",
         "label": "Pacotes",
-        "subject": "Gestão",
         "table_key": "med_packages.packagebook",
+        "order": 430,
+        "subject": "Financeiro",
         "url_name": "med_packages:home"
+      },
+      {
+        "action": "read",
+        "label": "Pacotes",
+        "table_key": "med_packages.packagebook",
+        "order": 320,
+        "subject": "Balcão",
+        "url_name": "med_packages:counter"
       }
     ],
     "service_api": {

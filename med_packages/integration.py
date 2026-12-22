@@ -141,6 +141,115 @@ def setup_done(*, actor: Any) -> bool:
     return PackagesService().is_set_up(actor=actor)
 
 
+# ------------------------------------------------------------------------------------ menu and home (#231)
+
+
+def _book_use(actor: Any) -> str:
+    """What the book is to the person, once per request: ``writes``, ``reads``, ``sets_up`` or empty."""
+    from skeleton.service_api import NotFound, request_memo
+    from skeleton.service_api.access import AccessService
+
+    from .service_api import PackagesService
+
+    def load() -> str:
+        try:
+            return "writes" if PackagesService().book(actor=actor).writable else "reads"
+        except NotFound:
+            return "sets_up" if "access.manage" in AccessService().capabilities(actor=actor) else ""
+
+    return request_memo("med_packages.book_use", actor.pk, load)
+
+
+def _at_counter(actor: Any) -> bool:
+    """Whether the person only receives at the desk, so Pacotes is under "Balcão" and not "Financeiro"."""
+    from applications.med_finance.service_api import FinanceService
+
+    return FinanceService().finance_use(actor=actor).counter
+
+
+def menu_visible(*, actor: Any) -> bool:
+    use = _book_use(actor)
+    return bool(use) and (use == "sets_up" or not _at_counter(actor))
+
+
+def counter_visible(*, actor: Any) -> bool:
+    return _book_use(actor) in ("writes", "reads") and _at_counter(actor)
+
+
+def sells(*, actor: Any, organization_id: Any = None) -> bool:
+    return _book_use(actor) == "writes"
+
+
+def _attention(actor: Any) -> tuple[int, int]:
+    """How many packages are ending and expiring, once per request."""
+    from skeleton.service_api import request_memo
+
+    from .service_api import PackagesService
+
+    def load() -> tuple[int, int]:
+        found = PackagesService().sold_packages(actor=actor)
+        return found.ending, found.expiring
+
+    return request_memo("med_packages.attention", actor.pk, load)
+
+
+def home_rows(*, request: Any, actor: Any, organization_id: Any) -> dict[str, Any] | None:
+    """ "Precisa de você": the packages about to end, to call the patients; counts only, never a name."""
+    from django.urls import reverse
+    from django.utils.translation import ngettext
+
+    ending, expiring = _attention(actor)
+    url = reverse("med_packages:home", args=(organization_id,))
+    rows = []
+    if expiring:
+        title = ngettext("%(count)d pacote vence em até 7 dias", "%(count)d pacotes vencem em até 7 dias", expiring)
+        rows.append(
+            {
+                "title": title % {"count": expiring},
+                "detail": gettext("Marque as sessões que faltam antes do fim da validade."),
+                "icon": "calendar",
+                "tone": "warning",
+                "action": {"label": gettext("Ver pacotes"), "url": f"{url}?filter=expiring"},
+            }
+        )
+    if ending:
+        title = ngettext("%(count)d pacote na última sessão", "%(count)d pacotes na última sessão", ending)
+        rows.append(
+            {
+                "title": title % {"count": ending},
+                "detail": gettext("Ofereça a renovação."),
+                "icon": "billing",
+                "action": {"label": gettext("Ver pacotes"), "url": f"{url}?filter=ending"},
+            }
+        )
+    return {"rows": rows} if rows else None
+
+
+def manages_money(*, actor: Any, organization_id: Any = None) -> bool:
+    """The numbers of the month are for who manages the clinic or pays its bills, and reads the book."""
+    from applications.med_finance.service_api import FinanceService
+
+    if _book_use(actor) not in ("writes", "reads"):
+        return False
+    use = FinanceService().finance_use(actor=actor)
+    return use.manages or use.pays
+
+
+def month_context(*, request: Any, actor: Any, organization_id: Any) -> Any:
+    """The packages sold in the month so far."""
+    from applications.med_patients.service_api import clinic_today
+    from skeleton.system.slots import Highlight
+
+    from .service_api import PackagesService
+    from .templatetags.med_packages_format import reais
+
+    today = clinic_today(actor=actor)
+    sales = PackagesService().sales(actor=actor, start=today.replace(day=1), end=today)
+    if not sales.count:
+        return None
+    return (Highlight(label=gettext("Pacotes vendidos"), value=str(sales.count), detail=reais(sales.amount)),)
+
+
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
@@ -149,10 +258,29 @@ def contributions() -> tuple[Any, ...]:
             slot="med_patients.tabs",
             name=TAB_CODE,
             owner_app=APP_LABEL,
-            label=gettext("Pacotes"),
+            label=gettext_lazy("Pacotes"),
             order=45,
             visible=reads_tab,
             url_name="med_packages:patient",
+        ),
+        SlotContribution(
+            slot="med_patients.home_pending",
+            name="med_packages.home_packages",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Pacotes"),
+            order=400,
+            visible=sells,
+            context=home_rows,
+            template="skeleton/web/components/action-list.html",
+        ),
+        SlotContribution(
+            slot="med_patients.home_month",
+            name="med_packages.home_month",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Pacotes do mês"),
+            order=30,
+            visible=manages_money,
+            context=month_context,
         ),
     )
 
@@ -164,6 +292,7 @@ def register_all() -> None:
     from skeleton.events.registry import register_consumer
     from skeleton.jobs.registry import JobType, register_job_type
     from skeleton.sequences.registry import SequenceSpec, register_sequence
+    from skeleton.system.navigation_visibility import register_navigation_visibility
     from skeleton.system.slots import contribute
     from skeleton.web.vocabulary import register_status
 
@@ -191,9 +320,10 @@ def register_all() -> None:
         PACKAGE_DOMAIN,
         {
             "active": (gettext_lazy("Ativo"), "success"),
+            "ending": (gettext_lazy("Acabando"), "warning"),
             "exhausted": (gettext_lazy("Esgotado"), "neutral"),
-            "expired": (gettext_lazy("Vencido"), "warning"),
-            "cancelled": (gettext_lazy("Cancelado"), "danger"),
+            "expired": (gettext_lazy("Vencido"), "neutral"),
+            "cancelled": (gettext_lazy("Cancelado"), "neutral"),
         },
     )
     register_status(
@@ -214,5 +344,7 @@ def register_all() -> None:
         },
     )
     register_setup_step(SetupStep("med_packages.book", gettext("Pacotes"), "med_packages:setup", setup_done, 64))
+    register_navigation_visibility("med_packages:home", menu_visible)
+    register_navigation_visibility("med_packages:counter", counter_visible)
     for item in contributions():
         contribute(item)

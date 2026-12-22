@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from django import template
+from django.utils.translation import gettext, ngettext
 
 register = template.Library()
 
@@ -35,3 +37,22 @@ def percent(points: object) -> str:
         return ""
     whole, rest = divmod(points, 100)
     return f"{whole}%" if not rest else f"{whole},{rest:02d}".rstrip("0") + "%"
+
+
+@register.filter
+def is_near(day: object, today: object) -> bool:
+    """Whether a validity ends in 7 days or less, counted from the clinic's today."""
+    from ..service_api import EXPIRING_DAYS
+
+    return isinstance(day, date) and isinstance(today, date) and (day - today).days <= EXPIRING_DAYS
+
+
+@register.filter
+def days_left(day: object, today: object) -> str:
+    """ "Vence em 7 dias", or "Vence hoje"."""
+    if not isinstance(day, date) or not isinstance(today, date):
+        return ""
+    count = (day - today).days
+    if count <= 0:
+        return gettext("Vence hoje")
+    return ngettext("Vence em %(count)d dia", "Vence em %(count)d dias", count) % {"count": count}

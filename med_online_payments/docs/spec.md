@@ -11,19 +11,26 @@ O link de pagamento de uma conta, por Pix ou cartão, pago na página do Mercado
 - `PaymentAccount`: contêiner, um por organização, com o provedor, a validade dos links e as parcelas do cartão.
 - `PaymentLink`: o link de uma conta a receber, derivado da conta de pagamento. Guarda a conta a receber, o título ("Conta C123"), o valor, as formas, a validade, a situação, o motivo em código e os identificadores do Mercado Pago (a página, o pagamento) e do pagamento registrado.
 - `Prepayment` (#49): o pagamento antecipado de uma consulta marcada no portal, derivado da conta de pagamento. Guarda a consulta, o paciente (só o `sysid`), o horário marcado, o prazo, a conta a receber, o link, a situação e o motivo em código.
-- `DunningNotice` (#130): cada aviso da régua de cobrança de uma conta vencida, derivado da conta de pagamento: a conta a receber, o `sysid` do paciente, o passo, os dias de atraso, o link e a mensagem pedida ao Mensagens, com a situação (aguardando o link, enviada, não enviada) e o motivo em código. A régua (dias de cada passo) fica na conta de pagamento.
+- `DunningNotice` (#130): cada aviso da régua de cobrança de uma conta vencida, derivado da conta de pagamento: a conta a receber, o `sysid` do paciente, o passo, os dias de atraso, o link, a mensagem pedida ao Mensagens e o canal dela, com a situação (aguardando o link, enviada, não enviada) e o motivo em código. A régua (dias de cada passo) fica na conta de pagamento.
 - `TerminalCharge` (#115): a cobrança enviada à maquininha Point, derivada da conta de pagamento. Guarda a conta a receber, a maquininha, o valor, o tipo de cartão, as parcelas, a situação, o motivo em código e os identificadores do Mercado Pago (a order, o pagamento) e do pagamento registrado; nunca dado do cartão.
 - `BankStatement` (#116): um extrato OFX importado, derivado da conta de pagamento. Guarda a conta do livro, o SHA-256 do arquivo (nunca o arquivo), o resumo e os 4 últimos dígitos da conta bancária, o período, as contagens e quem importou.
 - `BankLine` (#116): um lançamento do extrato, derivado da conta de pagamento. Guarda o `FITID`, a impressão (dia, valor e texto), o dia, o valor com sinal, o texto do banco, a situação e o par no livro (a partida e o lançamento), com quem decidiu e quando.
 - Sem dado pessoal no link, que nunca guarda o pagador. O texto do banco de um lançamento pode nomear o pagador: é dado pessoal, visto só por quem concilia.
 
-**Credenciais.** São segredos de app da organização (`runtime.secret_fields`), gravados em Configurações › Aplicativos e nunca devolvidos à tela:
+**Credenciais.** São segredos de app da organização (`runtime.secret_fields`), gravados na configuração do aplicativo e nunca devolvidos à tela:
 
 - `mercadopago_access_token`: o access token de produção da aplicação da clínica no Mercado Pago;
 - `mercadopago_webhook_secret`: a assinatura secreta do webhook dessa aplicação;
 - `asaas_api_key` e `asaas_webhook_token` (#188): a chave de API de produção da conta da clínica no Asaas e o token que ela escolheu para o webhook.
 
 Só os jobs e o verificador do webhook os leem, em `system_context`. Nenhum aparece em log, evento, erro, URL ou nome de arquivo.
+
+**Configuração (#231).** Em Configurações › Financeiro e notas › Pagamento online:
+
+- **Conta por ligar:** os três passos vêm antes de tudo: criar a aplicação no provedor, gravar as chaves e copiar o endereço dos avisos. "Gravar as chaves" abre a tela das chaves do núcleo.
+- **Conta ligada:** os passos saem, e a tela diz quando o último pagamento foi confirmado. A situação vem dos links e das cobranças já pedidos: ligada depois do primeiro aceito, recusada quando o provedor recusa as chaves. A tela nunca chama o provedor.
+- **Um formulário:** a validade do link, as parcelas, o pagamento antecipado, a régua (um campo por aviso) e as maquininhas (uma linha por aparelho) têm um só "Salvar", na mesma transação e com a revisão da conta.
+- **Só consulta:** quem lê a conta e não a altera vê os valores e o nome de quem pode mudar, sem campos. A entrada do menu de configuração é de quem administra os aplicativos; os outros leitores chegam pela Conciliação ("Configurar pagamento online").
 
 **Acesso.**
 
@@ -53,7 +60,7 @@ Só os jobs e o verificador do webhook os leem, em `system_context`. Nenhum apar
 
 **Pagamento antecipado do agendamento online (#49).**
 
-1. Em Configurações › Pagamento online, quem altera a conta escolhe as agendas com pagamento antecipado e o prazo para pagar (1 a 168 horas). Só entram as agendas que a pessoa lê.
+1. Na configuração, quem altera a conta escolhe as agendas com pagamento antecipado e o prazo para pagar (1 a 168 horas). Só entram as agendas que a pessoa lê; a já escolhida que ela não lê continua escolhida.
 2. **Na marcação:** o consumidor de `med_scheduling.appointment_booked` lê o aviso da consulta (`appointment_notice`). Para uma consulta marcada no portal (`booked_online`), numa agenda escolhida, particular e ainda "marcada", ele:
    - cria a conta a receber pela origem `med_online_payments` (`FinanceService.create_charge_by_origin`, chave `prepay:<consulta>`), com o código de cobrança do tipo de consulta;
    - abre o link de Pix ou cartão do valor, válido até o prazo: as horas da conta a partir da marcação, nunca depois do horário da consulta;
@@ -72,7 +79,7 @@ Só os jobs e o verificador do webhook os leem, em `system_context`. Nenhum apar
 3. Recebido ou confirmado registra o pagamento (a data do Asaas, ao meio-dia de Brasília, ou agora), com a tarifa (valor menos o líquido); devolvido ou contestado estorna. O Asaas não dá código de autorização.
 4. Fora: o parcelamento (o Asaas faz de cada parcela uma cobrança), as subcontas e a maquininha.
 
-**Régua de cobrança (#130).** Em Configurações › Pagamento online, até três avisos, em dias depois do vencimento (1, 7 e 15, por exemplo); vazio desliga:
+**Régua de cobrança (#130).** Na configuração, até três avisos, em dias depois do vencimento (1, 7 e 15, por exemplo); vazio desliga:
 
 1. Um job diário (9h no fuso da clínica) roda como quem salvou a régua e lê as contas em aberto que essa pessoa lê. Cada conta vencida com paciente recebe o passo mais recente que alcançou, se ele e nenhum posterior já foi enviado: nunca dois avisos no mesmo dia nem o mesmo passo de novo.
 2. O aviso usa o link vivo da conta ou pede um novo, do saldo; com a página do Mercado Pago pronta, o Mensagens envia o link (`send_link`, tipos `med_online_payments.dunning_1` a `_3`, um modelo por passo, que a clínica edita em Mensagens › Modelos) pelo canal e pelo consentimento de contato do paciente.
@@ -81,7 +88,7 @@ Só os jobs e o verificador do webhook os leem, em `system_context`. Nenhum apar
 
 **Maquininha (#115).** A Point do Mercado Pago, no modo PDV, pela Orders API (ADR 1, "Maquininha"):
 
-1. Em Configurações › Pagamento online, a clínica lista as maquininhas: o id do Mercado Pago (`NEWLAND_N950__<série>`) e o nome que a recepção vê.
+1. Na configuração, a clínica lista as maquininhas: o id do Mercado Pago (`NEWLAND_N950__<série>`) e o nome que a recepção vê.
 2. No painel da conta a receber, quem altera a conta de pagamento escolhe a maquininha e o cartão (o paciente escolhe, débito ou crédito, com as parcelas sem juros até o máximo da conta) e envia o saldo. Um job cria a order (`POST /v1/orders`, a cobrança como referência e chave de idempotência, 15 minutos para pagar), e a maquininha mostra a cobrança.
 3. O aviso do tópico `order` chega pelo mesmo webhook assinado da conta e só diz qual order mudou: o job pergunta a order ao Mercado Pago e registra o pagamento na conta a receber (`register_online_payment`, a order como chave, a referência do adquirente como código de autorização). Paga duas vezes no aviso, registra uma; devolvida, estorna.
 4. Cartão recusado, ninguém pagando em 15 minutos, ou cancelada (no sistema ou na maquininha) fecham a cobrança com o código do Mercado Pago. Uma só cobrança viva na maquininha por conta a receber.
@@ -89,7 +96,7 @@ Só os jobs e o verificador do webhook os leem, em `system_context`. Nenhum apar
 
 Situações da cobrança na maquininha: Enviando, Na maquininha, Pago, Cancelando, Cancelado, Recusado, Tempo esgotado e Devolvido, nos cinco tons da base.
 
-**Conciliação bancária (#116).** Em **Gestão › Conciliação bancária**, quem lê o livro da clínica e altera a conta de pagamento:
+**Conciliação bancária (#116).** Em **Financeiro › Conciliação**, quem lê o livro da clínica e altera a conta de pagamento:
 
 1. Escolhe a conta do livro (de ativo, sem grupo; o banco do caixa, `med_finance.bank`, primeiro) e importa o extrato em OFX (1.x ou 2.x, até 2 MB e 5.000 lançamentos). O arquivo é lido e descartado.
 2. **Sem duplicar:** um lançamento já importado, pelo `FITID` da conta ou pela impressão de dia, valor e texto (para o banco que troca o `FITID` entre exportações), conta como repetido; o mesmo arquivo de novo não muda nada. Dois Pix iguais no mesmo dia do mesmo arquivo são dois lançamentos.
