@@ -53,10 +53,16 @@ from django.http import HttpResponse
 from django.test import Client
 from django.urls import NoReverseMatch, Resolver404, get_resolver, resolve, reverse
 
+from applications.med_assistant.tests import scenario as assistant
 from applications.med_equipment.tests import scenario as equipment
 from applications.med_health_receipt.tests import scenario as health_receipt
 from applications.med_insights.tests import scenario as insights
+from applications.med_insurance.tests import scenario as insurance
+from applications.med_insurance.tests.statement_xml import Line, statement
 from applications.med_intake.tests import scenario as intake
+from applications.med_interop.tests import labs as interop_labs
+from applications.med_interop.tests import scenario as interop
+from applications.med_interop.tests import test_lab_results as interop_results
 from applications.med_inventory.tests import scenario as inventory
 from applications.med_messages.tests import scenario as messages
 from applications.med_messages.tests import test_deliveries as deliveries
@@ -102,10 +108,13 @@ REPORT_SHARE = 0.8
 # The fewest routes of its own each app reaches, over the four people (and the patient, in the
 # portal): a crawl that stops short of the screens of an app fails instead of passing empty.
 MIN_ROUTES = {
+    "med_assistant": 5,
     "med_equipment": 6,
     "med_health_receipt": 5,
     "med_insights": 3,
+    "med_insurance": 11,
     "med_intake": 11,
+    "med_interop": 10,
     "med_inventory": 7,
     "med_messages": 13,
     "med_nfse": 4,
@@ -120,9 +129,11 @@ MIN_ROUTES = {
 }
 
 # The fixtures of the scenarios that are only fixtures, under names of their own in this module.
+assistant_scenario = assistant.scenario
 messages_ready = messages.ready
 messages_whatsapp = messages.whatsapp
 intake_ready = intake.ready
+interop_scenario = interop.scenario
 nfse_scenario = nfse.scenario
 prescription_ready = prescription.ready
 signature_ready = signature.ready
@@ -278,6 +289,26 @@ def _insights(clinic, request) -> Prepared:
     return Prepared()
 
 
+def _insurance(clinic, request) -> Prepared:
+    ready = insurance.build(clinic)
+    operator = ready.priced()
+    ready.billing()
+    ready.visit("cons")
+    ready.visit("exam")
+    ready.issue()
+    ready.visit("odd")
+    made = ready.batch(operator)
+    lines = [Line("00000001"), Line("00000002", informed=2_500, released=0, glosses=[(1, 2_500, "1001")])]
+    imported = ready.import_statement(operator, statement(lines)).statements[0]
+    return Prepared(
+        (
+            url(clinic, "med_patients:detail", ready.patient.sysid),
+            url(clinic, "med_insurance:batch", made.sysid),
+            url(clinic, "med_insurance:statement", imported.sysid),
+        )
+    )
+
+
 def _intake(clinic, request) -> Prepared:
     ready = request.getfixturevalue("intake_ready")
     patient = ready.patient()
@@ -314,6 +345,26 @@ def _messages(clinic, request) -> Prepared:
         (
             url(clinic, "med_messages:patient", patient.sysid),
             url(clinic, "med_patients:detail", patient.sysid),
+        )
+    )
+
+
+def _interop(clinic, request) -> Prepared:
+    ready = request.getfixturevalue("interop_scenario")
+    ready.configure()
+    patient = ready.patient()
+    ready.dose(patient)
+    ready.dose(ready.patient(cpf="", name="Joana Sem Documento"))
+    # A laboratory and a result it sent (#42): the queue, the check of the result and Laboratórios.
+    interop_results.connect(ready, request.getfixturevalue("settings"))
+    interop_results.patient(ready, cpf="52998224725")
+    assert interop_results.post(ready, interop_labs.bundle(cpf="52998224725")).status_code == 200
+    (received,) = interop_results.rows(ready)
+    return Prepared(
+        (
+            url(clinic, "med_interop:patient", patient.sysid),
+            url(clinic, "med_patients:detail", patient.sysid),
+            url(clinic, "med_interop:result", received.pk),
         )
     )
 
@@ -389,6 +440,19 @@ def _signature(clinic, request) -> Prepared:
     return Prepared()
 
 
+def _assistant(clinic, request) -> Prepared:
+    ready = request.getfixturevalue("assistant_scenario")
+    ready.record()
+    ready.work()
+    encounter = ready.encounter.header.sysid
+    return Prepared(
+        (
+            url(clinic, "med_assistant:encounter", ready.patient.sysid, ready.chart.sysid, encounter),
+            url(clinic, "med_records:encounter_edit", encounter),
+        )
+    )
+
+
 def _telehealth(clinic, request) -> Prepared:
     ready = request.getfixturevalue("telehealth_scenario")
     booked = ready.book(9)
@@ -401,10 +465,13 @@ def _telehealth(clinic, request) -> Prepared:
 
 
 PREPARE: dict[str, Callable[[Any, pytest.FixtureRequest], Prepared]] = {
+    "med_assistant": _assistant,
     "med_equipment": _equipment,
     "med_health_receipt": _health_receipt,
     "med_insights": _insights,
+    "med_insurance": _insurance,
     "med_intake": _intake,
+    "med_interop": _interop,
     "med_inventory": _inventory,
     "med_messages": _messages,
     "med_nfse": _nfse,

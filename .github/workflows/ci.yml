@@ -23,7 +23,7 @@ env:
   # referências do AGENTS.md e as versões mínimas dos manifestos.
   SKELETON_REF: v0.41.0
   SKELETON_REPOSITORY: alaorneto/skeleton
-  MEDVITA_CORE_REF: v0.30.0
+  MEDVITA_CORE_REF: v0.31.0
   RUFF_VERSION: "0.17.4"
 
 jobs:
@@ -40,16 +40,16 @@ jobs:
       - run: ruff format --check .
 
   test:
-    # A suíte roda em três partes por versão do Python (#202): cada uma prepara os próprios bancos e
+    # A suíte roda em seis partes por versão do Python (#202, #251): cada uma prepara os próprios bancos e
     # leva uma fração do tempo; tools/test_shard.py reparte os arquivos e confere que nenhum fica fora.
-    name: test (${{ matrix.python }}, ${{ matrix.shard }}/3)
+    name: test (${{ matrix.python }}, ${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         python: ["3.12", "3.14"]
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     services:
       postgres:
         image: postgres:16.15
@@ -59,7 +59,7 @@ jobs:
           # locks comporta um worker por vCPU recriando o schema ao mesmo tempo a partir do modelo.
           POSTGRES_INITDB_ARGS: >-
             -c fsync=off -c synchronous_commit=off -c full_page_writes=off
-            -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=4GB
+            -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=1GB
             -c max_locks_per_transaction=2048
         ports: ["5432:5432"]
         # O /dev/shm padrão do Docker (64 MB) não comporta recriar o schema a partir do modelo
@@ -119,13 +119,16 @@ jobs:
           python tools/system_checks.py
           python -m django makemigrations --check --dry-run
       - name: Testes
+        # A memória vai para o log a cada minuto (#251): sem ela, o executor é desligado sem dizer por quê.
         run: |
-          python tools/test_shard.py --check 3
-          mapfile -t files < <(python tools/test_shard.py "${{ matrix.shard }}" 3)
+          python tools/test_shard.py --check 6
+          mapfile -t files < <(python tools/test_shard.py "${{ matrix.shard }}" 6)
+          (while sleep 60; do free -m | awk '/^Mem/ {m = $3; t = $2; s = $5; d = $7} /^Swap/ {print "memória (MB): em uso " m " de " t ", tmpfs e compartilhada " s ", disponível " d ", swap " $3}'; done) &
+          trap "kill $! 2> /dev/null || true" EXIT
           python -m pytest -q -n "${WORKERS}" --dist loadfile --durations=10 "${files[@]}"
       - name: Orçamento de 300 ms das telas
         # O tempo só se mede com a máquina livre (#142): o arquivo fica fora das partes e roda sozinho,
-        # sem -n, depois da suíte da parte mais curta (a 2), no banco base já provisionado.
+        # sem -n, depois da suíte da parte 2, no banco base já provisionado.
         if: matrix.shard == 2 && matrix.python == '3.14'
         run: python -m pytest tests/test_page_budget.py -q -s
 

@@ -215,6 +215,8 @@ def portal_panel(*, request: Any, actor: Any, organization_id: UUID) -> dict[str
     """Panel "Teleconsultas" of the portal's home (#133): the rooms the person enters, or will."""
     from zoneinfo import ZoneInfo
 
+    from django.template.context_processors import csrf
+
     from applications.med_patients.service_api import clinic_timezone
 
     from .service_api import TelehealthService
@@ -235,7 +237,8 @@ def portal_panel(*, request: Any, actor: Any, organization_id: UUID) -> dict[str
         }
         for row in rows
     ]
-    return {"rooms": items, "organization_id": organization_id}
+    # The core draws the panel without the request's values (alaorneto/skeleton#1498).
+    return {"rooms": items, "organization_id": organization_id, **csrf(request)}
 
 
 def contributions() -> tuple[Any, ...]:

@@ -46,7 +46,7 @@ Recusa no PSC, CPF diferente, certificado vencido ou de pessoa jurídica deixam 
 **Assinatura.** `sign_digests` assina de 1 a 50 resumos SHA-256 (hexadecimal) e devolve a assinatura `RAW` (PKCS#1 v1.5, Base64) de cada um.
 
 - **Certificado em nuvem:** só o titular, com autorização viva, pelo `POST /signature` do PSC. Um 401 ou 403 do PSC pede nova autorização (`authorization_required`); a nova, ao valer, encerra a anterior e apaga o token dela.
-- **A1 da clínica:** só o sistema (`actor=None`), num job de uma app de `A1_APPS` (hoje só a NFS-e). A app que chama é lida da pilha de chamadas, nunca de um argumento. A chave é decifrada só na memória do job.
+- **A1 da clínica:** só o sistema (`actor=None`), num job de uma app de `A1_APPS` (hoje a NFS-e e a Interoperabilidade, que apresenta o A1 no TLS mútuo da RNDS). A app que chama é lida da pilha de chamadas, nunca de um argumento. A chave é decifrada só na memória do job.
 - Toda assinatura é conferida contra o certificado antes de ser devolvida.
 - Cada resumo vira uma `SignatureUse`, e cada chamada conta no medidor `med_signature.signature`. A mesma chave com os mesmos resumos devolve as mesmas assinaturas, sem nova chamada ao PSC.
 

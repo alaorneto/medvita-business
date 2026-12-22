@@ -1,0 +1,158 @@
+{
+  "app_config": "applications.med_interop.apps.MedInteropConfig",
+  "app_id": "io.medvita.interop",
+  "app_label": "med_interop",
+  "compatibility": {
+    "django": ">=6.1,<6.2",
+    "python": ">=3.12,<3.15",
+    "skeleton": ">=0.41.0,<0.42.0"
+  },
+  "conflicts": {},
+  "dependencies": {
+    "io.medvita.patients": ">=0.31.0,<0.32.0",
+    "io.medvita.records": ">=0.31.0,<0.32.0",
+    "io.medvita.scheduling": ">=0.31.0,<0.32.0",
+    "io.medvita.signature": ">=0.3.0,<1.0.0"
+  },
+  "description": "Registro de cada dose de vacina aplicada na clínica e envio do RIA-R à RNDS, com o certificado A1 do cofre da Assinatura digital, a situação e o identificador devolvido; exportação do prontuário em FHIR e resultados de exame recebidos dos laboratórios.",
+  "files": [],
+  "kind": "app",
+  "lifecycle": {
+    "backup": true,
+    "data_retention": "retain",
+    "maintenance": true
+  },
+  "manifest_version": 2,
+  "migrations": {
+    "from_versions": ">=0.0.0",
+    "labels": [
+      "med_interop"
+    ],
+    "leaves": [
+      "0004_record_infrastructure"
+    ]
+  },
+  "name": "Interoperabilidade",
+  "package_name": "med_interop",
+  "publisher": "katua-tech",
+  "python_dependencies": [],
+  "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_patients.physician",
+        "table_permissions": [
+          {
+            "table_key": "med_interop.interopbook",
+            "actions": [
+              "read",
+              "update"
+            ]
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.health_professional",
+        "table_permissions": [
+          {
+            "table_key": "med_interop.interopbook",
+            "actions": [
+              "read",
+              "update"
+            ]
+          }
+        ]
+      }
+    ],
+    "administration": {
+      "configuration_sections": [],
+      "screens": [
+        {
+          "id": "settings",
+          "kind": "custom",
+          "label": "Interoperabilidade",
+          "order": 22,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_interop:settings"
+        },
+        {
+          "id": "labs",
+          "kind": "custom",
+          "label": "Laboratórios",
+          "order": 23,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_interop:labs"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
+    },
+    "configuration_fields": [],
+    "default_enabled": false,
+    "inbound_webhooks": [
+      {
+        "code": "lab_results",
+        "label": "Resultados de exame dos laboratórios"
+      }
+    ],
+    "documentation_root": "docs",
+    "model_ui": [],
+    "navigation": [
+      {
+        "action": "read",
+        "label": "Interoperabilidade",
+        "subject": "Atendimento",
+        "table_key": "med_interop.interopbook",
+        "url_name": "med_interop:home"
+      }
+    ],
+    "outbound_hosts": [
+      "ac-ehr-services.saude.gov.br",
+      "al-ehr-services.saude.gov.br",
+      "am-ehr-services.saude.gov.br",
+      "ap-ehr-services.saude.gov.br",
+      "ba-ehr-services.saude.gov.br",
+      "ce-ehr-services.saude.gov.br",
+      "df-ehr-services.saude.gov.br",
+      "ehr-auth-hmg.saude.gov.br",
+      "ehr-auth.saude.gov.br",
+      "ehr-services.hmg.saude.gov.br",
+      "es-ehr-services.saude.gov.br",
+      "go-ehr-services.saude.gov.br",
+      "ma-ehr-services.saude.gov.br",
+      "mg-ehr-services.saude.gov.br",
+      "ms-ehr-services.saude.gov.br",
+      "mt-ehr-services.saude.gov.br",
+      "pa-ehr-services.saude.gov.br",
+      "pb-ehr-services.saude.gov.br",
+      "pe-ehr-services.saude.gov.br",
+      "pi-ehr-services.saude.gov.br",
+      "pr-ehr-services.saude.gov.br",
+      "rj-ehr-services.saude.gov.br",
+      "rn-ehr-services.saude.gov.br",
+      "ro-ehr-services.saude.gov.br",
+      "rr-ehr-services.saude.gov.br",
+      "rs-ehr-services.saude.gov.br",
+      "sc-ehr-services.saude.gov.br",
+      "se-ehr-services.saude.gov.br",
+      "sp-ehr-services.saude.gov.br",
+      "to-ehr-services.saude.gov.br"
+    ],
+    "service_api": {
+      "classes": [
+        "InteropService"
+      ],
+      "module": "applications.med_interop.service_api"
+    },
+    "urls": "applications.med_interop.urls"
+  },
+  "version": "0.5.0"
+}

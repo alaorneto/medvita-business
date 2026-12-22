@@ -1,0 +1,15 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Resultados recebidos" %} · {% translate "Interoperabilidade" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Interoperabilidade" %}</p><h1>{% translate "Resultados recebidos" %}</h1><p class="page-description">{% translate "Os resultados que os laboratórios enviaram. Nada entra no prontuário sozinho: quem escreve o prontuário confere o paciente, o pedido e os marcadores e lança." %}</p></div></div>
+{% include "med_interop/_nav.html" %}
+<nav class="link-tabs" aria-label="{% translate "Situação" %}">{% for key, label in tabs %}<a href="?tab={{ key }}"{% if key == tab %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Resultados recebidos" %}</caption>
+<thead><tr><th scope="col" class="col-date">{% translate "Recebido em" %}</th><th scope="col">{% translate "Paciente" %}</th><th scope="col">{% translate "Laboratório" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead>
+<tbody>{% for item in rows %}{% with result=item.result %}<tr>
+<td class="col-date" data-label="{% translate "Recebido em" %}">{{ result.received_at|moment }}</td>
+<td data-label="{% translate "Paciente" %}"><span class="cell-primary">{% if item.patient %}{{ item.patient }}{% elif result.patient_name %}{{ result.patient_name }}{% else %}{% translate "Sem dados" %}{% endif %}</span>{% if not result.patient_id and result.status != "expired" and result.status != "dismissed" %}<span class="cell-secondary">{% translate "Paciente não reconhecido" %}</span>{% endif %}</td>
+<td data-label="{% translate "Laboratório" %}">{{ result.source_name }}<span class="cell-secondary">{% blocktranslate count total=result.result_count %}{{ total }} resultado{% plural %}{{ total }} resultados{% endblocktranslate %}</span></td>
+<td data-label="{% translate "Situação" %}">{{ result.status|status_badge:status_domain }}{% for text in item.reasons %}<span class="cell-secondary">{{ text }}</span>{% endfor %}</td>
+<td class="col-actions">{% if result.status == "review" or result.status == "ready" %}<a class="btn btn-secondary btn-sm" href="{% url 'med_interop:result' organization_id result.sysid %}">{% translate "Conferir" %}</a>{% endif %}</td>
+</tr>{% endwith %}{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhum resultado nesta situação.") icon="documents"|concept_icon %}{% endfor %}</tbody></table></div>
+{% endblock %}

@@ -197,6 +197,10 @@ path = "med_inventory/manifest.json"
 search = '"version": "{current}"'
 
 [[versioning.files]]
+path = "med_interop/manifest.json"
+search = '"version": "{current}"'
+
+[[versioning.files]]
 path = "med_reception/manifest.json"
 search = '"version": "{current}"'
 
@@ -206,6 +210,14 @@ search = '"version": "{current}"'
 
 [[versioning.files]]
 path = "med_telehealth/manifest.json"
+search = '"version": "{current}"'
+
+[[versioning.files]]
+path = "med_assistant/manifest.json"
+search = '"version": "{current}"'
+
+[[versioning.files]]
+path = "med_insurance/manifest.json"
 search = '"version": "{current}"'
 
 # Contratos que outras apps consomem. Remover um arquivo pede major (minor em 0.x).

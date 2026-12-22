@@ -4,12 +4,13 @@ Os indicadores de gestão da clínica (#24), no grupo **Gestão** do trilho: a a
 
 ## Contract
 
-**Dependências.** Agenda médica (os eventos das consultas, as agendas, os profissionais e a grade), Financeiro (os relatórios de recebimentos e de vencidos) e Pacientes (o fuso e o assistente de configuração). Todas pelo `service_api`.
+**Dependências.** Agenda médica (os eventos das consultas, as agendas, os profissionais e a grade), Financeiro (os relatórios de recebimentos e de vencidos) e Pacientes (o fuso e o assistente de configuração). Todas pelo `service_api`. O Convênios é opcional e chega só pelos eventos dele.
 
 **Tabelas.**
 
 - `InsightsBoard`: contêiner, um por organização, criado no assistente de configuração (passo "Indicadores", ordem 70): a administração da clínica cuida dele (metas e importação) e o financeiro o consulta, por padrão.
 - `AppointmentFact`: uma consulta como os eventos a contaram: a consulta, a agenda e o tipo pelo `sysid`, o modo, a modalidade, a situação, o início e o fim, a hora da marcação (do evento de marcação), a hora, o motivo e a origem do cancelamento, a fonte (eventos ou histórico) e a última revisão aplicada. Nunca o paciente.
+- `InsuranceFact`: uma guia de convênio como os eventos a contaram: a guia e a operadora pelo `sysid`, o nome da operadora, o dia da consulta, o faturado, o pago e o glosado em centavos e a última revisão aplicada. Nunca o paciente, a carteirinha, o procedimento nem o número da guia.
 - `Goal`: a meta de um profissional num mês, em receita recebida (centavos) ou consultas realizadas.
 
 **Agenda (#26).** Por agenda e no total, pelos dias locais do início das consultas:
@@ -23,11 +24,18 @@ Os indicadores de gestão da clínica (#24), no grupo **Gestão** do trilho: a a
 
 **Dinheiro (#27).** Do `receipts_report` e do `receivables` do Financeiro, como quem abre a página: faturado e contas emitidas no período (não canceladas), ticket médio, recebido líquido (pagamentos menos estornos) por forma e por profissional (o da consulta da conta) e o saldo em atraso hoje. Quem não lê o financeiro não vê a seção.
 
+**Convênios (#28).** Com o Convênios ativo na organização, e para quem lê algum caixa do Financeiro, as guias das consultas do período por operadora e no total:
+
+- **Faturado**, **pago** e **glosado** são a situação da guia no último evento: um recurso aceito sai do glosado.
+- **Taxa de glosa** = glosado ÷ faturado. **Sem resposta** = o que a operadora ainda não pagou nem glosou.
+- As guias contam a partir da configuração dos indicadores. O filtro de agenda e de profissional não vale aqui: o evento não os leva.
+- Sem o Convênios ativo, o painel some; os fatos ficam e voltam com ele.
+
 **Filtros e CSV (#29).** Período (até 366 dias), agenda e profissional, entre as agendas que o ator lê. O CSV tem uma linha por agenda e o total, separado por ponto e vírgula, com as células que começam por `=`, `+`, `-` ou `@` protegidas.
 
 **Metas (#30).** Por profissional, mês e medida (uma de cada). O progresso é o recebido do profissional no mês (pelo relatório do Financeiro, como o ator) ou as consultas realizadas nas agendas dele. Sem leitura do financeiro, a meta de receita mostra "Sem leitura do financeiro".
 
-**Registros.** Um consumidor por evento de consulta da agenda (`med_insights.fact_on_<evento>`), o passo de configuração `med_insights.board` e a entrada "Indicadores" do trilho, em Gestão.
+**Registros.** Um consumidor por evento de consulta da agenda (`med_insights.fact_on_<evento>`), um para os das guias do Convênios (`med_insights.insurance_facts`), o passo de configuração `med_insights.board` e a entrada "Indicadores" do trilho, em Gestão.
 
 ## Acceptance
 
@@ -35,5 +43,6 @@ Os indicadores de gestão da clínica (#24), no grupo **Gestão** do trilho: a a
 - Cancelamento por motivo e antecedência vêm do evento; a falta conta na taxa só contra as realizadas.
 - Os totais do financeiro batem com o relatório de recebimentos; o estorno sai do recebido.
 - O ator não vê agenda nem profissional que não lê, nem pelo filtro nem pelo CSV.
+- O faturado e o glosado de cada operadora batem com as guias; um evento repetido ou atrasado não muda nada, e o painel some sem o Convênios.
 - A meta de receita progride com o recebido do profissional; a de consultas, com as realizadas.
 - Quem só lê os indicadores não cadastra meta nem importa o histórico.

@@ -1,0 +1,5 @@
+{% load i18n skeleton_format %}{# The panel "Convênios" of the patient's summary: each card Medvita Core keeps and the operator it is billed to. #}
+<ul class="plain-list">{% for card in cards %}<li><span class="font-medium text-heading">{{ card.insurer_name }}</span>{% if card.plan_name %} · {{ card.plan_name }}{% endif %}
+<p class="helptext mt-1">{% translate "Carteirinha" %} <span translate="no">{{ card.card_number }}</span>{% if card.valid_until %} · {% translate "Validade:" %} {{ card.valid_until|moment:"date" }}{% endif %}</p>
+{% if linked %}<p class="mt-1">{% if card.operator_id %}{% blocktranslate with name=card.operator_name %}Faturada para {{ name }}{% endblocktranslate %}{% else %}{% translate "Operadora não cadastrada nos convênios" %}{% endif %}</p>{% endif %}</li>{% endfor %}</ul>
+{% if linked %}<p class="mt-2"><a class="btn btn-secondary btn-sm" href="{% url 'med_insurance:home' organization_id %}">{% translate "Ver as guias" %}</a></p>{% endif %}

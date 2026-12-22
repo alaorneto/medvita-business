@@ -1,0 +1,6 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Interoperabilidade" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Interoperabilidade" %}</h1></div></div>
+{% include "skeleton/web/components/empty-state.html" with message=_("A Interoperabilidade ainda não foi configurada nesta organização, ou você não tem acesso a ela.") hint=_("A configuração cria o livro dos envios à RNDS; depois, o CNES, o identificador do solicitante e o certificado ficam em Configurações › Interoperabilidade.") icon="documents"|concept_icon %}
+<p><a class="btn btn-secondary" href="{% url 'med_interop:setup' organization_id %}">{% translate "Configurar a Interoperabilidade" %}</a></p>
+{% endblock %}

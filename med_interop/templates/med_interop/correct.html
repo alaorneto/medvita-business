@@ -1,0 +1,8 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Corrigir a dose" %} · {{ patient.code }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'med_interop:patient' organization_id record.patient_id %}">{{ patient.display_name }}</a></li><li><span aria-current="page">{{ record.vaccine_name }}</span></li></ol></nav><h1>{% translate "Corrigir a dose" %} {{ record.status|status_badge:status_domain }}</h1><p class="page-description">{% translate "Um registro novo, que substitui na RNDS o enviado. Quando a RNDS o aceita, o anterior fica substituído; se ela o recusa, o anterior continua valendo." %}</p></div></div>
+<form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ record.revision }}"><input type="hidden" name="token" value="{{ token }}">
+<h2>{% translate "Dose corrigida" %}</h2>
+{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Corrigir e enviar" %}</button><a class="btn btn-ghost" href="{% url 'med_interop:patient' organization_id record.patient_id %}">{% translate "Cancelar" %}</a></div></form>
+{% endblock %}

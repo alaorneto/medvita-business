@@ -49,10 +49,10 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
 | `med_packages` | `io.medvita.packages` | Pacotes | Financeiro, Agenda médica, Pacientes |
 | `med_telehealth` | `io.medvita.telehealth` | Telemedicina | Pacientes, Agenda médica, Prontuário; Prescrição pelo registro de serviços e Portal do paciente pelo encaixe da página inicial, quando ativos |
 | `med_reception` | `io.medvita.reception` | Recepção | Pacientes, Agenda médica, Mensagens (opcional) |
-| `med_insights` | `io.medvita.insights` | Indicadores | Pacientes, Agenda médica, Financeiro; Convênios quando existir (#28) |
+| `med_insights` | `io.medvita.insights` | Indicadores | Pacientes, Agenda médica, Financeiro; Convênios (opcional, só pelos eventos) |
 | `med_inventory` | `io.medvita.inventory` | Estoque | Prontuário, Financeiro, Pacientes |
-| `med_interop` | `io.medvita.interop` | Interoperabilidade | Pacientes, Prontuário, Assinatura digital |
-| `med_assistant` | `io.medvita.assistant` | Assistente | Prontuário |
+| `med_interop` | `io.medvita.interop` | Interoperabilidade | Pacientes, Prontuário, Agenda médica, Assinatura digital |
+| `med_assistant` | `io.medvita.assistant` | Assistente | Pacientes, Prontuário e a Agenda médica de que ele depende (a ficha com conselho de quem assina) |
 
 Pacientes, Agenda médica, Prontuário e Financeiro são apps do Medvita Core; as demais são daqui. A ordem da tabela é a do roteiro (`docs/roadmap.md`, epic #3), que respeita essas dependências. Dependência opcional é usada só quando a outra app está ativa, por registry ou evento, nunca por import obrigatório.
 
@@ -60,9 +60,11 @@ Cada dependência é declarada em `dependencies` do manifesto da app, com a faix
 
 O Repasse e rateio usa a app Equipamentos só pelos eventos `med_equipment.equipment_used` e `med_equipment.cost_recorded`; sem ela ativa, o rateio por equipamento some e o resto funciona.
 
-O A1 do CNPJ guardado pela Assinatura digital só é usado pelo sistema, em job das apps da lista `A1_APPS` do `service_api` dela (hoje só a NFS-e): a app que chama é lida da pilha de chamadas, nunca de um argumento.
+O A1 do CNPJ guardado pela Assinatura digital só é usado pelo sistema, em job das apps da lista `A1_APPS` do `service_api` dela (hoje a NFS-e e a Interoperabilidade): a app que chama é lida da pilha de chamadas, nunca de um argumento.
 
 A Pré-consulta envia o link pela Mensagens só quando ela está ativa, pelo serviço que a Mensagens exporta (#176); sem ela, a recepção copia o link ou mostra o QR code. As respostas entram no cadastro e no prontuário só pelo membro que as revisa, pelos serviços do Core (`med_intake/docs/adr.md`).
+
+Os Convênios leem a carteirinha do paciente só pelo `PatientService` do Medvita Core e a copiam na guia emitida; a guia nasce e é emitida, sem ator, no evento da consulta realizada de convênio, com a conta da operadora no Financeiro fora do saldo do paciente; o que não se completa espera o faturista, que pode escolher a carteirinha do paciente (`med_insurance/docs/adr.md`). O recebimento da operadora é um pagamento da conta da guia no Financeiro, confirmado pelo faturista, e o estorno nele volta à guia pelo evento `payment_reversed`; a guia publica `guide_issued` e `guide_reconciled`, sem dado pessoal, para os Indicadores. A elegibilidade da carteirinha é consultada no webservice TISS da operadora por um job de sistema, pela interface `backends/` e pelo `OutboundService` do núcleo, só nos hosts declarados no manifesto. A autorização prévia do procedimento vai pelo mesmo caminho, e a indicação clínica que o profissional da consulta manda com ela fica num registro só dele. O lote XML, o demonstrativo da operadora e as glosas são da app, lidos e validados pelos XSD do TISS com a `lxml` do núcleo. A tabela TUSS é global, como a CID-10, e o operador a carrega com `load_insurance_tuss`.
 
 Laudo de exame não é app daqui: a emissão é do prontuário do Medvita Core (alaorneto/medvita-core#356). A Assinatura digital assina o laudo emitido pelo encaixe e pelo evento que o Core publica (#160).
 
@@ -72,8 +74,8 @@ No sistema de design **v6** (`DESIGN.md` do Medvita Core, pranchas `E0` e `E2`, 
 
 | Grupo no trilho | Apps do Business (quando contratadas e ativas) |
 |---|---|
-| **Atendimento** | Telemedicina (`med_telehealth`), Pré-consulta (`med_intake`) e Recepção (`med_reception`), além de apps clínicas que criam registros de atendimento |
+| **Atendimento** | Telemedicina (`med_telehealth`), Pré-consulta (`med_intake`), Recepção (`med_reception`) e Assistente (`med_assistant`), além de apps clínicas que criam registros de atendimento |
 | **Relacionamento** | Mensagens (`med_messages`) e Portal do paciente (`med_portal`). Enquanto o Portal não existir ou não estiver contratado, um grupo de um item se junta ao assunto mais próximo — Mensagens entra em **Atendimento** |
-| **Gestão** | Receita Saúde (`med_health_receipt`), Equipamentos (`med_equipment`), Repasse e rateio (`med_payout`), Pacotes (`med_packages`), Estoque (`med_inventory`), Indicadores (`med_insights`), além de apps fiscais e financeiras |
+| **Gestão** | Receita Saúde (`med_health_receipt`), Equipamentos (`med_equipment`), Repasse e rateio (`med_payout`), Convênios (`med_insurance`), Pacotes (`med_packages`), Estoque (`med_inventory`), Indicadores (`med_insights`), além de apps fiscais e financeiras |
 
 Apps sem entrada própria no trilho (como Assinatura digital, Prescrição e Pagamento online) se plugam nas telas do Core por painéis de extensão, ações e eventos — sempre sem marcador "Business" nem selo de suíte (`docs/extension-points.md`). Planos, suítes e add-ons ficam em **Configurações › Plano e aplicativos**.

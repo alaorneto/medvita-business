@@ -1,0 +1,22 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Assistente" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Assistente" %}</h1><p class="page-description">{% translate "As suas consultas gravadas e os resumos de histórico que você pediu. O assistente é usado de dentro do atendimento em rascunho." %}</p></div>
+{% if assistant.manages %}<div class="flex flex-wrap gap-2"><a class="btn btn-secondary" href="{% url 'med_assistant:settings' organization_id %}">{% translate "Termo de uso" %}</a></div>{% endif %}</div>
+{% if not assistant.current %}<div class="message warning mb-6" role="status"><div class="min-w-0">{% translate "O termo de uso do assistente mudou. Até o administrador aceitá-lo de novo, nada é gravado nem resumido." %}</div></div>{% endif %}
+<section class="mb-6" aria-labelledby="recordings-heading"><h2 id="recordings-heading">{% translate "Consultas gravadas" %}</h2>
+<div class="table-scroll table-stack"><table><caption class="sr-only">{% translate "Consultas gravadas" %}</caption>
+<thead><tr><th scope="col" class="col-date">{% translate "Gravada em" %}</th><th scope="col">{% translate "Paciente" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead>
+<tbody>{% for row, patient in recordings %}<tr>
+<td data-label="{% translate "Gravada em" %}">{% if row.status == "drafted" %}<a class="cell-primary" href="{% url 'med_assistant:encounter' organization_id row.patient_id row.chart_id row.encounter_id %}">{{ row.created_at|moment }}</a>{% else %}{{ row.created_at|moment }}{% endif %}</td>
+<td data-label="{% translate "Paciente" %}">{{ patient }}</td>
+<td data-label="{% translate "Situação" %}">{{ row.status|status_badge:recording_domain }}{% if row.redacted %}<span class="cell-secondary">{% translate "Texto apagado" %}</span>{% endif %}</td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhuma consulta gravada.") icon="documents"|concept_icon %}{% endfor %}</tbody></table></div></section>
+<section class="mb-6" aria-labelledby="summaries-heading"><h2 id="summaries-heading">{% translate "Resumos do histórico" %}</h2>
+<div class="table-scroll table-stack"><table><caption class="sr-only">{% translate "Resumos do histórico" %}</caption>
+<thead><tr><th scope="col" class="col-date">{% translate "Pedido em" %}</th><th scope="col">{% translate "Paciente" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead>
+<tbody>{% for row, patient in summaries %}<tr>
+<td data-label="{% translate "Pedido em" %}">{{ row.created_at|moment }}</td>
+<td data-label="{% translate "Paciente" %}">{{ patient }}</td>
+<td data-label="{% translate "Situação" %}">{{ row.status|status_badge:summary_domain }}<span class="cell-secondary">{% blocktranslate count count=row.encounters %}{{ count }} atendimento lido{% plural %}{{ count }} atendimentos lidos{% endblocktranslate %}</span></td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum resumo pedido.") icon="documents"|concept_icon %}{% endfor %}</tbody></table></div></section>
+{% endblock %}

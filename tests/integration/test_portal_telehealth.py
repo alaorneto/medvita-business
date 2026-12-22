@@ -8,6 +8,7 @@ alaorneto/skeleton#1457); neither app imports the other.
 
 from __future__ import annotations
 
+import re
 from urllib.parse import urlsplit
 
 from django.test import Client
@@ -42,7 +43,12 @@ def test_the_home_lists_the_teleconsultation_and_the_person_enters_after_the_ter
     with scenario.on_monday(8, 50):
         home = people.home(client).content.decode()
         assert base in home and "Entrar na sala" in home and "10:00" not in home
-        entered = client.post(base)
+        # As a browser does (#246): the panel's form carries the CSRF token of the page.
+        client.handler.enforce_csrf_checks = True
+        form = home[home.index(f'action="{base}"') :].split("</form>")[0]
+        token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', form)
+        assert token and client.post(base).status_code == 403
+        entered = client.post(base, {"csrfmiddlewaretoken": token[1]})
         assert entered.status_code == 303 and "/l/" in entered["Location"]
         room = urlsplit(entered["Location"]).path
         page = Client().get(room)

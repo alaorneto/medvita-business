@@ -1,0 +1,18 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_insurance_format %}{% block title %}{% translate "Demonstrativos" %} · {% translate "Convênios" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Demonstrativos" %}</h1><p class="page-description">{% translate "Os demonstrativos de análise de conta que as operadoras devolvem: o que cada guia teve liberado e glosado, com o motivo TISS. Importar o mesmo demonstrativo de novo não muda nada." %}</p></div></div>
+{% include "med_insurance/_nav.html" %}
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Demonstrativos" %}</caption>
+<thead><tr><th scope="col">{% translate "Demonstrativo" %}</th><th scope="col">{% translate "Operadora" %}</th><th scope="col" class="col-num">{% translate "Guias" %}</th><th scope="col" class="amount col-num">{% translate "Informado" %}</th><th scope="col" class="amount col-num">{% translate "Liberado" %}</th><th scope="col" class="amount col-num">{% translate "Glosado" %}</th></tr></thead>
+<tbody>{% for row in statements %}<tr>
+<td data-label="{% translate "Demonstrativo" %}"><a href="{% url 'med_insurance:statement' organization_id row.sysid %}" translate="no">{{ row.number }}</a><span class="cell-secondary">{% translate "Emitido em" %} {{ row.issued_on|moment:"date" }}</span></td>
+<td data-label="{% translate "Operadora" %}">{{ row.operator_name }}</td>
+<td class="col-num" data-label="{% translate "Guias" %}">{{ row.guide_count }}{% if row.unmatched_count %}<span class="cell-secondary">{% blocktranslate count count=row.unmatched_count %}{{ count }} não encontrada{% plural %}{{ count }} não encontradas{% endblocktranslate %}</span>{% endif %}</td>
+<td class="amount col-num" data-label="{% translate "Informado" %}">{{ row.informed|reais }}</td>
+<td class="amount col-num" data-label="{% translate "Liberado" %}">{{ row.released|reais }}</td>
+<td class="amount col-num" data-label="{% translate "Glosado" %}">{{ row.glossed|reais }}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhum demonstrativo importado.") icon="documents"|concept_icon %}{% endfor %}</tbody></table></div>
+{% if book.writable %}<section class="card max-w-3xl mb-6" aria-labelledby="import-heading"><h2 id="import-heading">{% translate "Importar um demonstrativo" %}</h2>
+{% if problems %}<div class="alert alert-danger mt-4" role="alert"><p>{% translate "O demonstrativo não foi importado:" %}</p><ul>{% for item in problems %}<li>{{ item }}</li>{% endfor %}</ul></div>{% endif %}
+<form method="post" enctype="multipart/form-data" class="mt-4">{% csrf_token %}{% include "med_insurance/_form_grid.html" with form=form %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Importar" %}</button></div></form></section>{% endif %}
+{% endblock %}

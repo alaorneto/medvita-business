@@ -21,7 +21,7 @@ A chave privada fica numa máquina confiável, fora do Git. Uma chave diferente 
 
 Sem a chave cadastrada, o passo 3 só avisa e a release fica sem pacotes. Depois de cadastrar, publique à mão: `gh workflow run publish.yml -f tag=v<versão>`. Uma pré-release também é publicada à mão, e entra no canal dela (`alpha`, `beta` ou `rc`).
 
-As versões v0.1.0 a v0.3.0 são anteriores a essa rotina e não têm pacotes.
+As versões v0.1.0 a v0.5.0 são anteriores a essa rotina e não têm pacotes.
 
 ## O índice
 

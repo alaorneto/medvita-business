@@ -1,0 +1,5 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Assistente" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Assistente" %}</h1></div></div>
+{% include "skeleton/web/components/empty-state.html" with message=_("O assistente ainda não foi configurado nesta organização, ou não foi liberado para você.") hint=_("O administrador aceita o termo de uso na configuração da clínica; depois, cada médico usa o assistente nos próprios atendimentos.") icon="documents"|concept_icon %}
+{% endblock %}

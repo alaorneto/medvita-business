@@ -9,8 +9,8 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.30.0,<0.31.0",
-    "io.medvita.scheduling": ">=0.30.0,<0.31.0"
+    "io.medvita.patients": ">=0.31.0,<0.32.0",
+    "io.medvita.scheduling": ">=0.31.0,<0.32.0"
   },
   "description": "Painel de chamada da sala de espera, sem o nome do paciente, check-in pelo link da consulta ou pelo QR code da recepção e chegada pelo totem.",
   "files": [],
@@ -141,5 +141,5 @@
     },
     "urls": "applications.med_reception.urls"
   },
-  "version": "0.3.0"
+  "version": "0.5.0"
 }

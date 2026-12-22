@@ -1,0 +1,122 @@
+{
+  "app_config": "applications.med_assistant.apps.MedAssistantConfig",
+  "app_id": "io.medvita.assistant",
+  "app_label": "med_assistant",
+  "compatibility": {
+    "django": ">=6.1,<6.2",
+    "python": ">=3.12,<3.15",
+    "skeleton": ">=0.41.0,<0.42.0"
+  },
+  "conflicts": {},
+  "dependencies": {
+    "io.medvita.patients": ">=0.31.0,<0.32.0",
+    "io.medvita.records": ">=0.31.0,<0.32.0",
+    "io.medvita.scheduling": ">=0.31.0,<0.32.0"
+  },
+  "description": "Assistente de IA no atendimento, opcional: com o consentimento do paciente, a consulta gravada vira rascunho das seções, que o médico revisa e salva; e o resumo do histórico do paciente, pedido pelo médico. Nada é assinado pela app.",
+  "files": [],
+  "kind": "app",
+  "lifecycle": {
+    "backup": true,
+    "data_retention": "retain",
+    "maintenance": true
+  },
+  "manifest_version": 2,
+  "migrations": {
+    "from_versions": ">=0.0.0",
+    "labels": [
+      "med_assistant"
+    ],
+    "leaves": [
+      "0002_record_infrastructure"
+    ]
+  },
+  "name": "Assistente",
+  "package_name": "med_assistant",
+  "publisher": "katua-tech",
+  "python_dependencies": [],
+  "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_patients.physician",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_assistant.assistant"
+          }
+        ]
+      }
+    ],
+    "administration": {
+      "configuration_sections": [],
+      "screens": [
+        {
+          "id": "settings",
+          "kind": "custom",
+          "label": "Assistente",
+          "order": 40,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_assistant:settings"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
+    },
+    "configuration_fields": [],
+    "default_enabled": false,
+    "documentation_root": "docs",
+    "model_ui": [],
+    "navigation": [
+      {
+        "action": "read",
+        "label": "Assistente",
+        "subject": "Atendimento",
+        "table_key": "med_assistant.assistant",
+        "url_name": "med_assistant:home"
+      }
+    ],
+    "outbound_hosts": [
+      "bedrock-runtime.sa-east-1.amazonaws.com",
+      "s3.sa-east-1.amazonaws.com",
+      "transcribe.sa-east-1.amazonaws.com"
+    ],
+    "secret_fields": [
+      {
+        "name": "aws_access_key_id",
+        "label": "Chave de acesso da AWS",
+        "help_text": "O identificador da chave de acesso do usuário IAM da plataforma que chama o Amazon Transcribe, o Amazon S3 e o Amazon Bedrock em sa-east-1. Vale para todas as clínicas.",
+        "scope": "instance"
+      },
+      {
+        "name": "aws_secret_access_key",
+        "label": "Chave secreta da AWS",
+        "help_text": "A chave secreta dessa chave de acesso. Fica cifrada, só o job do assistente a lê e ela nunca aparece de novo. Vale para todas as clínicas.",
+        "scope": "instance"
+      },
+      {
+        "name": "aws_s3_bucket",
+        "label": "Bucket de trabalho da transcrição",
+        "help_text": "O bucket do Amazon S3 em sa-east-1 em que o áudio e a transcrição ficam só enquanto o Amazon Transcribe trabalha; a app apaga os dois em seguida. Vale para todas as clínicas.",
+        "scope": "instance"
+      }
+    ],
+    "service_api": {
+      "classes": [
+        "AssistantService"
+      ],
+      "module": "applications.med_assistant.service_api"
+    },
+    "urls": "applications.med_assistant.urls"
+  },
+  "version": "0.5.0"
+}
