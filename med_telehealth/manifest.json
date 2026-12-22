@@ -80,11 +80,12 @@
         {
           "id": "settings",
           "kind": "custom",
-          "label": "Teleconsulta",
-          "order": 30,
+          "label": "Teleconsultas",
+          "order": 70,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.messages",
           "url_name": "med_telehealth:settings"
         }
       ],
@@ -100,15 +101,7 @@
     "default_enabled": false,
     "documentation_root": "docs",
     "model_ui": [],
-    "navigation": [
-      {
-        "action": "read",
-        "label": "Teleconsultas",
-        "subject": "Atendimento",
-        "table_key": "med_telehealth.telehealth",
-        "url_name": "med_telehealth:home"
-      }
-    ],
+    "navigation": [],
     "portal_urls": "applications.med_telehealth.portal_urls",
     "public_links": [
       {

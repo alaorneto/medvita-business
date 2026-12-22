@@ -173,7 +173,42 @@ def test_without_the_video_server_the_entry_says_so(scenario, monkeypatch):
         with scenario.clinic.as_user(scenario.side.doctor) as doctor:
             issued = TelehealthService().enter(actor=doctor, appointment_id=booked.sysid)
         page = visit(urlsplit(issued.url).path)
-    assert page.status_code == 503 and "fora do ar" in page.content.decode()
+    text = page.content.decode()
+    assert page.status_code == 503 and "fora do ar" in text and "não é no seu celular" in text
+    assert "Tentar de novo" in text and "Falar com a clínica" in text
+
+
+def test_each_page_of_the_link_says_what_to_do_and_how_to_talk_to_the_clinic(scenario):
+    """#230: early, over and closed; the term stays before the button, and the phone is the clinic's."""
+    with scenario.clinic.as_user(scenario.side.admin) as admin:
+        scheduling = SchedulingService()
+        practice = scheduling.practice(actor=admin)
+        scheduling.update_practice(
+            actor=admin,
+            changes=(("phone", "11 3333-4444"),),
+            expected_revision=practice.revision,
+        )
+    booked = scenario.book(9)
+    scenario.send_links(7)
+    path = scenario.sent_path()
+    with scenario.on_monday(8):
+        early = visit(path).content.decode()
+        assert "A sala abre às 08:45" in early and "Volte a este mesmo link" in early and 'name="agree"' not in early
+        assert 'href="tel:1133334444"' in early
+    with scenario.on_monday(8, 50):
+        ready = visit(path).content.decode()
+        assert ready.index('name="agree"') < ready.index("Concordar e entrar na sala")
+        assert "toque em Permitir" in ready and 'href="tel:' in ready
+    with scenario.on_monday(10, 25):
+        assert visit(path).status_code == 200
+    with scenario.clinic.as_system():
+        row = Room.objects.get(appointment_id=booked.sysid)
+        row.status, row.closed_reason = Room.Status.CLOSED, "in_person"
+        row.save()
+    with scenario.on_monday(8, 50):
+        closed = visit(path)
+    text = closed.content.decode()
+    assert closed.status_code == 404 and "a clínica enviou um link novo" in text and 'href="tel:' in text
 
 
 def test_another_organization_sees_no_room(scenario):

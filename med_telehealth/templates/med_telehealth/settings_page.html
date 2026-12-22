@@ -1,0 +1,9 @@
+{% extends "med_patients/settings_base.html" %}{% load i18n %}{% comment %}
+A page of Configurações › Mensagens e portal (#230): the settings menu on the side, the place over the title and the
+tabs of the area. A page fills ``heading``, ``description`` and ``body``; the app has one screen in the area.
+{% endcomment %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% if settings_current.eyebrow %}{{ settings_current.eyebrow }}{% else %}{% translate "Configuração" %} · {% translate "Mensagens e portal" %}{% endif %}</p><h1>{% block heading %}{% endblock %}</h1>{% block description %}{% endblock %}</div></div>
+{% translate "Configuração das teleconsultas" as own_label %}{% include "med_patients/_settings_tabs.html" with own_tabs="med_telehealth/_settings_nav.html" %}
+{% block body %}{% endblock %}
+{% endblock %}
