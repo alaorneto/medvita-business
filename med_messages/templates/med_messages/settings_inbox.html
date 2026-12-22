@@ -1,0 +1,4 @@
+{% extends "med_messages/settings_page.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Conversas" %} · {% translate "Configuração" %} · {{ site_name }}{% endblock %}
+{% block heading %}{% translate "Conversas" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "Ligue quando quiser. Não é preciso para começar a atender." %}</p>{% endblock %}
+{% block body %}<form method="post" class="card max-w-3xl">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" with hide_marks=True %}<div class="form-actions"><a class="btn btn-secondary" href="{% url 'web:organization-admin' organization_id %}">{% translate "Agora não" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Criar caixa" %}</button></div></form>{% endblock %}

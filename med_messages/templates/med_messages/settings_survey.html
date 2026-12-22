@@ -1,0 +1,4 @@
+{% extends "med_messages/settings_page.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Ligar a pesquisa numa agenda" %} · {% translate "Configuração" %} · {{ site_name }}{% endblock %}
+{% block heading %}{% translate "Ligar a pesquisa numa agenda" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "O paciente recebe a pesquisa depois de a consulta ser concluída." %}</p>{% endblock %}
+{% block body %}<form method="post" class="card max-w-3xl">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}<div class="form-actions"><a class="btn btn-secondary" href="{% url 'med_messages:settings_surveys' organization_id %}">{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Ligar pesquisa" %}</button></div></form>{% endblock %}

@@ -13,7 +13,10 @@ class SetupForm(forms.Form):
         label=gettext_lazy("Quem vê as mensagens enviadas aos pacientes"),
         required=False,
         widget=forms.CheckboxSelectMultiple,
-        help_text=gettext_lazy("O histórico mostra o tipo, o canal e a situação de cada mensagem, nunca o contato."),
+        help_text=gettext_lazy(
+            "Cada mensagem sai pelo canal preferido do cadastro e só com consentimento. O histórico mostra o tipo, o "
+            "canal e a situação de cada uma, nunca o contato."
+        ),
     )
 
     def __init__(self, *args: Any, groups: Any = (), **kwargs: Any) -> None:
@@ -26,14 +29,14 @@ class WhatsAppForm(forms.Form):
         label=gettext_lazy("Identificador do número"),
         required=False,
         max_length=30,
-        help_text=gettext_lazy("O “Phone number ID” do número da clínica no WhatsApp Manager da Meta."),
+        help_text=gettext_lazy("No WhatsApp Manager, em Números de telefone."),
         widget=forms.TextInput(attrs={"autocomplete": "off", "inputmode": "numeric"}),
     )
     business_account_id = forms.CharField(
         label=gettext_lazy("Identificador da conta"),
         required=False,
         max_length=30,
-        help_text=gettext_lazy("O “WhatsApp Business Account ID” da clínica."),
+        help_text=gettext_lazy("É o WhatsApp Business Account ID."),
         widget=forms.TextInput(attrs={"autocomplete": "off", "inputmode": "numeric"}),
     )
 
@@ -113,8 +116,12 @@ class MonthForm(forms.Form):
 
 
 class PeriodForm(forms.Form):
-    date_from = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(attrs={"type": "date"}))
-    date_to = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(attrs={"type": "date"}))
+    date_from = forms.DateField(
+        label=gettext_lazy("De"), widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
+    )
+    date_to = forms.DateField(
+        label=gettext_lazy("Até"), widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
+    )
 
 
 class CampaignForm(forms.Form):
@@ -139,7 +146,9 @@ class CampaignForm(forms.Form):
         ),
     )
     template = forms.ChoiceField(label=gettext_lazy("Modelo"))
-    send_date = forms.DateField(label=gettext_lazy("Dia do envio"), widget=forms.DateInput(attrs={"type": "date"}))
+    send_date = forms.DateField(
+        label=gettext_lazy("Dia do envio"), widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
+    )
     send_time = forms.TimeField(
         label=gettext_lazy("Hora do envio"), initial="09:00", widget=forms.TimeInput(attrs={"type": "time"})
     )
@@ -178,6 +187,7 @@ class InboxSetupForm(forms.Form):
         label=gettext_lazy("Quem atende as conversas dos pacientes"),
         required=False,
         widget=forms.CheckboxSelectMultiple,
+        help_text=gettext_lazy("Só os grupos escolhidos leem as conversas do WhatsApp da clínica."),
     )
 
     def __init__(self, *args: Any, groups: Any = (), **kwargs: Any) -> None:
@@ -219,3 +229,23 @@ class InboxSettingsForm(forms.Form):
         ),
     )
     expected_revision = forms.IntegerField(widget=forms.HiddenInput)
+
+
+class ForwardForm(forms.Form):
+    """To whom a conversation goes (#228): a professional of the agenda, or back to the reception."""
+
+    RECEPTION = "reception"
+
+    to = forms.ChoiceField(label=gettext_lazy("Para quem"), widget=forms.RadioSelect)
+    note = forms.CharField(
+        label=gettext_lazy("Recado para quem recebe"),
+        required=False,
+        max_length=500,
+        widget=forms.Textarea(attrs={"rows": 3}),
+        help_text=gettext_lazy("O paciente não vê este recado."),
+    )
+    expected_revision = forms.IntegerField(widget=forms.HiddenInput)
+
+    def __init__(self, *args: Any, choices: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["to"].choices = list(choices)
