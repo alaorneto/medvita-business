@@ -74,7 +74,8 @@ def panel(visit: PublicLinkVisit) -> HttpResponse | PublicLinkPage:
 
 
 def _panel_zone(calls: tuple[Any, ...]) -> str:
-    """The clinic's clock, from the appointment called last; the server's while nobody was called."""
+    """The clock of the practice that called last; the clinic's while nobody was called."""
+    from applications.med_patients.service_api import clinic_timezone
     from applications.med_scheduling.service_api import SchedulingService
 
     if calls:
@@ -82,7 +83,7 @@ def _panel_zone(calls: tuple[Any, ...]) -> str:
             return SchedulingService().appointment_notice(actor=None, appointment_id=calls[0].appointment_id).timezone
         except NotFound:
             pass
-    return timezone.get_current_timezone_name()
+    return clinic_timezone(actor=None).name
 
 
 def _birth_date(text: str) -> date | None:

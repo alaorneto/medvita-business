@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.test import Client
@@ -87,6 +88,23 @@ def test_the_panel_shows_the_initials_and_the_room_and_stops_when_revoked(scenar
     with scenario.clinic.as_user(scenario.side.reception) as actor:
         with pytest.raises(Forbidden):
             ReceptionService().add_device(actor=actor, kind="panel", name="TV", idempotency_key="x")
+
+
+def test_the_panel_shows_the_hour_of_the_clinic_before_anybody_is_called(scenario):
+    from datetime import UTC, datetime
+    from unittest import mock
+
+    from django.utils import timezone
+
+    from applications.med_patients.service_api import clinic_timezone
+
+    with scenario.clinic.as_user(scenario.side.admin) as admin:
+        zone = clinic_timezone(actor=admin).name
+    _device, path = scenario.add_device(Device.Kind.PANEL, "TV da entrada")
+    moment = datetime(2027, 1, 4, 15, 7, tzinfo=UTC)
+    with mock.patch("django.utils.timezone.now", return_value=moment), timezone.override("Asia/Tokyo"):
+        text = visit(path).content.decode()
+    assert f"{moment.astimezone(ZoneInfo(zone)):%H:%M}" in text and "00:07" not in text
 
 
 def test_the_kiosk_registers_the_arrival_and_never_tells_who_exists(scenario):
