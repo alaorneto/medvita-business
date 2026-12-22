@@ -114,6 +114,14 @@ def _encounter_url(request: HttpRequest, organization_id: UUID, header: Any) -> 
     return reverse("med_records:encounter_edit", args=(organization_id, header.encounter_id))
 
 
+def _active_allergies(request: HttpRequest, chart_id: UUID) -> tuple[Any, ...]:
+    """What the clinical strip of every page says the patient is allergic to, severe first."""
+    from applications.med_records.service_api import RecordsService
+
+    found = RecordsService().allergies(actor=request.user, chart_id=chart_id)
+    return tuple(item for item in found if item.status == "active")
+
+
 def _item_dict(item: Any) -> dict[str, str]:
     return {field: getattr(item, field) for field in FIELDS}
 
@@ -275,9 +283,7 @@ def _page(request: HttpRequest, organization_id: UUID, info: Any, **extra: Any) 
             rows[int(parts[1]) - 1].setdefault("errors", []).extend(str(text) for text in texts)
         else:
             general.extend(str(text) for text in texts)
-    allergies = tuple(
-        item for item in records.allergies(actor=request.user, chart_id=info.header.chart_id) if item.status == "active"
-    )
+    allergies = _active_allergies(request, info.header.chart_id)
     controls = {control.number: control for control in info.controls}
     saved = [item.medication for item in info.items]
     for number, row in enumerate(rows, start=1):
@@ -512,9 +518,8 @@ def _review_page(request: HttpRequest, organization_id: UUID, review: Any, statu
     records = RecordsService()
     document = records.document(actor=request.user, document_id=info.header.document_id)
     wanted = set(review.allergy_ids)
-    allergies = [
-        item for item in records.allergies(actor=request.user, chart_id=info.header.chart_id) if item.sysid in wanted
-    ]
+    active = _active_allergies(request, info.header.chart_id)
+    allergies = [item for item in active if item.sysid in wanted]
     context = {
         "organization_id": organization_id,
         "info": info,
@@ -522,6 +527,8 @@ def _review_page(request: HttpRequest, organization_id: UUID, review: Any, statu
         "patient": PatientService().header(actor=request.user, patient_id=info.patient_id),
         "document": document,
         "allergies": allergies,
+        # Every active one, cited or not: without them the clinical strip says that there is none.
+        "strip_allergies": active,
         "encounter_url": _encounter_url(request, organization_id, info.header),
         "consequences": [
             gettext("A receita é selada e não muda mais."),

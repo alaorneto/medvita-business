@@ -561,3 +561,17 @@ def test_the_signed_pdf_is_the_one_the_patient_gets(vault, settings, mailoutbox)
     response = Client().get(shared.url.removeprefix(PUBLIC_URL))
     assert shared.signed and response["Content-Type"] == "application/pdf"
     assert b"".join(response.streaming_content if response.streaming else [response.content]) == content
+
+
+def test_the_review_names_every_allergy_of_the_patient(rx):
+    """The strip of the review says the allergies the text does not cite too, never that there is none."""
+    with rx.doctor() as doctor:
+        RecordsService().add_allergy(
+            actor=doctor, chart_id=rx.chart_id, substance="Dipirona", severity="severe", idempotency_key="a1"
+        )
+    info = rx.fill(rx.start(), CREAM)
+    edit = reverse("med_prescription:edit", args=(rx.side.organization.pk, info.header.sysid))
+    fields = {f"items-0-{key}": value for key, value in CREAM.items()}
+    sent = {"expected_revision": info.revision, "item_count": 1, **fields, "action": "review"}
+    html = client_for(rx.side.doctor).post(edit, sent).content.decode()
+    assert "Texto que será emitido" in html and "Dipirona" in html and "Sem alergias registradas" not in html
