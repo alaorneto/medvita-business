@@ -1,7 +1,7 @@
 """Pages of the Digital signature app: every read and write goes through SignatureService.
 
-- **Configurações › Assinatura digital** (the administrator): the clinic's A1 for the NFS-e.
-- **Assinatura digital**, in the account menu (each professional): their account at the PSC and the
+- **Configuração › Prontuário › Assinatura digital** (the administrator): the clinic's A1 for the NFS-e.
+- **Assinatura digital**, in the account menu, under Você (each professional): their account at the PSC and the
   authorization of the session. The PSC's return comes back to ``psc/return/`` of the organization.
 
 No page shows a key, a token, a code, a password or the holder's CPF or CNPJ.
@@ -34,16 +34,26 @@ REFRESH = 2
 
 # Why an authorization did not work, as the professional reads it.
 AUTHORIZATION_ERRORS = {
-    "denied": gettext_lazy("Você não autorizou no provedor."),
+    "denied": gettext_lazy("Você não autorizou no provedor. Autorize de novo quando for assinar."),
     "not_configured": gettext_lazy("O provedor ainda não está configurado nesta plataforma. Fale com o suporte."),
-    "not_a_person": gettext_lazy("O certificado autorizado não é de pessoa física."),
-    "holder_mismatch": gettext_lazy("O certificado autorizado não é do mesmo CPF que autorizou."),
-    "certificate_expired": gettext_lazy("O certificado está vencido. Renove-o no provedor."),
-    "no_certificate": gettext_lazy("O provedor não devolveu o certificado autorizado."),
-    "unauthorized": gettext_lazy("O provedor não aceitou a autorização."),
-    "timed_out": gettext_lazy("A autorização não foi concluída a tempo."),
+    "not_a_person": gettext_lazy("O certificado autorizado não é de pessoa física. Escolha no provedor o seu e-CPF."),
+    "holder_mismatch": gettext_lazy(
+        "O certificado autorizado não é do mesmo CPF que autorizou. Entre no provedor com a sua própria conta."
+    ),
+    "certificate_expired": gettext_lazy("O certificado está vencido. Renove-o no provedor e autorize de novo."),
+    "no_certificate": gettext_lazy(
+        "O provedor não devolveu o certificado autorizado. Confira no provedor se ele está ativo e autorize de novo."
+    ),
+    "unauthorized": gettext_lazy("O provedor não aceitou a autorização. Autorize de novo."),
+    "timed_out": gettext_lazy("A autorização não foi concluída a tempo. Autorize de novo."),
+    "expired": gettext_lazy("A autorização venceu. Autorize de novo para assinar."),
     "replaced": gettext_lazy("Uma autorização mais nova substituiu esta."),
-    "retired": gettext_lazy("A conta foi retirada."),
+    "retired": gettext_lazy("A conta foi retirada. Ligue uma conta para assinar."),
+}
+# Said with every one of them (#230): a failed or ended authorization leaves unsigned what waited for it.
+NOTHING_SIGNED = {
+    Authorization.Status.FAILED: gettext_lazy("Nenhum documento foi assinado."),
+    Authorization.Status.ENDED: gettext_lazy("O que faltava assinar continua sem assinatura."),
 }
 CONFLICTS = {
     "stale_revision": gettext_lazy("O registro mudou desde que a página abriu. Atualize a página e tente de novo."),
@@ -164,7 +174,7 @@ def _settings_context(request: HttpRequest, organization_id: UUID, form: Any = N
 
 @clinic_page()
 def settings(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """Configurações › Assinatura digital: the clinic's A1, its validity, and sending a new one."""
+    """Configuração › Prontuário › Assinatura digital: the clinic's A1, its validity, and sending a new one."""
     if request.method != "POST":
         return render(request, "med_signature/settings.html", _settings_context(request, organization_id))
     form = forms.CompanyCertificateForm(request.POST, request.FILES)
@@ -278,7 +288,9 @@ def mine_authorize(request: HttpRequest, organization_id: UUID, certificate_id: 
     except (NotFound, Forbidden):
         raise Http404 from None
     except Unavailable:
-        messages.error(request, gettext("A plataforma ainda não tem endereço público para o provedor voltar."))
+        messages.error(
+            request, gettext("A plataforma ainda não tem endereço público para o provedor voltar. Fale com o suporte.")
+        )
         return redirect("med_signature:mine", organization_id)
     except Conflict as error:
         messages.error(request, _conflict(error))
@@ -330,10 +342,10 @@ def authorization(request: HttpRequest, organization_id: UUID, authorization_id:
         messages.success(request, gettext("Assinatura autorizada no provedor."))
         return redirect(back)
     if item.status in (Authorization.Status.FAILED, Authorization.Status.ENDED):
-        text = AUTHORIZATION_ERRORS.get(item.error, gettext_lazy("A autorização não foi concluída."))
-        messages.error(request, str(text))
+        text = AUTHORIZATION_ERRORS.get(item.error, gettext_lazy("A autorização não foi concluída. Autorize de novo."))
+        messages.error(request, f"{NOTHING_SIGNED[item.status]} {text}")
         return redirect(back)
-    context = {"organization_id": organization_id, "item": item, "refresh": REFRESH, "back": back}
+    context = {"organization_id": organization_id, "item": item, "refresh": REFRESH}
     return render(request, "med_signature/authorization.html", context)
 
 
@@ -352,7 +364,9 @@ def psc_return(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     except NotFound:
         raise Http404 from None
     except InvalidInput:
-        messages.error(request, gettext("O provedor não devolveu o código da autorização."))
+        messages.error(
+            request, gettext("Nenhum documento foi assinado. O provedor não devolveu o código. Autorize de novo.")
+        )
         return redirect("med_signature:mine", organization_id)
     return redirect("med_signature:authorization", organization_id, item.sysid)
 
