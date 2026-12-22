@@ -55,7 +55,7 @@ O envio à RNDS de cada dose de vacina aplicada na clínica: o RIA-R, um `Bundle
 - Tudo é lido pelos serviços do Medvita Core como o ator: um arquivo que ele não lê não aparece, e quem não lê o prontuário recebe 404, sem linha na trilha.
 - É um POST que gera o arquivo na requisição e o entrega como download (`application/fhir+json`, sem cache); nada é guardado. O nome é `prontuario-fhir-<sysid do prontuário>.json`, sem dado pessoal.
 - A exportação vai para a trilha do prontuário (`export`, `med_interop.fhir_export`).
-- **Pendente:** a validação no validador oficial do HL7 FHIR. Ele pede Java e o download do validador, que não foram autorizados, e nada é enviado a um validador público. Os testes conferem a estrutura base do R4 em `tests/r4.py`: elementos obrigatórios, conjuntos de valores obrigatórios dos elementos codificados usados, as invariantes `ait-1` e `obs-3`, a narrativa XHTML e que toda referência resolve dentro do `Bundle`.
+- **Validação.** Em 22/12/2026, o validador oficial do HL7 (`validator_cli` 7.0.10, FHIR 4.0.1, sem servidor de terminologia) não achou erro em quatro exportações com dados fictícios: a do serviço, a do mapeamento completo, a de variações dos campos e a mínima. Os avisos são recomendações (narrativa em cada recurso, código no tipo do identificador) e códigos que ele não consulta sem servidor. A conferência é manual, porque pede Java. Nada é enviado a um validador público. No CI, `tests/r4.py` confere a estrutura base do R4: elementos obrigatórios, conjuntos de valores obrigatórios dos elementos codificados usados, as invariantes `ait-1` e `obs-3`, a narrativa XHTML e que toda referência resolve dentro do `Bundle`.
 
 **Resultados de exame recebidos (#42, ADR 3).**
 
@@ -102,7 +102,13 @@ O envio à RNDS de cada dose de vacina aplicada na clínica: o RIA-R, um `Bundle
 - Com o cofre real, o job alcança o A1 da clínica (`tests/integration/test_interop_signature.py`).
 - A exportação FHIR leva os recursos do prontuário, sem rascunhos; toda referência resolve; cada recurso tem os elementos obrigatórios do R4 e os códigos dos conjuntos de valores (`tests/test_fhir_chart.py`, `tests/test_export.py`).
 - A exportação aparece na trilha do prontuário; sem acesso, 404 e nenhuma linha na trilha.
-- Pendente: o `Bundle` no validador oficial do HL7 (sem Java nem download autorizados).
+- O `Bundle` passa sem erro no validador oficial do HL7 (conferência manual de 22/12/2026). Refazer quando `fhir/chart.py` mudar:
+
+  ```bash
+  java -jar validator_cli.jar exportacao.json -version 4.0.1 -tx n/a
+  ```
+
+  Só com dados fictícios. `-tx n/a` impede o envio de códigos a um servidor de terminologia.
 - O `Bundle` do laboratório é lido com o paciente, o pedido, os valores em texto decimal e o PDF; o que não se lê diz o código, nunca o valor (`tests/test_lab_bundle.py`).
 - Um envio assinado é guardado uma vez e casado com o paciente e o pedido; assinatura errada, hora antiga, id malformado, fonte desligada ou com segredo trocado e outra organização respondem 401 sem gravar nada (`tests/test_lab_results.py`).
 - Paciente não certo (o CPF com outra data de nascimento, ou nenhum: o cadastro não deixa dois pacientes vivos com o mesmo CPF, e `recognize_patient` não escolhe entre vários), pedido desconhecido e pedido de outro paciente ficam para revisão; LOINC desconhecido e unidade diferente ficam sem marcador escolhido, e a unidade diferente é recusada ao lançar.
