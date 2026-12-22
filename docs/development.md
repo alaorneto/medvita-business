@@ -14,7 +14,7 @@ medvita-business/     <- raiz do repositório git; não é pacote Python
 
 Duas coisas vêm de fora, nunca por cópia de código:
 
-- **O núcleo (Skeleton)** entra no virtualenv pelos wheels anexados à release `SKELETON_REF` de `.github/workflows/ci.yml` (hoje `v0.42.0`): o do núcleo e o da biblioteca de protocolo (`skeleton-protocol`, fora do PyPI), conferidos contra o `SHA256SUMS` da release.
+- **O núcleo (Skeleton)** entra no virtualenv pelos wheels anexados à release `SKELETON_REF` de `.github/workflows/ci.yml` (hoje `v0.43.0`): o do núcleo e o da biblioteca de protocolo (`skeleton-protocol`, fora do PyPI), conferidos contra o `SHA256SUMS` da release.
 - **As apps do Medvita Core** (Pacientes, Agenda médica, Prontuário, Financeiro) vêm de um checkout da tag `MEDVITA_CORE_REF` do mesmo arquivo (hoje `v0.32.0`) e entram como apps de desenvolvimento, como no CI.
 - **As bibliotecas que uma app leva no pacote** (`python_dependencies` do `manifest.json`, hoje só o pyHanko da Assinatura digital) vêm do PyPI pelo `tools/app_wheels.py`, que baixa cada wheel pelo nome exato do arquivo e confere o SHA-256 do manifesto: os testes rodam com os mesmos bytes do pacote.
 
