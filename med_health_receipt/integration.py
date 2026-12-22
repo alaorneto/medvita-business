@@ -125,6 +125,18 @@ def charge_panel(*, actor: Any, charge_id: UUID, request: Any = None) -> dict[st
     return {"receipts": [(row, labels[row.status]) for row in receipts]}
 
 
+def receipt_panel(*, actor: Any, receipt_id: UUID, request: Any = None) -> dict[str, Any] | None:
+    """Panel beside the payment receipt: the Receita Saúde of the payment it proves, if there is one (#231)."""
+    from applications.med_finance.service_api import FinanceService
+
+    receipt = FinanceService().receipt(actor=actor, receipt_id=receipt_id)
+    found = charge_panel(actor=actor, charge_id=receipt.charge_id)
+    if found is None:
+        return None
+    found["receipts"] = [item for item in found["receipts"] if item[0].payment_id == receipt.payment_id]
+    return found if found["receipts"] else None
+
+
 def reads_book(*, actor: Any, organization_id: Any = None) -> bool:
     """Whether the person reads the book of receipts."""
     return _pending(actor) is not None
@@ -289,6 +301,15 @@ def contributions() -> tuple[Any, ...]:
             label=gettext_lazy("Receita Saúde"),
             order=50,
             context=charge_panel,
+            template="med_health_receipt/_charge_panel.html",
+        ),
+        SlotContribution(
+            slot="med_finance.receipt_panels",
+            name="med_health_receipt.payment_receipt",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Receita Saúde"),
+            order=50,
+            context=receipt_panel,
             template="med_health_receipt/_charge_panel.html",
         ),
         SlotContribution(

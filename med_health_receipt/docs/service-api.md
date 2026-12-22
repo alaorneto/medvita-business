@@ -49,6 +49,7 @@
   - `register_setup_step("med_health_receipt.book", order 48)`.
 - **Encaixes:**
   - `med_finance.charge_side_panels`, na versão do Financeiro que o declara, ou `med_finance.charge_panels` (`med_health_receipt.receipt`);
+  - `med_finance.receipt_panels` (`med_health_receipt.payment_receipt`): o Receita Saúde do pagamento que o recibo prova;
   - `med_patients.home_pending` (`med_health_receipt.home_receipts`, ordem 351);
   - `med_nfse.fiscal_tabs` e `med_nfse.report_views`, por nome.
 - **Financeiro:** `register_payment_consequence("med_health_receipt.receipt")`, na versão que o oferece.

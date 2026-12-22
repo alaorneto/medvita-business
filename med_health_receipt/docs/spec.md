@@ -48,7 +48,7 @@ Sem configuração ligada, nenhum pagamento do profissional gera recibo.
   | `no_amount` | O pagamento não tem valor |
 
 - **Caixa de outro.** Um pagamento de caixa que o ator não lê fica para quem o lê.
-- **Painel.** O painel "Receita Saúde" na página da conta (`med_finance.charge_panels`) mostra a situação do recibo de cada pagamento.
+- **Painel.** O painel "Receita Saúde" na página da conta (`med_finance.charge_panels`) mostra a situação do recibo de cada pagamento, e a página do recibo de pagamento (`med_finance.receipt_panels`), a do pagamento dele.
 
 **Telas (#231).** O Receita Saúde é uma aba de "Notas e recibos", ao lado da NFS-e, e tem entrada própria no menu só quando a clínica não usa a NFS-e:
 

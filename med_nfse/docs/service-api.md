@@ -65,6 +65,7 @@
   - `register_setup_step("med_nfse.book", order 49)`.
 - **Encaixes:**
   - `med_finance.charge_side_panels`, na versão do Financeiro que o declara, ou `med_finance.charge_panels` (`med_nfse.invoice`);
+  - `med_finance.receipt_panels` (`med_nfse.receipt_invoice`): a nota do pagamento que o recibo prova;
   - `med_patients.home_pending` (`med_nfse.home_invoices`, ordem 350);
   - `med_health_receipt.fiscal_tabs` e `med_health_receipt.report_views`, por nome.
 - **Financeiro:** `register_payment_consequence("med_nfse.invoice")`, na versão que o oferece: a confirmação do estorno diz o que acontece com a nota.

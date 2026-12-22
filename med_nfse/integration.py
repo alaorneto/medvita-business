@@ -138,6 +138,18 @@ def charge_panel(*, actor: Any, charge_id: UUID, request: Any = None) -> dict[st
     return {"invoices": list(invoices), "status_domain": STATUS_DOMAIN}
 
 
+def receipt_panel(*, actor: Any, receipt_id: UUID, request: Any = None) -> dict[str, Any] | None:
+    """Panel beside the payment receipt: the NFS-e of the payment it proves, if there is one (#231)."""
+    from applications.med_finance.service_api import FinanceService
+
+    receipt = FinanceService().receipt(actor=actor, receipt_id=receipt_id)
+    found = charge_panel(actor=actor, charge_id=receipt.charge_id)
+    if found is None:
+        return None
+    found["invoices"] = [row for row in found["invoices"] if row.payment_id == receipt.payment_id]
+    return found if found["invoices"] else None
+
+
 def offered(*, actor: Any, organization_id: Any = None) -> bool:
     """Whether "Notas e recibos" has something for the person: the book, or the setup for who manages the access."""
     from skeleton.service_api import NotFound, request_memo
@@ -274,6 +286,15 @@ def contributions() -> tuple[Any, ...]:
             label=gettext_lazy("NFS-e"),
             order=51,
             context=charge_panel,
+            template="med_nfse/_charge_panel.html",
+        ),
+        SlotContribution(
+            slot="med_finance.receipt_panels",
+            name="med_nfse.receipt_invoice",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("NFS-e"),
+            order=51,
+            context=receipt_panel,
             template="med_nfse/_charge_panel.html",
         ),
         SlotContribution(

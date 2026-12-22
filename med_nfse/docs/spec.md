@@ -44,7 +44,7 @@ A NFS-e nacional de cada pagamento do consultório (CNPJ), do pagamento no caixa
 
 - **Tomador.** Com CPF ou CNPJ válido, a nota leva o tomador; sem documento válido, sai sem ele.
 - **Caixa de outro.** Um pagamento de caixa que o ator não lê fica para quem o lê.
-- **Painel.** O painel "NFS-e" na página da conta (`med_finance.charge_panels`) mostra a situação da nota de cada pagamento.
+- **Painel.** O painel "NFS-e" na página da conta (`med_finance.charge_panels`) mostra a situação da nota de cada pagamento, e a página do recibo de pagamento (`med_finance.receipt_panels`), a da nota dele.
 
 **Telas (#231).** "Notas e recibos", no Financeiro, reúne a NFS-e e o Receita Saúde em abas:
 
