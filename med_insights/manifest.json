@@ -13,7 +13,7 @@
     "io.medvita.patients": ">=0.30.0,<0.31.0",
     "io.medvita.scheduling": ">=0.30.0,<0.31.0"
   },
-  "description": "Indicadores de gestão da clínica por agenda, profissional e período: ocupação, faltas, antecedência, cancelamentos, faturamento, recebimentos, inadimplência e metas, com exportação em CSV.",
+  "description": "Indicadores de gestão da clínica por agenda, profissional e período: ocupação, faltas, antecedência, cancelamentos, faturamento, recebimentos, inadimplência, glosas dos convênios e metas, com exportação em CSV.",
   "files": [],
   "kind": "app",
   "lifecycle": {
@@ -28,7 +28,7 @@
       "med_insights"
     ],
     "leaves": [
-      "0002_record_infrastructure"
+      "0004_record_infrastructure"
     ]
   },
   "name": "Indicadores",
