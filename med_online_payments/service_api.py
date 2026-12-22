@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -26,6 +26,7 @@ from skeleton.service_api import (
     InvalidInput,
     NotFound,
     ServiceAPI,
+    Unavailable,
     as_utc,
     as_uuid,
     service_method,
@@ -43,6 +44,7 @@ LIVE = (PaymentLink.Status.PENDING, PaymentLink.Status.OPEN)
 __all__ = [
     "AccountInfo",
     "BankLineInfo",
+    "ConnectionInfo",
     "LedgerAccountChoice",
     "LinkInfo",
     "OnlinePaymentsService",
@@ -135,6 +137,19 @@ class PortalPrepayment:
     url: str
 
 
+@dataclass(frozen=True, slots=True)
+class ConnectionInfo:
+    """What the provider's answers say of the clinic's keys (#231), without reading any key.
+
+    ``state`` is ``untested`` (it made no page yet), ``connected`` (the last answer accepted the
+    keys) or ``refused`` (the last answer refused them); ``last_payment_at`` is when the last
+    payment the provider confirmed was made.
+    """
+
+    state: str
+    last_payment_at: datetime | None
+
+
 def account_info(row: PaymentAccount, *, writable: bool) -> AccountInfo:
     return AccountInfo(
         row.pk,
@@ -222,9 +237,14 @@ def _account(actor: Any, *, write: bool = False) -> PaymentAccount:
 
 
 def _writable(actor: Any, account: PaymentAccount) -> bool:
+    from django.core.exceptions import PermissionDenied
+
     from skeleton.access.policies import authorized_queryset
 
-    return authorized_queryset(PaymentAccount, user=actor, action="update").filter(pk=account.pk).exists()
+    try:
+        return authorized_queryset(PaymentAccount, user=actor, action="update").filter(pk=account.pk).exists()
+    except PermissionDenied:  # Who only reads the table is refused, not given an empty list.
+        return False
 
 
 def _charge(actor: Any, charge_id: object) -> Any:
@@ -336,6 +356,30 @@ class OnlinePaymentsService(ServiceAPI):
         row = _account(actor)
         return account_info(row, writable=_writable(actor, row))
 
+    @service_method(read_only=True, since="0.6.0")
+    def connection(self, *, actor: Any) -> ConnectionInfo:
+        """Whether the provider accepts the clinic's keys, and its last payment confirmed (#231).
+
+        It comes from the links and terminal charges already asked: the keys are never read here
+        and the provider is never called.
+        Autorização: leitura da conta.
+        Erros: NotFound sem conta legível.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Max, Q
+
+        account = _account(actor)
+        links = PaymentLink.objects.filter(account=account)
+        orders = TerminalCharge.objects.filter(account=account)
+        answers = [
+            links.filter(Q(url__gt="") | Q(reason="not_connected")).order_by("-created_at").first(),
+            orders.filter(Q(provider_order_id__gt="") | Q(reason="not_connected")).order_by("-created_at").first(),
+        ]
+        last = max((row for row in answers if row is not None), key=lambda row: row.created_at, default=None)
+        paid = [found for rows in (links, orders) if (found := rows.aggregate(last=Max("paid_at"))["last"])]
+        state = "untested" if last is None else "refused" if last.reason == "not_connected" else "connected"
+        return ConnectionInfo(state, as_utc(max(paid)) if paid else None)
+
     @service_method(read_only=True, since="0.4.0")
     def is_set_up(self, *, actor: Any) -> bool:
         """Whether the organization has the account, for the clinic setup assistant.
@@ -370,7 +414,8 @@ class OnlinePaymentsService(ServiceAPI):
         """The schedules whose online bookings are paid before they are confirmed, and the hours to pay (#49).
 
         A schedule the actor does not read is refused, so nobody turns on a prepayment of a schedule
-        they do not see. The bookings already made are kept as they are.
+        they do not see; one that already had it may stay in the list. The bookings already made are
+        kept as they are.
         Autorização: alteração da conta e leitura de cada agenda.
         Erros: NotFound; Forbidden se só lê; InvalidInput para mais de 50 agendas, agenda ilegível ou
         horas fora de 1 a 168; Conflict("stale_revision").
@@ -384,7 +429,7 @@ class OnlinePaymentsService(ServiceAPI):
             raise InvalidInput({"schedule_ids": [gettext("Escolha até 50 agendas.")]})
         chosen = {as_uuid(value, field="schedule_ids") for value in schedule_ids}
         readable = {item.sysid for item in SchedulingService().schedules(actor=actor, active_only=False)}
-        if chosen - readable:
+        if chosen - readable - {UUID(value) for value in row.prepaid_schedules}:
             raise InvalidInput({"schedule_ids": [gettext("Agenda desconhecida.")]})
         _check_revision(row, expected_revision)
         row.prepaid_schedules = sorted(str(value) for value in chosen)
@@ -483,6 +528,29 @@ class OnlinePaymentsService(ServiceAPI):
         )
         return link_info(row)
 
+    @service_method(read_only=True, since="0.6.0")
+    def live_link(self, *, actor: Any, charge_id: UUID) -> LinkInfo | None:
+        """The open and not expired link of a charge, for the text of "Cobrar" of the finance (#231).
+
+        Autorização: leitura da conta e da conta a receber.
+        Erros: NotFound para conta ou conta a receber ilegível.
+        Efeitos: nenhum.
+        """
+        account = _account(actor)
+        charge = _charge(actor, charge_id)
+        row = (
+            PaymentLink.objects.filter(
+                account=account,
+                charge_id=charge.sysid,
+                status=PaymentLink.Status.OPEN,
+                expires_at__gt=timezone.now(),
+            )
+            .exclude(url="")
+            .order_by("-created_at")
+            .first()
+        )
+        return link_info(row) if row is not None else None
+
     @service_method(read_only=True, since="0.4.0")
     def links_for_charge(self, *, actor: Any, charge_id: UUID) -> tuple[LinkInfo, ...]:
         """The payment links of a charge, newest first.
@@ -561,6 +629,35 @@ class OnlinePaymentsService(ServiceAPI):
 
         account = _account(actor, write=True)
         return reconciliation.import_statement(actor, account, ledger_account_id=ledger_account_id, data=data)
+
+    @service_method(read_only=True, since="0.6.0")
+    def can_reconcile(self, *, actor: Any) -> bool:
+        """Whether the actor has something to reconcile: writes the account and reads the clinic's ledger (#231).
+
+        Autorização: nenhuma além do contexto (só responde sobre o próprio ator).
+        Erros: nenhum além do contrato.
+        Efeitos: nenhum.
+        """
+        from . import reconciliation
+
+        try:
+            _account(actor, write=True)
+            reconciliation.ledger_service().account_keys(actor=actor)
+        except (NotFound, Forbidden, Unavailable):
+            return False
+        return True
+
+    @service_method(read_only=True, since="0.6.0")
+    def imported_until(self, *, actor: Any, ledger_account_id: UUID) -> date | None:
+        """The last day covered by the statements imported for the ledger account; ``None`` before the first (#231).
+
+        Autorização: leitura da conta de pagamento online e do livro.
+        Erros: NotFound (conta ou conta do livro).
+        Efeitos: nenhum.
+        """
+        from . import reconciliation
+
+        return reconciliation.imported_until(actor, _account(actor), ledger_account_id=ledger_account_id)
 
     @service_method(read_only=True, since="0.4.0")
     def open_bank_lines(self, *, actor: Any, ledger_account_id: UUID) -> tuple[BankLineInfo, ...]:

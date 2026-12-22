@@ -180,3 +180,22 @@ def test_the_page_imports_the_file_and_confirms_a_pair(ready, books):
     with ready.clinic.as_user(ready.side.admin) as admin:
         (done,) = OnlinePaymentsService().decided_bank_lines(actor=admin, ledger_account_id=bank)
     assert (done.status, done.ledger_entry_id) == ("matched", consulta.sysid)
+
+
+def test_the_page_says_until_when_the_bank_was_imported(ready, books):
+    clinic = ready.clinic
+    with clinic.as_user(ready.side.admin) as admin:
+        service = OnlinePaymentsService()
+        account = service.reconciliation_accounts(actor=admin)[0].sysid
+        assert service.can_reconcile(actor=admin) is True
+        assert service.imported_until(actor=admin, ledger_account_id=account) is None
+        service.import_statement(actor=admin, ledger_account_id=account, data=STATEMENT)
+        # The file has no period: the last line is what it covers.
+        assert service.imported_until(actor=admin, ledger_account_id=account) == DAY + timedelta(days=2)
+    with clinic.as_user(ready.side.reception) as reception, pytest.raises(NotFound):
+        OnlinePaymentsService().imported_until(actor=reception, ledger_account_id=account)
+    client = Client()
+    client.force_login(ready.side.admin)
+    text = client.get(reverse("med_online_payments:reconciliation", args=(clinic.org_a.pk,))).content.decode()
+    assert f"importado até {DAY + timedelta(days=2):%d/%m/%Y}" in text
+    assert text.count("Confirmar par") == 2 and "Sem par no livro" in text

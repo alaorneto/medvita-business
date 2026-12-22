@@ -180,6 +180,6 @@ def test_who_does_not_write_the_account_does_not_create_a_link(ready, settings, 
     with subtests.test("the settings page shows the webhook address"):
         page = Client()
         page.force_login(ready.side.admin)
-        response = page.get(reverse("med_online_payments:settings", args=(ready.clinic.org_a.pk,)))
+        response = page.get(reverse("med_online_payments:settings_account", args=(ready.clinic.org_a.pk,)))
         hook = f"/hooks/{ready.clinic.org_a.pk}/med_online_payments/mercadopago/"
         assert response.status_code == 200 and hook in response.content.decode()
