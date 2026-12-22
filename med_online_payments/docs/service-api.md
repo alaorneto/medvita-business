@@ -46,4 +46,4 @@ A app ainda não publica eventos nem oferece registries.
 ## Histórico de versões
 
 - 0.4.0: primeira versão (epic #112), com o pagamento antecipado do agendamento online (#49).
-- 0.5.0: `PortalPrepayment.appointment_id`, e `url` vazia enquanto a página do pagamento é preparada (#227).
+- 0.6.0: `PortalPrepayment.appointment_id`, e `url` vazia enquanto a página do pagamento é preparada (#227).

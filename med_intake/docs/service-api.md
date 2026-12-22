@@ -69,7 +69,7 @@ Os erros de campo vêm em `InvalidInput` com o nome do campo da tela: `name`, `d
 
 - 0.1.0: primeira versão (epic #170).
 - 0.4.0: a pré-consulta no portal do paciente (#47): `portal_requests`, `submit_in_portal`, `PortalIntake` e `PortalSubmission`, a página da resposta no portal e o consumidor `med_intake.revoke_on_answered`.
-- 0.5.0: `PortalIntake.appointment_id`, e a pendência em "O que falta fazer" da página inicial do portal (#227).
+- 0.6.0: `PortalIntake.appointment_id`, e a pendência em "O que falta fazer" da página inicial do portal (#227).
 
 ## Revisão das respostas
 

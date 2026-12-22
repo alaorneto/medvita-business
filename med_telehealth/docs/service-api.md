@@ -55,4 +55,4 @@ A app não publica eventos nem oferece registries.
 ## Histórico de versões
 
 - 0.4.0: primeira versão (epic #17).
-- 0.5.0: `portal_rooms` só para quem age pelo paciente (escopo `act`), nunca o acompanhante (#227).
+- 0.6.0: `portal_rooms` só para quem age pelo paciente (escopo `act`), nunca o acompanhante (#227).

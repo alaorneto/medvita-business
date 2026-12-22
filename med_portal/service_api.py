@@ -945,7 +945,7 @@ class PortalService(ServiceAPI):
     def my_patients(self, *, actor: Any, with_relationship: bool = False) -> tuple[PortalPatient, ...]:
         """The patients the person of the portal acts for: the ones of their active links.
 
-        ``with_relationship`` (since 0.5.0) also reads what the legal representative is to each patient
+        ``with_relationship`` (since 0.6.0) also reads what the legal representative is to each patient
         in the registry, one read per represented patient.
         Autorização: só no portal, pela ligação desta app (``register_portal_patients``).
         Erros: Forbidden fora do portal; NotFound sem acesso externo ativo.
@@ -988,7 +988,7 @@ class PortalService(ServiceAPI):
             for row in PatientService().portal_patients(actor=actor)
         )
 
-    @service_method(read_only=False, since="0.5.0", allow_external=True)
+    @service_method(read_only=False, since="0.6.0", allow_external=True)
     def change_link(self, *, actor: Any, appointment_id: UUID) -> ChangeLink:
         """The person's way to the page that moves or cancels a future appointment (#227), for 30 minutes.
 

@@ -111,4 +111,4 @@ A app ainda não publica eventos nem oferece registries.
 ## Histórico de versões
 
 - 0.4.0: primeira versão (epic #44): convite e ligação (#45), marcação online (#46), o encaixe `med_portal.home_panels` (#47), a segunda via dos recibos (#48) e os termos aceitos no portal (#132), o acompanhante autorizado (#193) e o aviso de novidade no canal preferido (#194).
-- 0.5.0: a página inicial abre na próxima consulta e no que falta fazer (#227): `change_link` e `ChangeLink`, `with_relationship`, `is_self` e `relationship`, os encaixes `med_portal.home_tasks` e `med_portal.home_links`, o cartão na entrada do portal, e a configuração em Configurações › Mensagens e portal, fora do assistente.
+- 0.6.0: a página inicial abre na próxima consulta e no que falta fazer (#227): `change_link` e `ChangeLink`, `with_relationship`, `is_self` e `relationship`, os encaixes `med_portal.home_tasks` e `med_portal.home_links`, o cartão na entrada do portal, e a configuração em Configurações › Mensagens e portal, fora do assistente.

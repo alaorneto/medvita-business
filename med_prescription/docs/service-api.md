@@ -73,4 +73,4 @@ A app não oferece registries.
 
 - 0.1.0: primeira versão (epic #99).
 - 0.4.0: a renovação pelo portal do paciente (#131): `portal_renewables`, `request_renewal`, `renewal_requests`, `approve_renewal`, `refuse_renewal`, `RenewableInfo` e `RenewalInfo`, e o evento `med_prescription.renewal_requested`.
-- 0.5.0: o cartão "Renovar receita" na página inicial do portal (#227).
+- 0.6.0: o cartão "Renovar receita" na página inicial do portal (#227).
