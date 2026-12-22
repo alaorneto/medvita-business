@@ -1,6 +1,6 @@
-{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Recepção" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Painel de chamadas" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><h1>{% translate "Recepção" %}</h1></div></div>
-{% include "skeleton/web/components/empty-state.html" with message=_("A recepção ainda não foi configurada nesta organização, ou você não a acompanha.") hint=_("A configuração cria a recepção e diz quem chama os pacientes no painel.") icon="calendar"|concept_icon %}
-<p><a class="btn btn-secondary" href="{% url 'med_reception:setup' organization_id %}">{% translate "Configurar a recepção" %}</a></p>
+{% include "skeleton/web/components/breadcrumbs.html" %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Painel de chamadas" %}</h1></div></div>
+{% url 'med_reception:setup' organization_id as setup_url %}{% if can_set_up %}{% include "skeleton/web/components/empty-state.html" with message=_("O painel de chamadas ainda não está configurado") hint=_("Diga quem chama os pacientes. Se já foi feito, peça à administração para incluir você.") icon="calendar"|concept_icon action_url=setup_url action_label=_("Configurar o painel") %}{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("O painel de chamadas ainda não está configurado") hint=_("Quem administra a clínica diz quem chama os pacientes. Se já foi feito, peça à administração para incluir você.") icon="calendar"|concept_icon %}{% endif %}
 {% endblock %}

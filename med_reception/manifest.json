@@ -79,12 +79,13 @@
         {
           "id": "devices",
           "kind": "custom",
-          "label": "Painéis e totens",
-          "order": 30,
+          "label": "Painel e totem da recepção",
+          "order": 20,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "devices",
-          "url_name": "med_reception:devices"
+          "settings_area": "med_patients.agenda",
+          "url_name": "med_reception:settings"
         }
       ],
       "sections": [
@@ -99,15 +100,7 @@
     "default_enabled": false,
     "documentation_root": "docs",
     "model_ui": [],
-    "navigation": [
-      {
-        "action": "read",
-        "label": "Recepção",
-        "subject": "Atendimento",
-        "table_key": "med_reception.desk",
-        "url_name": "med_reception:home"
-      }
-    ],
+    "navigation": [],
     "public_links": [
       {
         "scope": "panel",

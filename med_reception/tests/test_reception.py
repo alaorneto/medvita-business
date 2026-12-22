@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import pytest
 from django.test import Client
 
+from applications.med_scheduling.service_api import SchedulingService
 from skeleton.service_api import Conflict, Forbidden, NotFound
 
 from .. import integration
@@ -98,16 +99,74 @@ def test_the_kiosk_registers_the_arrival_and_never_tells_who_exists(scenario):
         without = visit(path, {"cpf": "111.444.777-35", "birth_date": "31/12/1980"})
         wrong_date = visit(path, {"cpf": CPF, "birth_date": "30/12/1980"})
         for answer in (unknown, without, wrong_date):
-            assert answer.status_code == 401 and "Não encontramos uma consulta de hoje" in answer.content.decode()
+            assert answer.status_code == 401 and "Não encontramos sua consulta de hoje" in answer.content.decode()
         # A CPF without an appointment today says nothing more than an unknown one.
-        assert text_of(unknown) == text_of(without)
+        assert text_of(unknown) == text_of(without) == text_of(wrong_date)
         arrived = visit(path, {"cpf": "52998224725", "birth_date": "31/12/1980"})
-        assert arrived.status_code == 200 and "Chegada registrada para a consulta das 09:00" in arrived.content.decode()
-        assert NAME not in arrived.content.decode()
+        html = arrived.content.decode()
+        assert arrived.status_code == 200 and "Pronto, sua chegada está registrada" in html
+        assert "M. A. S." in html and "Maria" not in html and "Silva" not in html and "09:00" not in html
+        assert "529" not in html and "982" not in html  # Nor what was typed.
+        assert 'http-equiv="refresh"' in html and 'http-equiv="refresh"' in unknown.content.decode()
     assert scenario.status(appointment) == "arrived"
     with scenario.clinic.as_system() as _actor:
         row = CheckIn.objects.get(appointment_id=appointment.sysid)
     assert row.via == "kiosk" and row.arrived_at is not None
+
+
+def test_the_kiosk_asks_one_thing_at_a_time_and_tells_nothing_of_a_cpf(scenario):
+    appointment = scenario.book(9)
+    _device, path = scenario.add_device(Device.Kind.KIOSK, "Totem da entrada")
+    with scenario.on_monday():
+        first = visit(path).content.decode()
+        assert "Digite o seu CPF" in first and "nascimento</label>" not in first
+        # An incomplete number stays on the first step, and is not a refusal: many of them stop nothing.
+        for _ in range(6):
+            short = visit(path, {"cpf": "529.982"})
+            assert short.status_code == 200 and "O CPF tem 11 números" in short.content.decode()
+        known, unknown = visit(path, {"cpf": CPF}), visit(path, {"cpf": "390.533.447-05"})
+        for answer in (known, unknown):
+            assert answer.status_code == 200 and "Digite a sua data de nascimento" in answer.content.decode()
+        digits = re.compile(r'value="[\d.-]+"')
+        assert digits.sub("", text_of(known)) == digits.sub("", text_of(unknown))  # Of someone or of nobody.
+        back = visit(path, {"cpf": CPF, "back": "1"}).content.decode()
+        assert "Digite o seu CPF" in back and CPF in back
+        impossible = visit(path, {"cpf": CPF, "birth_date": "31021980"})
+        assert impossible.status_code == 401 and "Não encontramos sua consulta" in impossible.content.decode()
+        assert scenario.status(appointment) == "scheduled"
+        done = visit(path, {"cpf": CPF, "birth_date": "31121980"})  # As a numeric keyboard sends it.
+        assert done.status_code == 200 and "Próximo paciente" in done.content.decode()
+    assert scenario.status(appointment) == "arrived"
+
+
+def test_the_desk_qr_asks_both_on_one_page_and_shows_the_clinic_after_the_arrival(scenario):
+    with scenario.clinic.as_user(scenario.side.admin) as admin:
+        practice = SchedulingService().practice(actor=admin)
+        SchedulingService().update_practice(
+            actor=admin, changes=(("phone", "1133334444"),), expected_revision=practice.revision
+        )
+    scenario.book(9)
+    _device, path = scenario.add_device(Device.Kind.DESK_QR, "QR do balcão")
+    with scenario.on_monday():
+        page = visit(path).content.decode()
+        assert 'name="cpf"' in page and 'name="birth_date"' in page and "Avisar que cheguei" in page
+        assert 'type="date"' not in page and "Falar com a clínica" not in page
+        refused = visit(path, {"cpf": "390.533.447-05", "birth_date": "31121980"})
+        assert refused.status_code == 401 and "390" not in refused.content.decode()
+        done = visit(path, {"cpf": CPF, "birth_date": "31121980"}).content.decode()
+    assert "Pronto, sua chegada está registrada" in done and "M. A. S." in done and "Maria" not in done
+    assert "Falar com a clínica" in done and "tel:1133334444" in done
+
+
+def test_who_follows_the_calls_is_who_reads_the_desk(scenario):
+    clinic = scenario.clinic
+    for user, organization, expected in (
+        (scenario.side.reception, clinic.org_a, True),
+        (scenario.side.finance, clinic.org_a, False),
+        (clinic.b.reception, clinic.org_b, False),
+    ):
+        with clinic.as_user(user, organization) as actor:
+            assert ReceptionService().follows(actor=actor) is expected
 
 
 def test_the_kiosk_stops_after_five_refusals_in_the_hour(scenario):
@@ -116,7 +175,7 @@ def test_the_kiosk_stops_after_five_refusals_in_the_hour(scenario):
     with scenario.on_monday():
         answers = [visit(path, {"cpf": "390.533.447-05", "birth_date": "01/01/1990"}) for _ in range(5)]
         assert [answer.status_code for answer in answers] == [401] * 5
-        assert "Procure a recepção" in answers[-1].content.decode()
+        assert "Fale com a recepção para registrar" in answers[-1].content.decode()
         # Even the right data waits for the window: the core answers without calling the app.
         assert visit(path, {"cpf": CPF, "birth_date": "31/12/1980"}).status_code == 429
     # The reception's QR code is another link, with its own limit.
@@ -153,9 +212,13 @@ def test_the_check_in_link_goes_on_the_day_once_and_registers_the_arrival(scenar
     path = urlsplit(sent["url"]).path
     with scenario.on_monday(10, 40):
         page = visit(path)
-        assert page.status_code == 200 and "consulta de hoje às 11:00" in page.content.decode()
+        html = page.content.decode()
+        assert page.status_code == 200 and "Você já chegou?" in html and "Sua consulta é hoje, às 11:00." in html
+        assert "Maria" not in html
         done = visit(path, {})
-        assert done.status_code == 200 and "Chegada registrada" in done.content.decode()
+        html = done.content.decode()
+        assert done.status_code == 200 and "Chegada registrada às 10:40" in html
+        assert "M. A. S." in html and "Maria" not in html
         assert visit(path).status_code == 404  # Used.
     assert scenario.status(appointment) == "arrived"
     with scenario.clinic.as_system():

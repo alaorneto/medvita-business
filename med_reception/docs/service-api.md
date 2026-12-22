@@ -15,6 +15,7 @@ A autorização de cada método está na docstring dele.
 |---|---|
 | `setup(*, actor, writer_group_ids, reader_group_ids, idempotency_key) -> DeskInfo` | Cria a recepção e a compartilha |
 | `desk(*, actor) -> DeskInfo` | A recepção, se o ator chama pacientes e se cadastra dispositivos |
+| `follows(*, actor) -> bool` | Se o ator lê a recepção, lido uma vez por requisição: decide a aba da Agenda (#229) |
 | `is_set_up(*, actor) -> bool` | Se a recepção existe (passo do assistente) |
 | `set_link_sending(*, actor, enabled, expected_revision) -> DeskInfo` | Liga ou desliga o link de check-in pela Mensagens |
 | `devices(*, actor) -> tuple[DeviceInfo, ...]` | Os painéis, totens e QR codes, os revogados incluídos |
@@ -42,9 +43,9 @@ A app não publica eventos. Ela consome `med_scheduling.appointment_booked` e `a
 
 - **Agenda:**
   - `SchedulingService.appointment`, `schedule`, `rooms`, `appointment_notice` e `check_in_by_patient`;
-  - o slot `med_scheduling.appointment_actions`.
+  - os slots `med_scheduling.appointment_actions` ("Chamar no painel", ordem 15) e `med_scheduling.tabs` ("Painel de chamadas").
 - **Pacientes:**
-  - `PatientService.header` e `recognize_patient`;
+  - `PatientService.header`, `summary` (as iniciais na resposta da chegada) e `recognize_patient`;
   - `register_setup_step`, `clinic_timezone`.
 - **Mensagens (opcional):** `link_messages` (`med_reception.check_in`) e `MessagesService.send_link`, pelo registro de serviços.
 - **Núcleo:**
@@ -54,4 +55,5 @@ A app não publica eventos. Ela consome `med_scheduling.appointment_booked` e `a
 
 ## Histórico de versões
 
-- 0.4.0: a app nasce, com todos os métodos acima (#119).
+- 0.4.0: a app nasce, com todos os métodos acima menos `follows` (#119).
+- 0.6.0: `follows`, a aba "Painel de chamadas" na Agenda, a configuração em Configurações › Agenda e o totem em duas etapas (#229).

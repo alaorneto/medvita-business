@@ -144,6 +144,13 @@ def can_call(*, actor: Any, appointment_id: UUID) -> bool:
     return appointment.status in CALLABLE
 
 
+def follows_desk(*, actor: Any, organization_id: UUID) -> bool:
+    """``visible`` of the tab "Painel de chamadas" of the agenda: who reads the desk."""
+    from .service_api import ReceptionService
+
+    return ReceptionService().follows(actor=actor)
+
+
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
@@ -153,10 +160,20 @@ def contributions() -> tuple[Any, ...]:
             name="med_reception.call",
             owner_app=APP_LABEL,
             label=gettext_lazy("Chamar no painel"),
-            order=20,
+            # Beside "Atender" (10): whoever attends sees the first two actions of the patient of the turn (#229).
+            order=15,
             visible=can_call,
             url_name="med_reception:call",
             method="post",
+        ),
+        SlotContribution(
+            slot="med_scheduling.tabs",
+            name="med_reception.panel_tab",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Painel de chamadas"),
+            order=20,
+            visible=follows_desk,
+            url_name="med_reception:home",
         ),
     )
 
@@ -168,7 +185,7 @@ def setup_done(*, actor: Any) -> bool:
 
 
 def register_all() -> None:
-    """Called in ``ready()``: the public links, the consumers, the job, the slot, the vocabulary and the step."""
+    """Called in ``ready()``: the public links, the consumers, the job, the slots, the vocabulary and the step."""
     from applications.med_patients.service_api import SetupStep, register_setup_step
     from skeleton.events.registry import register_consumer
     from skeleton.jobs.periodic import register_periodic
@@ -193,4 +210,13 @@ def register_all() -> None:
         DEVICE_DOMAIN,
         {"active": (gettext_lazy("Ativo"), "success"), "revoked": (gettext_lazy("Revogado"), "neutral")},
     )
-    register_setup_step(SetupStep("med_reception.desk", gettext("Recepção"), "med_reception:setup", setup_done, 62))
+    register_setup_step(
+        SetupStep(
+            "med_reception.desk",
+            gettext("Recepção"),
+            "med_reception:setup",
+            setup_done,
+            62,
+            description=gettext("Painel de chamada, totem e check-in por link ou QR code."),
+        )
+    )
