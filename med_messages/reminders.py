@@ -113,6 +113,8 @@ ANSWER_SCOPE = "answer"
 OFFER_SCOPE = "offer"
 SURVEY_SCOPE = "survey"
 UNSUBSCRIBE_SCOPE = "unsubscribe"
+# The answers the appointment's link takes until the start (the core's most): a use is an answer, not a visit.
+ANSWER_USES = 100
 SCOPES = {WAITLIST_OFFER: OFFER_SCOPE, SURVEY: SURVEY_SCOPE, CAMPAIGN: UNSUBSCRIBE_SCOPE}
 
 
@@ -125,9 +127,10 @@ def _expires(message: Message, notice: Any) -> Any:
 
 
 def _answer_link(message: Message, notice: Any) -> str:
-    """A new single-use link to answer (#89, #90), valid until the start; the previous one is revoked.
+    """A new link to answer (#89, #90), valid until the start; the previous one is revoked.
 
-    A reminder's link confirms or cancels (scope ``answer``); a waitlist offer's accepts or declines
+    A reminder's link confirms, moves or cancels and works until the start (scope ``answer``, #228), so
+    the patient can come back to it; every other link takes one answer. A waitlist offer's accepts or declines
     the freed time (scope ``offer``), both until the start; a survey's (scope ``survey``, #91)
     takes one answer for ``services.SURVEY_DAYS``; a campaign's (scope ``unsubscribe``, #129) stops
     the campaigns for ``services.UNSUBSCRIBE_DAYS``.
@@ -143,13 +146,14 @@ def _answer_link(message: Message, notice: Any) -> str:
             links.revoke(actor=None, link_id=message.link_id)
         except NotFound:
             pass
+    scope = SCOPES.get(message.kind, ANSWER_SCOPE)
     issued = links.issue(
         actor=None,
-        scope=SCOPES.get(message.kind, ANSWER_SCOPE),
+        scope=scope,
         table_key="med_messages.message",
         record_id=message.pk,
         expires_at=_expires(message, notice),
-        max_uses=1,
+        max_uses=ANSWER_USES if scope == ANSWER_SCOPE else 1,
     )
     message.link_id = issued.sysid
     message.save(update_fields={"link_id"})
