@@ -1,0 +1,11 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Resumo do histórico" %} · {{ patient_header.display_name }} · {{ site_name }}{% endblock %}
+{% block content %}
+{% translate "Resumo do histórico" as header_description %}{% include "med_patients/_patient_header.html" with header_description=header_description %}
+<p class="mb-4"><a href="{% url 'med_records:encounter_edit' organization_id encounter_id %}">{% translate "Voltar ao atendimento" %}</a></p>
+<div class="message info mb-6" role="note"><div class="min-w-0">{{ notice }}</div></div>
+{% if error_text %}<div class="message error mb-6" role="alert"><div class="min-w-0">{{ error_text }}</div></div>{% endif %}
+<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}<input type="hidden" name="key" value="{{ key }}">
+<h2>{% translate "Resumir o histórico do paciente" %}</h2>
+<p>{% translate "O assistente lê, com o seu acesso, as alergias, os medicamentos e os atendimentos assinados do prontuário, e a leitura fica na trilha do prontuário. O resumo é mostrado uma vez e não é guardado." %}</p>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Resumir o histórico" %}</button></div></form>
+{% endblock %}

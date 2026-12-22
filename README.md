@@ -6,7 +6,7 @@ Medvita Business é o pacote da suíte Medvita que reúne tudo o que vai além d
 
 ## Apps planejadas
 
-Receita Saúde, Mensagens, Assinatura digital, Prescrição, Pré-consulta, Pagamento online, Portal do paciente (a entrada por convite, #45), NFS-e, Equipamentos, Repasse e rateio, Pacotes, Estoque, Recepção, Indicadores, Telemedicina e Interoperabilidade (o envio das vacinas aplicadas à RNDS, #40; a exportação do prontuário em FHIR, #41; os resultados de exame recebidos dos laboratórios, #42) já existem; as demais nascem no epic de cada uma (veja as issues `epic`). A tabela segue a ordem do roteiro em `docs/roadmap.md`: fase 1 (consultório) até Portal do paciente, fase 2 (clínica) até Indicadores, fase 3 (ampliação) no fim.
+Receita Saúde, Mensagens, Assinatura digital, Prescrição, Pré-consulta, Pagamento online, Portal do paciente (a entrada por convite, #45), NFS-e, Equipamentos, Repasse e rateio, Pacotes, Estoque, Recepção, Indicadores, Telemedicina, Assistente e Interoperabilidade (o envio das vacinas aplicadas à RNDS, #40; a exportação do prontuário em FHIR, #41; os resultados de exame recebidos dos laboratórios, #42) já existem; as demais nascem no epic de cada uma (veja as issues `epic`). A tabela segue a ordem do roteiro em `docs/roadmap.md`: fase 1 (consultório) até Portal do paciente, fase 2 (clínica) até Indicadores, fase 3 (ampliação) no fim.
 
 | Pacote e label | `app_id` | Nome exibido | Para quê |
 |---|---|---|---|
@@ -27,7 +27,7 @@ Receita Saúde, Mensagens, Assinatura digital, Prescrição, Pré-consulta, Paga
 | `med_insights` | `io.medvita.insights` | Indicadores | Faltas, cancelamentos, antecedência e ocupação por agenda, faturado, recebido e atraso, metas por profissional e exportação em CSV |
 | `med_inventory` | `io.medvita.inventory` | Estoque | Materiais, medicamentos e vacinas por local e lote, com a conta a pagar da compra, a baixa pelo atendimento, alertas de mínimo e validade e inventário |
 | `med_interop` | `io.medvita.interop` | Interoperabilidade | RNDS, exportação FHIR e resultados de laboratório |
-| `med_assistant` | `io.medvita.assistant` | Assistente | Transcrição e rascunho do atendimento (opcional, depois de decisão de LGPD) |
+| `med_assistant` | `io.medvita.assistant` | Assistente | Assistente de IA opcional (ADR 1): a consulta gravada com o consentimento do paciente vira rascunho da anamnese e do exame físico, que o médico revisa e salva, e o resumo do histórico pedido pelo médico; Amazon Transcribe e Claude no Amazon Bedrock pela plataforma |
 
 O núcleo e as apps do Medvita Core não são copiados para cá: entram no ambiente como dependências instaladas.
 

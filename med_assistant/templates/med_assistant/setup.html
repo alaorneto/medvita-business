@@ -1,0 +1,8 @@
+{% extends "med_patients/setup_step.html" %}{% load i18n %}{% block title %}{% translate "Assistente de IA" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
+{% block heading %}{% translate "Assistente de IA" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "Liga o assistente: com o consentimento do paciente, a consulta gravada vira rascunho do atendimento para o médico revisar, e o médico pode pedir o resumo do histórico. Sem o aceite do termo, nada é gravado nem resumido." %}</p>{% endblock %}
+{% block body %}{% include "med_assistant/_terms.html" %}
+{% if done %}<section class="card max-w-3xl mb-6"><p>{% translate "O termo de uso foi aceito e o assistente está configurado." %}</p></section>
+{% else %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Aceitar e continuar" %}</button></div></form>{% endif %}
+{% include "med_patients/_setup_actions.html" %}
+{% endblock %}

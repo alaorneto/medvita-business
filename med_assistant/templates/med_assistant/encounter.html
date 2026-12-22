@@ -1,0 +1,32 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format skeleton_deferred %}{% block title %}{% translate "Assistente" %} · {{ patient_header.display_name }} · {{ site_name }}{% endblock %}
+{% block extrahead %}<script src="{% static 'med_assistant/recorder.js' %}" defer></script>{% endblock %}
+{% block content %}
+{% translate "Assistente no atendimento" as header_description %}{% include "med_patients/_patient_header.html" with header_description=header_description %}
+<p class="mb-4"><a href="{% url 'med_records:encounter_edit' organization_id encounter_id %}">{% translate "Voltar ao atendimento" %}</a></p>
+<div class="message info mb-6" role="note"><div class="min-w-0">{% translate "O assistente organiza o que foi dito na consulta em rascunhos da anamnese e do exame físico. Nada entra no atendimento sem você revisar, e ele não sugere diagnóstico, conduta nem prescrição." %}</div></div>
+<section class="card max-w-3xl mb-6" aria-labelledby="record-heading"><h2 id="record-heading">{% translate "Gravar a consulta" %}</h2>
+{% if not panel.terms_current %}<div class="message warning" role="status"><div class="min-w-0">{% translate "O termo de uso do assistente mudou. Até o administrador aceitá-lo de novo, nada é gravado." %}</div></div>
+{% elif panel.restricted %}<div class="message warning" role="status"><div class="min-w-0">{% translate "O tratamento dos dados deste paciente está restrito: a consulta não é gravada." %}</div></div>
+{% elif not panel.consent %}<div class="message warning" role="status"><div class="min-w-0"><p>{% translate "O paciente não consentiu com a gravação da consulta pelo assistente, e nada é gravado sem esse consentimento." %}</p><p><a href="{% url 'med_patients:consents' organization_id panel.patient_id %}">{% translate "Registrar o consentimento no cadastro, se o paciente concordar" %}</a></p></div></div>
+{% else %}<form method="post" enctype="multipart/form-data" action="{% url 'med_assistant:record' organization_id panel.patient_id chart_id encounter_id %}" data-recorder data-recording-text="{% translate "Gravando" %}" data-sending-text="{% translate "Enviando a gravação…" %}" data-denied-text="{% translate "O navegador não liberou o microfone. Libere o acesso e tente de novo." %}">{% csrf_token %}<input type="hidden" name="key" value="{{ key }}">
+<p>{% translate "O paciente consentiu com a gravação. Grave a consulta e pare ao terminar: o áudio é enviado, transcrito e apagado, e os rascunhos aparecem aqui." %}</p>
+<div class="form-actions" data-recorder-controls hidden><button type="button" class="btn btn-primary" data-recorder-start>{% translate "Começar a gravar" %}</button><button type="button" class="btn btn-secondary" data-recorder-stop disabled>{% translate "Parar e enviar" %}</button></div>
+<p class="text-body-subtle" data-recorder-status aria-live="polite"></p>
+<div data-recorder-fallback><label for="audio-file">{% translate "Arquivo do áudio gravado (WebM, Ogg ou M4A)" %}</label><input id="audio-file" type="file" name="audio" accept="audio/webm,audio/ogg,audio/mp4,.webm,.ogg,.m4a">
+<div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Enviar o áudio" %}</button></div></div>
+</form>{% endif %}</section>
+<section class="mb-6" aria-labelledby="drafts-heading"><h2 id="drafts-heading">{% translate "Rascunhos" %}</h2>
+{% for row, failure in recordings %}<article class="card max-w-3xl mb-4" aria-labelledby="gravacao-{{ row.sysid }}">
+<p class="flex flex-wrap items-center gap-2"><span id="gravacao-{{ row.sysid }}">{% blocktranslate with moment=row.created_at|moment %}Gravação de {{ moment }}{% endblocktranslate %}</span>{{ row.status|status_badge:recording_domain }}</p>
+{% if row.working %}{% translate "Transcrevendo e preparando os rascunhos." as working_message %}{% operation_status "med_assistant:recording_status" organization_id panel.patient_id chart_id encounter_id row.sysid message=working_message %}
+{% elif row.status == "failed" %}<p>{{ failure }} {% translate "O áudio foi apagado; grave de novo se quiser." %}</p>
+{% elif row.status == "closed" and not row.drafts %}<p>{% translate "Nada do que foi dito cabia nos campos do atendimento." %}</p>{% endif %}
+{% for draft in row.drafts %}{% if draft.status == "proposed" %}<form method="post" class="mt-4" action="{% url 'med_assistant:accept' organization_id panel.patient_id chart_id encounter_id draft.sysid %}">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ draft.revision }}">
+<label for="draft-{{ draft.sysid }}" class="font-medium text-heading">{{ draft.label }}</label>
+<textarea id="draft-{{ draft.sysid }}" name="text" rows="6">{{ draft.text }}</textarea>
+{% if draft.source %}<p class="text-body-subtle">{% translate "Fonte na consulta:" %} {{ draft.source }}</p>{% endif %}
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Levar ao atendimento" %}</button><button type="submit" class="btn btn-secondary" formaction="{% url 'med_assistant:discard' organization_id panel.patient_id chart_id encounter_id draft.sysid %}">{% translate "Descartar" %}</button></div></form>
+{% else %}<p class="flex flex-wrap items-center gap-2 mt-2"><span>{{ draft.label }}</span>{{ draft.status|status_badge:draft_domain }}</p>{% endif %}{% endfor %}
+</article>{% empty %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhuma consulta gravada neste atendimento.") icon="documents"|concept_icon %}{% endfor %}
+<p class="text-body-subtle">{% blocktranslate with line=ai_line %}O atendimento que recebe um rascunho registra: “{{ line }}”{% endblocktranslate %}</p></section>
+{% endblock %}

@@ -52,7 +52,7 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
 | `med_insights` | `io.medvita.insights` | Indicadores | Pacientes, Agenda médica, Financeiro; Convênios quando existir (#28) |
 | `med_inventory` | `io.medvita.inventory` | Estoque | Prontuário, Financeiro, Pacientes |
 | `med_interop` | `io.medvita.interop` | Interoperabilidade | Pacientes, Prontuário, Agenda médica, Assinatura digital |
-| `med_assistant` | `io.medvita.assistant` | Assistente | Prontuário |
+| `med_assistant` | `io.medvita.assistant` | Assistente | Pacientes, Prontuário e a Agenda médica de que ele depende (a ficha com conselho de quem assina) |
 
 Pacientes, Agenda médica, Prontuário e Financeiro são apps do Medvita Core; as demais são daqui. A ordem da tabela é a do roteiro (`docs/roadmap.md`, epic #3), que respeita essas dependências. Dependência opcional é usada só quando a outra app está ativa, por registry ou evento, nunca por import obrigatório.
 
@@ -72,7 +72,7 @@ No sistema de design **v6** (`DESIGN.md` do Medvita Core, pranchas `E0` e `E2`, 
 
 | Grupo no trilho | Apps do Business (quando contratadas e ativas) |
 |---|---|
-| **Atendimento** | Telemedicina (`med_telehealth`), Pré-consulta (`med_intake`) e Recepção (`med_reception`), além de apps clínicas que criam registros de atendimento |
+| **Atendimento** | Telemedicina (`med_telehealth`), Pré-consulta (`med_intake`), Recepção (`med_reception`) e Assistente (`med_assistant`), além de apps clínicas que criam registros de atendimento |
 | **Relacionamento** | Mensagens (`med_messages`) e Portal do paciente (`med_portal`). Enquanto o Portal não existir ou não estiver contratado, um grupo de um item se junta ao assunto mais próximo — Mensagens entra em **Atendimento** |
 | **Gestão** | Receita Saúde (`med_health_receipt`), Equipamentos (`med_equipment`), Repasse e rateio (`med_payout`), Pacotes (`med_packages`), Estoque (`med_inventory`), Indicadores (`med_insights`), além de apps fiscais e financeiras |
 

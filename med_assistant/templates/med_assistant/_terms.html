@@ -1,0 +1,7 @@
+{% load i18n %}<section class="card max-w-3xl mb-6" aria-labelledby="terms-heading"><h2 id="terms-heading">{% translate "Termo de uso do assistente" %}</h2>
+<p class="text-body-subtle">{% blocktranslate with version=terms_version %}Versão {{ version }}{% endblocktranslate %}</p>
+{% for paragraph in terms_paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
+<h3>{% translate "Classificação de risco" %}</h3>
+<p><strong>{{ risk_label }}.</strong> {{ risk_reason }}</p>
+<h3>{% translate "Transferência internacional" %}</h3>
+<p>{{ transfer_text }}</p></section>
