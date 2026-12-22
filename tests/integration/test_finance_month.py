@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import csv
 import io
 import zipfile
 from datetime import timedelta
@@ -14,6 +15,7 @@ from django.urls import reverse
 from applications.med_finance.service_api import FinanceService
 from applications.med_health_receipt.service_api import HealthReceiptService
 from applications.med_health_receipt.tests import scenario as health_receipt
+from applications.med_health_receipt.tests.test_receipts import _reverse as reverse_payment
 from applications.med_nfse import backends
 from applications.med_nfse.service_api import NfseService
 from applications.med_nfse.tests import scenario as nfse
@@ -64,6 +66,12 @@ def result(client, clinic, day) -> tuple[str, list[str]]:
     page = client.get(reverse("med_finance:accounting_income_statement", args=(clinic.org_a.pk,)), period(day))
     assert page.status_code == 200
     return page.content.decode().replace("\xa0", " "), [item.filename for item in page.context["files"]]
+
+
+def detail(client, clinic, day, name: str) -> str:
+    """What the page says is inside the file ``name``."""
+    page = client.get(reverse("med_finance:accounting_income_statement", args=(clinic.org_a.pk,)), period(day))
+    return next(item.detail for item in page.context["files"] if item.filename == name)
 
 
 def archive(client, clinic, day) -> zipfile.ZipFile:
@@ -119,6 +127,7 @@ def test_the_notes_of_the_month_are_checked_and_go_in_the_file(nfse_scenario):
     with archive(client, clinic, today) as files:
         with zipfile.ZipFile(io.BytesIO(files.read(name))) as notes:
             assert "totais.csv" in notes.namelist() and len(notes.namelist()) == 2
+    assert detail(client, clinic, today, name) == "1 nota"
 
     # Who closes the month without the book of the notes, and the clinic with the app off, see neither.
     client = client_of(ready.side.admin)
@@ -170,6 +179,78 @@ def test_the_receipts_of_the_month_are_checked_and_go_in_the_file(clinic):
     clinic.deactivate("med_health_receipt", clinic.org_a)
     text, names = result(client, clinic, today)
     assert "Receita Saúde por emitir" not in text and name not in names
+
+
+def test_the_file_of_the_receipts_is_never_cut_and_says_how_many_it_has(clinic, monkeypatch):
+    from applications.med_health_receipt import service_api
+
+    monkeypatch.setattr(service_api, "READ_SIZE", 2)
+    ready = health_receipt.build(clinic)
+    today = today_of(clinic)
+    ready.configure()
+    patient = ready.patient()
+    payments = [ready.pay(patient) for _number in range(5)]
+    ready.review()
+    reverse_payment(ready, payments[0])  # Its receipt is discarded, and stays in the file with that situation.
+    start, end = today - timedelta(days=15), today + timedelta(days=1)
+    with clinic.as_user(ready.side.finance) as actor:
+        service = HealthReceiptService()
+        found = service.period_receipts(actor=actor, start=start, end=end)
+        assert (found.receipts, found.set_aside) == (4, 1)
+        lines = service.period_receipt_lines(actor=actor, start=start, end=end)
+        assert [line.payment_id for line in lines] == [item.sysid for item in payments]
+        report = service.monthly_report(
+            actor=actor, professional_id=ready.professional.sysid, year=today.year, month=today.month
+        )
+        assert report.receipts == lines and dict(report.counts)["discarded"] == 1
+        with pytest.raises(InvalidInput):
+            service.period_receipt_lines(actor=actor, start=start - timedelta(days=30), end=end)
+    for person, organization in ((ready.side.reception, None), (clinic.b.finance, clinic.org_b)):
+        with clinic.as_user(person, organization) as actor, pytest.raises((NotFound, Unavailable)):
+            HealthReceiptService().period_receipt_lines(actor=actor, start=start, end=end)
+    reads_the_ledger(clinic)
+    client = client_of(ready.side.finance)
+    (name,) = (item for item in result(client, clinic, today)[1] if item.startswith("receita-saude-"))
+    assert detail(client, clinic, today, name) == "5 recibos, 1 cancelado ou descartado"
+    with archive(client, clinic, today) as files:
+        assert len(list(csv.reader(io.StringIO(files.read(name).decode()), delimiter=";"))) == 1 + 5
+
+
+def test_the_file_of_the_bank_finds_every_pair_or_is_refused_whole(ready, books, monkeypatch):
+    from applications.med_online_payments import reconciliation
+
+    clinic, side = ready.clinic, ready.side
+    account, _entries = books
+    start, end = bank.DAY - timedelta(days=1), bank.DAY + timedelta(days=5)
+    service = OnlinePaymentsService()
+    with clinic.as_user(side.admin) as admin:
+        service.import_statement(actor=admin, ledger_account_id=account, data=bank.STATEMENT)
+        for line in service.open_bank_lines(actor=admin, ledger_account_id=account):
+            if line.suggestions:
+                service.confirm_bank_pair(
+                    actor=admin,
+                    line_id=line.sysid,
+                    ledger_line_id=line.suggestions[0].ledger_line_id,
+                    expected_revision=line.revision,
+                )
+        # A ledger longer than what the suggestions read still gives the entry of every pair.
+        monkeypatch.setattr(reconciliation, "LEDGER_PAGE", 1)
+        monkeypatch.setattr(reconciliation, "MAX_LEDGER_LINES", 1)
+        lines = service.bank_period_lines(actor=admin, start=start, end=end)
+        assert [bool(line.entry_number) for line in lines if line.status == "matched"] == [True, True]
+    client, today = client_of(side.admin), today_of(clinic)
+    (name,) = (item for item in result(client, clinic, today)[1] if item.startswith("conciliacao-"))
+    assert detail(client, clinic, today, name) == "3 linhas do banco"
+    with archive(client, clinic, today) as files:
+        rows = list(csv.reader(io.StringIO(files.read(name).decode("utf-8-sig")), delimiter=";"))
+    assert rows.index([]) == 1 + 3
+    # Past the limit the download is refused with the file's name, never handed over with a part of the lines.
+    monkeypatch.setattr(reconciliation, "MAX_PERIOD_LINES", 2)
+    with clinic.as_user(side.admin) as admin, pytest.raises(InvalidInput):
+        service.bank_period_lines(actor=admin, start=start, end=end)
+    answer = client.get(reverse("med_finance:accounting_files", args=(clinic.org_a.pk,)), period(today), follow=True)
+    assert answer["Content-Type"].startswith("text/html")
+    assert "montar o arquivo “Conciliação bancária”" in answer.content.decode()
 
 
 def test_the_bank_of_the_month_is_checked_and_goes_in_the_file_without_the_payer(ready, books):

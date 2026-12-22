@@ -81,7 +81,7 @@ O evento repetido não muda nada.
 
 O dia, o mês e o ano de um pagamento são os do relógio da clínica, também pela API.
 
-O CSV (`receita-saude-<ano>-<mês>.csv`) traz data, pagador, CPF, valor, situação e número.
+O CSV (`receita-saude-<ano>-<mês>.csv`) traz data, pagador, CPF, valor, situação e número de todos os recibos, também os cancelados e descartados; nunca só uma parte deles.
 
 **Retenção e titular (#84).** A guarda de retenção veta anonimizar o paciente que tem recibo enviado, emitido ou cancelado ainda no prazo fiscal: 5 anos contados do primeiro dia do ano seguinte ao do pagamento (CTN, art. 173). O relatório do titular lista o número e a situação de cada recibo.
 

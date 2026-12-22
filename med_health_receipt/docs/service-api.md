@@ -27,6 +27,7 @@
 | `monthly_report(*, actor, professional_id, year, month) -> MonthlyReport` | Contagem por situação e totais do mês |
 | `month_summary(*, actor, year, month, professional_id) -> MonthSummary` | O mês por profissional, com a soma de todos (0.6.0) |
 | `period_receipts(*, actor, start, end) -> PeriodReceipts` | Quantos recibos do período há, por emitir e por cancelar, e os pagamentos sem conferir (0.6.0) |
+| `period_receipt_lines(*, actor, start, end) -> tuple[ReceiptInfo, ...]` | Todos os recibos do período, de até 31 dias, com os cancelados e descartados: as linhas do arquivo (0.6.0) |
 
 ## DTOs
 

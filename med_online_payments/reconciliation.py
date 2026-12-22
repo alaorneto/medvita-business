@@ -39,6 +39,7 @@ WINDOW_DAYS = 3
 MAX_SUGGESTIONS = 3
 MAX_OPEN = 100
 MAX_LEDGER_LINES = 2000
+LEDGER_PAGE = 100
 MAX_PERIOD_DAYS = 366
 MAX_PERIOD_LINES = 5000
 BANK_KEY = "med_finance.bank"
@@ -266,14 +267,16 @@ def ledger_account(actor: Any, account_id: object) -> LedgerAccountChoice:
     raise NotFound()
 
 
-def ledger_lines(actor: Any, account_id: UUID, start: date, end: date) -> list[Any]:
-    """The ledger lines of the account in ``[start, end]``, as the actor reads them (bounded)."""
+def ledger_lines(
+    actor: Any, account_id: UUID, start: date, end: date, *, limit: int | None = MAX_LEDGER_LINES
+) -> list[Any]:
+    """The ledger lines of the account in ``[start, end]``, as the actor reads them; ``limit=None`` reads them all."""
     service = ledger_service()
     found: list[Any] = []
     cursor = None
-    while len(found) < MAX_LEDGER_LINES:
+    while limit is None or len(found) < limit:
         page = service.account_statement(
-            actor=actor, account_id=account_id, start=start, end=end, cursor=cursor, page_size=100
+            actor=actor, account_id=account_id, start=start, end=end, cursor=cursor, page_size=LEDGER_PAGE
         ).page
         found.extend(page.items)
         cursor = page.next_cursor
@@ -439,7 +442,7 @@ def period_lines(actor: Any, account: PaymentAccount, *, start: date, end: date)
     entries = {
         item.line_id: item
         for account_id in {row.ledger_account_id for row in found if row.status == BankLine.Status.MATCHED}
-        for item in ledger_lines(actor, account_id, start - window, end + window)
+        for item in ledger_lines(actor, account_id, start - window, end + window, limit=None)
     }
     lines = []
     for row in sorted(found, key=lambda item: choices[item.ledger_account_id].code):

@@ -7,7 +7,7 @@ never read another app's data.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -362,26 +362,25 @@ def month_files(*, actor: Any, start: date, end: date) -> tuple[Any, ...]:
         from .exports import receipts_csv
         from .service_api import HealthReceiptService
 
-        service = HealthReceiptService()
         try:
             people = SchedulingService().professionals(actor=actor, active_only=False)
         except (NotFound, Forbidden):
             people = ()
-        rows = [
-            row
-            for professional in found.professionals
-            for row in service.receipts(
-                actor=actor, professional_id=professional, start=start, end=end + timedelta(days=1), limit=1000
-            )
-        ]
+        rows = HealthReceiptService().period_receipt_lines(actor=actor, start=start, end=end)
         return receipts_csv(rows, {item.sysid: item.display_name for item in people})
 
+    # The number of lines of the file, which lists the discarded and cancelled receipts as well.
+    count = found.receipts + found.set_aside
+    detail = ngettext("%(count)d recibo", "%(count)d recibos", count) % {"count": count}
+    if found.set_aside:
+        text = ngettext("%(count)d cancelado ou descartado", "%(count)d cancelados ou descartados", found.set_aside)
+        detail = f"{detail}, {text % {'count': found.set_aside}}"
     return (
         MonthFile(
             f"receita-saude-{start.isoformat()}-a-{end.isoformat()}.csv",
             gettext("Receita Saúde"),
             read,
-            detail=ngettext("%(count)d recibo", "%(count)d recibos", found.receipts) % {"count": found.receipts},
+            detail=detail,
         ),
     )
 
