@@ -2,6 +2,12 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.5.1](https://github.com/alaorneto/medvita-business/compare/v0.5.0...v0.5.1) — 2026-12-22
+
+### Manutenção
+
+- Publicar os pacotes assinados das apps em cada versão ([#239](https://github.com/alaorneto/medvita-business/issues/239)) — PR [#240](https://github.com/alaorneto/medvita-business/pull/240)
+
 ## [0.5.0](https://github.com/alaorneto/medvita-business/compare/v0.4.0...v0.5.0) — 2026-12-22
 
 ### ⚠ Mudanças incompatíveis
