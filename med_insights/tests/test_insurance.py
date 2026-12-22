@@ -119,6 +119,7 @@ def test_the_panel_shows_the_operators_to_who_reads_the_money(active):
     text = client(active.side.finance).get(home(active), dates()).content.decode()
     for expected in ("Unimed", "R$ 300,00", "R$ 225,00", "R$ 75,00", "25%", "Taxa de glosa"):
         assert expected in text
+    assert text.count("do faturado") == 1  # The hint of one figure never shows under the next ones.
 
 
 def test_who_reads_no_desk_or_no_board_and_the_other_organization_get_nothing(active):
