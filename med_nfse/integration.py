@@ -424,7 +424,16 @@ def register_all() -> None:
     )
     register_retention_guard("med_nfse.fiscal_keeping", keeps_patient)
     register_patient_data_provider("med_nfse.invoices", patient_data)
-    register_setup_step(SetupStep("med_nfse.book", gettext("NFS-e"), "med_nfse:setup", setup_done, 49))
+    register_setup_step(
+        SetupStep(
+            "med_nfse.book",
+            gettext("NFS-e"),
+            "med_nfse:setup",
+            setup_done,
+            49,
+            description=gettext_lazy("A nota fiscal de serviço de cada pagamento, para o consultório com CNPJ."),
+        )
+    )
     declare_slots()
     register_menu()
     for contribution in contributions():
