@@ -9,8 +9,7 @@ with the code (``EHR-ERR924``): only the code is read, never the text, which may
 A 5xx, a cut body or a network failure raises ``Unavailable`` and the job tries again.
 
 The hosts are in ``runtime.outbound_hosts`` of the manifest. The production services are one host
-per UF (``{uf}-ehr-services.saude.gov.br``), more than the core lets a manifest declare today: the
-production waits for that (``docs/spec.md``).
+per UF (``{uf}-ehr-services.saude.gov.br``), each declared by name.
 """
 
 from __future__ import annotations

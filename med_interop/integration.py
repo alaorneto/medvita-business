@@ -126,7 +126,12 @@ def register_lab_results() -> None:
         JobType(code=inbound.EXPIRE_JOB, handler=inbound.expire_job, run_as="system", owner_app=APP_LABEL)
     )
     register_periodic(inbound.EXPIRE_JOB, inbound.EXPIRE_JOB, every=timedelta(hours=24))
-    register_inbound_webhook(f"{APP_LABEL}.{inbound.WEBHOOK_CODE}", inbound.LabVerifier(), inbound.RECEIVE_JOB)
+    register_inbound_webhook(
+        f"{APP_LABEL}.{inbound.WEBHOOK_CODE}",
+        inbound.LabVerifier(),
+        inbound.RECEIVE_JOB,
+        max_body_bytes=inbound.MAX_BODY,
+    )
     register_consumer(
         inbound.ORDER_EVENT, "med_interop.on_lab_order_issued", inbound.on_lab_order_issued, owner_app=APP_LABEL
     )

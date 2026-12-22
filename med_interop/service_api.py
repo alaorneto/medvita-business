@@ -866,14 +866,13 @@ class InteropService(ServiceAPI):
         """Create or change the establishment at the RNDS, with CAS on a change.
 
         ``certificate_id`` is the clinic's A1 in the vault of the Assinatura digital app, read here by
-        its listing as the actor (never its key). The production is refused while the core cannot
-        declare the RNDS's hosts of each UF (``docs/spec.md``).
+        its listing as the actor (never its key). The production needs the UF, which chooses the
+        RNDS's host; the RNDS opens it to the establishment after the homologation (``docs/spec.md``).
         Autorização: alteração no livro e a capacidade ``access.manage``; o A1 listado pela
         Assinatura digital como o ator.
         Erros: NotFound; Forbidden; InvalidInput por campo; Conflict("stale_revision"),
         ("settings_exist") quando já há configuração e ``expected_revision`` falta,
-        ("certificate_unusable") quando o A1 não é do cofre ou não vale, ou
-        ("production_unavailable").
+        ou ("certificate_unusable") quando o A1 não é do cofre ou não vale.
         Efeitos: grava a configuração; nada já enviado muda.
         """
         from skeleton.access.policies import require_parent_action
@@ -883,8 +882,6 @@ class InteropService(ServiceAPI):
         if "access.manage" not in AccessService().capabilities(actor=actor):
             raise Forbidden()
         values = _settings_values(cnes, requester_id, environment, uf)
-        if values["environment"] == RndsSettings.Environment.PRODUCTION:
-            raise Conflict("production_unavailable")
         values["certificate_id"] = as_uuid(certificate_id, field="certificate_id") if certificate_id else None
         if values["certificate_id"] is not None:
             from applications.med_signature.service_api import SignatureService

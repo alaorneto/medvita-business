@@ -143,8 +143,8 @@ def _record(**values):
         "patient_id": PATIENT,
         "exported_at": WHEN,
         "patient": _patient(),
-        "section_labels": {"med_records.free_text": "Observações adicionais"},
-        "kind_labels": {"consultation": "Consulta"},
+        "read_section": lambda section: ("Observações adicionais", section.text),
+        "kind_label": lambda kind: {"consultation": "Consulta"}.get(kind, kind),
     }
     base.update(values)
     return fhir.ChartRecord(**base)

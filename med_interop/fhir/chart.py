@@ -20,7 +20,7 @@ from __future__ import annotations
 import base64
 import html
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -71,6 +71,8 @@ class ChartRecord:
     an issued ``DocumentHeader`` and its text; ``lab_sets`` are confirmed ``LabResultSetInfo`` no
     correction replaced; ``loinc`` maps a marker's ``ref`` to its LOINC code; ``doses`` are this app's
     rows (``VaccineRecord``, with the RNDS codes); ``professionals`` are who applied the doses, by the Agenda's ``sysid``.
+    ``read_section`` gives a section's label and text and ``kind_label`` the label of a kind (the kind
+    itself when unknown), both as the Prontuário shows them.
     """
 
     export_id: UUID
@@ -86,8 +88,8 @@ class ChartRecord:
     loinc: Mapping[str, str] = field(default_factory=dict)
     doses: tuple[Any, ...] = ()
     professionals: Mapping[UUID, Practitioner] = field(default_factory=dict)
-    section_labels: Mapping[str, str] = field(default_factory=dict)
-    kind_labels: Mapping[str, str] = field(default_factory=dict)
+    read_section: Callable[[Any], tuple[str, str]] = lambda section: (section.section_type, section.text)
+    kind_label: Callable[[str], str] = str
 
 
 def urn(sysid: UUID | str) -> str:
@@ -206,29 +208,10 @@ def _narrative(title: str, sections: Iterable[tuple[str, str]]) -> dict[str, str
     return {"status": "generated", "div": f'<div xmlns="{XHTML}">{"".join(parts)}</div>'}
 
 
-def _section_text(section: Any) -> str:
-    """The text of a section and its structured fields, as a person reads them; the ICD-10 lines included."""
-    lines = [section.text] if section.text else []
-    try:
-        data = json.loads(section.data_json or "{}")
-    except ValueError:
-        data = {}
-    for name, value in data.items() if isinstance(data, dict) else ():
-        if isinstance(value, list):
-            for item in value:
-                if isinstance(item, dict) and item.get("code"):
-                    lines.append(f"{item.get('code')} {item.get('description', '')}".strip())
-        elif value not in (None, "", [], {}):
-            lines.append(f"{name}: {value}")
-    return "\n".join(lines)
-
-
 def encounter(record: ChartRecord, info: Any, encounter_ids: frozenset[UUID] = frozenset()) -> dict[str, Any]:
     header = info.header
-    kind = record.kind_labels.get(header.kind, header.kind)
-    sections = [
-        (record.section_labels.get(item.section_type, item.section_type), _section_text(item)) for item in info.sections
-    ]
+    kind = record.kind_label(header.kind)
+    sections = [record.read_section(item) for item in info.sections]
     return _clean(
         {
             "resourceType": "Encounter",
@@ -387,7 +370,8 @@ def document(
     encounter_ids: frozenset[UUID] = frozenset(),
     document_ids: frozenset[UUID] = frozenset(),
 ) -> dict[str, Any]:
-    kind = record.kind_labels.get(header.kind) or header.title or header.kind
+    label = record.kind_label(header.kind)
+    kind = label if label != header.kind else header.title or label
     attachment = {
         "contentType": "text/plain; charset=utf-8",
         "language": "pt-BR",

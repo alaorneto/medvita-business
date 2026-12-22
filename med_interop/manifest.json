@@ -115,8 +115,36 @@
       }
     ],
     "outbound_hosts": [
+      "ac-ehr-services.saude.gov.br",
+      "al-ehr-services.saude.gov.br",
+      "am-ehr-services.saude.gov.br",
+      "ap-ehr-services.saude.gov.br",
+      "ba-ehr-services.saude.gov.br",
+      "ce-ehr-services.saude.gov.br",
+      "df-ehr-services.saude.gov.br",
       "ehr-auth-hmg.saude.gov.br",
-      "ehr-services.hmg.saude.gov.br"
+      "ehr-auth.saude.gov.br",
+      "ehr-services.hmg.saude.gov.br",
+      "es-ehr-services.saude.gov.br",
+      "go-ehr-services.saude.gov.br",
+      "ma-ehr-services.saude.gov.br",
+      "mg-ehr-services.saude.gov.br",
+      "ms-ehr-services.saude.gov.br",
+      "mt-ehr-services.saude.gov.br",
+      "pa-ehr-services.saude.gov.br",
+      "pb-ehr-services.saude.gov.br",
+      "pe-ehr-services.saude.gov.br",
+      "pi-ehr-services.saude.gov.br",
+      "pr-ehr-services.saude.gov.br",
+      "rj-ehr-services.saude.gov.br",
+      "rn-ehr-services.saude.gov.br",
+      "ro-ehr-services.saude.gov.br",
+      "rr-ehr-services.saude.gov.br",
+      "rs-ehr-services.saude.gov.br",
+      "sc-ehr-services.saude.gov.br",
+      "se-ehr-services.saude.gov.br",
+      "sp-ehr-services.saude.gov.br",
+      "to-ehr-services.saude.gov.br"
     ],
     "service_api": {
       "classes": [

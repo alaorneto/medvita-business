@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import time
 from datetime import date
 
@@ -137,6 +138,31 @@ def test_a_call_that_is_not_proven_is_refused_and_nothing_is_kept(ready, change,
     patient(ready)
     assert post(ready, labs.bundle(), **change).status_code == status
     assert rows(ready) == []
+
+
+@pytest.mark.parametrize("name", ("x-medvita-signature", "x-medvita-timestamp"))
+def test_a_header_outside_ascii_is_refused_as_any_other(ready, name):
+    """Negative: neither the comparison of the signature nor the clock breaks with such a value."""
+    patient(ready)
+    raw = labs.body(labs.bundle())
+    headers = labs.headers(raw, source=ready.source.source.key, secret=ready.source.secret) | {name: "\u00b2\u00e9"}
+    found = {key.lower(): value for key, value in headers.items()} | {name: "\u00b2\u00e9"}
+    assert Client().post(hook(ready), raw, content_type="application/json", headers=found).status_code == 401
+    assert rows(ready) == []
+
+
+def test_a_report_of_some_megabytes_is_received(ready):
+    """The usual report with images: above the core's 256 KB, within what this webhook asks (#42)."""
+    patient(ready)
+    found = labs.bundle()
+    report = next(
+        entry["resource"] for entry in found["entry"] if entry["resource"]["resourceType"] == "DiagnosticReport"
+    )
+    large = labs.PDF + b"0" * (3 * 1024 * 1024)
+    report["presentedForm"] = [{"contentType": "application/pdf", "data": base64.b64encode(large).decode()}]
+    assert post(ready, found).status_code == 200
+    (row,) = rows(ready)
+    assert bytes(row.pdf) == large
 
 
 def test_a_turned_off_or_rotated_source_is_refused(ready):

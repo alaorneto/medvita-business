@@ -227,10 +227,11 @@ def test_the_same_key_registers_one_dose(scenario):
     assert len(scenario.rnds.sent) == 1
 
 
-def test_the_production_waits(scenario):
-    with pytest.raises(Conflict) as error:
-        scenario.configure(environment="production", certificate=False)
-    assert error.value.code == "production_unavailable"
+def test_the_production_needs_the_uf_that_chooses_its_host(scenario):
+    with pytest.raises(InvalidInput) as error:
+        scenario.configure(environment="production", uf="", certificate=False)
+    assert set(error.value.errors) == {"uf"}
+    assert scenario.configure(environment="production", uf="BA", certificate=False).environment == "production"
 
 
 def test_the_settings_are_for_the_administration(scenario):

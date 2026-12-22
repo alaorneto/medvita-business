@@ -44,6 +44,14 @@ def full_chart(scenario):
         draft = records.save_section(
             actor=doctor,
             encounter_id=draft.header.sysid,
+            section_type="med_records.vitals",
+            data=(("systolic", "120"), ("diastolic", "80"), ("temperature", "36,5")),
+            text="",
+            expected_revision=draft.header.revision,
+        )
+        draft = records.save_section(
+            actor=doctor,
+            encounter_id=draft.header.sysid,
             section_type="med_records.free_text",
             data=(),
             text="Chiado há 3 dias <sem febre>.",
@@ -170,6 +178,10 @@ def test_the_chart_goes_as_a_fhir_collection(scenario):
     assert encounter["status"] == "finished"
     assert "Chiado há 3 dias &lt;sem febre&gt;." in encounter["text"]["div"]
     assert str(made["draft"].header.sysid) not in found.content.decode()
+    # The Prontuário's labels and units, never the internal name of a field.
+    for expected in ("Consulta", "<h4>Sinais vitais</h4>", "Pressão arterial: 120/80 mmHg", "Temperatura: 36,5 °C"):
+        assert expected in encounter["text"]["div"]
+    assert "systolic" not in found.content.decode()
 
     (condition,) = types["Condition"]
     assert condition["code"]["coding"][0] == {

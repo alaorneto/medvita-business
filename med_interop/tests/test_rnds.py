@@ -6,10 +6,10 @@ import logging
 
 import pytest
 
-from skeleton.service_api import Forbidden, Unavailable
+from skeleton.service_api import Unavailable
 from skeleton.testing.outbound import outbound_double
 
-from .. import backends
+from .. import backends, codes
 from ..backends import rnds
 from ..backends.rnds import HttpBackend
 from .scenario import IDENTITY, TOKEN
@@ -110,12 +110,19 @@ def test_a_token_refused_stops_with_the_status(ready):
     assert error.value.code == "token_http_403"
 
 
-def test_the_production_host_is_not_declared(ready):
-    """The UF's production host is outside the manifest (more hosts than the core lets declare)."""
-    with outbound_double(), ready.as_system():
-        with pytest.raises(Forbidden):
-            HttpBackend().send(environment="production", uf="SP", token=TOKEN, professional_cns=CNS, bundle=DOCUMENT)
-    assert rnds.services("production", "SP") == "https://sp-ehr-services.saude.gov.br"
+def test_the_production_goes_to_the_host_of_the_uf(ready):
+    """Every UF's host is declared in the manifest, and the call goes to the one of the establishment."""
+    for uf in codes.UFS:
+        host = rnds.services("production", uf)
+        assert host == f"https://{uf.lower()}-ehr-services.saude.gov.br"
+        with outbound_double() as double, ready.as_system():
+            double.respond("POST", host + rnds.BUNDLE_PATH, status=201, headers={"Location": f"{host}/Bundle/doc-1"})
+            answer = HttpBackend().send(
+                environment="production", uf=uf, token=TOKEN, professional_cns=CNS, bundle=DOCUMENT
+            )
+        assert (answer.status, answer.rnds_id) == (backends.SENT, "doc-1")
+    with pytest.raises(ValueError):
+        rnds.services("production", "")
 
 
 class _Collect(logging.Handler):

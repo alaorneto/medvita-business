@@ -34,6 +34,8 @@ SOURCE_HEADER = "x-medvita-source"
 TIMESTAMP_HEADER = "x-medvita-timestamp"
 EVENT_HEADER = "x-medvita-event"
 SIGNATURE_HEADER = "x-medvita-signature"
+# The largest call, with the report's PDF in base64: a PDF of about 7,5 MB.
+MAX_BODY = 10 * 1024 * 1024
 # How far the laboratory's clock may be from ours, either way.
 TOLERANCE = timedelta(minutes=5)
 EVENT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\-]{0,99}")
@@ -63,12 +65,13 @@ class LabVerifier:
         if not secret:
             raise InboundRejected("unknown_source")
         stamp = request.header(TIMESTAMP_HEADER)
-        if not stamp.isdigit() or len(stamp) > 12:
+        if not (stamp.isascii() and stamp.isdigit()) or len(stamp) > 12:
             raise InboundRejected("invalid_timestamp")
         if abs(request.received_at.timestamp() - int(stamp)) > TOLERANCE.total_seconds():
             raise InboundRejected("stale_timestamp")
         given = request.header(SIGNATURE_HEADER).removeprefix("sha256=")
-        if not hmac.compare_digest(signature(secret, stamp, request.body), given):
+        # As bytes: ``compare_digest`` raises on a text outside ASCII, which would answer 500.
+        if not hmac.compare_digest(signature(secret, stamp, request.body).encode(), given.encode("utf-8", "replace")):
             raise InboundRejected("invalid_signature")
         event = request.header(EVENT_HEADER)
         if not EVENT_ID.fullmatch(event):

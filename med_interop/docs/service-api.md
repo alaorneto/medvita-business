@@ -10,7 +10,7 @@
 | `book(*, actor) -> BookInfo` | O livro e se o ator o altera |
 | `is_set_up(*, actor) -> bool` | Se o livro existe (passo do assistente) |
 | `settings(*, actor) -> SettingsInfo \| None` | O estabelecimento na RNDS |
-| `configure(*, actor, cnes, requester_id, environment, uf, certificate_id, expected_revision) -> SettingsInfo` | Cria ou altera a configuração (administração); a produção é recusada nesta versão |
+| `configure(*, actor, cnes, requester_id, environment, uf, certificate_id, expected_revision) -> SettingsInfo` | Cria ou altera a configuração (administração); a produção pede a UF |
 | `vaccines(*, actor, active_only) -> tuple[VaccineInfo, ...]` | As vacinas da clínica |
 | `add_vaccine(*, actor, name, immunobiological_code, manufacturer_code, idempotency_key) -> VaccineInfo` | Uma vacina nova, com os códigos das tabelas da RNDS |
 | `update_vaccine(*, actor, vaccine_id, name, immunobiological_code, manufacturer_code, active, expected_revision) -> VaccineInfo` | Altera uma vacina |

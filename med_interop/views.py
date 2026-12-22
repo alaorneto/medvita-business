@@ -53,7 +53,6 @@ def conflict_text(error: Conflict) -> str:
         "settings_exist": gettext("A configuração já foi feita. Atualize a página e tente de novo."),
         "already_set_up": gettext("A Interoperabilidade já foi configurada nesta organização."),
         "certificate_unusable": gettext("Escolha um certificado A1 ativo e válido do cofre da Assinatura digital."),
-        "production_unavailable": gettext("A produção abre depois da homologação do estabelecimento na RNDS."),
         "vaccine_exists": gettext("Já há uma vacina com este nome."),
         "not_sent": gettext("Só o registro enviado à RNDS pode ser corrigido."),
         "no_rnds_id": gettext("A RNDS não devolveu o identificador deste registro: a correção não pode citá-lo."),

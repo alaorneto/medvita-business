@@ -27,7 +27,7 @@ O envio à RNDS de cada dose de vacina aplicada na clínica: o RIA-R, um `Bundle
 **Configuração.**
 
 - CNES (7 dígitos), identificador do solicitante (o número que o Portal de Serviços do DATASUS dá ao pedido aprovado), ambiente, UF (vem do consultório) e o A1 ativo do cofre, por referência.
-- **Produção:** os serviços de produção da RNDS são um host por UF, mais do que os 16 hosts exatos que o núcleo deixa um manifesto declarar. Esta versão declara só os dois hosts da homologação (`ehr-auth-hmg.saude.gov.br`, `ehr-services.hmg.saude.gov.br`) e recusa a produção com `Conflict("production_unavailable")`; o formulário só oferece a homologação.
+- **Produção:** os serviços de produção da RNDS são um host por UF, `{uf}-ehr-services.saude.gov.br`, todos declarados no manifesto com os dois da homologação e o de autenticação. A UF é obrigatória na produção, porque escolhe o host. A RNDS só libera o estabelecimento depois de aprovar os testes da homologação; antes disso ela recusa as doses, e o motivo aparece na dose.
 
 **A dose.**
 
@@ -79,8 +79,8 @@ O envio à RNDS de cada dose de vacina aplicada na clínica: o RIA-R, um `Bundle
   - `X-Medvita-Timestamp`: a hora do envio em segundos Unix; vale com até 5 minutos de diferença do nosso relógio;
   - `X-Medvita-Event`: o id do envio no laboratório (letras, números, `.`, `_` e `-`, até 100); um reenvio leva o mesmo id;
   - `X-Medvita-Signature`: `sha256=` e o HMAC-SHA256, em hexadecimal minúsculo, de `<timestamp>.<corpo>` (os bytes exatos do corpo) com o segredo.
-- **Respostas:** `200 {"received": true}` (gravado); `200 {"received": true, "duplicate": true}` (o mesmo id já chegou: nada muda); `401` (laboratório desconhecido ou desligado, hora fora da tolerância, assinatura errada, id inválido ou `Bundle` fora do formato acima, sem dizer qual); `404` (endereço ou organização desconhecidos, app desligada); `413` (corpo acima de 256 KB); `429` (acima de 120 chamadas por minuto). Em 5xx ou falha de rede, reenviar com o mesmo id de evento.
-- **Limite:** 256 KB por chamada, com o PDF dentro (cabe um PDF de cerca de 190 KB). Um laudo maior vai sem o PDF; a lacuna está no ADR 3.
+- **Respostas:** `200 {"received": true}` (gravado); `200 {"received": true, "duplicate": true}` (o mesmo id já chegou: nada muda); `401` (laboratório desconhecido ou desligado, hora fora da tolerância, assinatura errada, id inválido ou `Bundle` fora do formato acima, sem dizer qual); `404` (endereço ou organização desconhecidos, app desligada); `413` (corpo acima de 10 MiB); `429` (acima de 120 chamadas por minuto). Em 5xx ou falha de rede, reenviar com o mesmo id de evento.
+- **Limite:** 10 MiB por chamada, com o PDF dentro em base64 (cabe um PDF de cerca de 7,5 MB). Um laudo maior vai sem o PDF.
 - **Fora:** HL7 v2 (MLLP), envio de PDF sem os resultados estruturados, consulta do pedido pelo laboratório e confirmação de leitura de volta.
 
 **Situações** (`med_interop.record`): A enviar (atenção), Enviando (em andamento), Enviado (sucesso), Recusado (perigo), Substituído (neutro). Resultados recebidos (`med_interop.received`): Revisar (atenção), Pronto para lançar (marca), Lançado (sucesso), Descartado e Expirado (neutro).

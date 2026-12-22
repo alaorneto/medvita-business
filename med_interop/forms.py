@@ -49,9 +49,11 @@ class SettingsForm(forms.Form):
     )
     environment = forms.ChoiceField(
         label=gettext_lazy("Ambiente da RNDS"),
-        choices=[(RndsSettings.Environment.HOMOLOGATION, RndsSettings.Environment.HOMOLOGATION.label)],
+        choices=RndsSettings.Environment.choices,
         widget=forms.RadioSelect,
-        help_text=gettext_lazy("A produção abre depois da homologação do estabelecimento na RNDS."),
+        help_text=gettext_lazy(
+            "Comece pela homologação, só com doses de teste. A RNDS libera a produção depois de aprovar os testes."
+        ),
     )
     uf = forms.ChoiceField(
         label=gettext_lazy("UF do estabelecimento"),
