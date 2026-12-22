@@ -13,9 +13,10 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from django.utils.translation import gettext
+from django.utils.translation import gettext, gettext_lazy
 
 APP_LABEL = "med_insights"
+GOAL_DOMAIN = "med_insights.goal"
 EVENT_PREFIX = "med_scheduling.appointment_"
 EVENTS = (
     "booked",
@@ -141,10 +142,26 @@ def setup_done(*, actor: Any) -> bool:
     return InsightsService().is_set_up(actor=actor)
 
 
+def follows(*, actor: Any) -> bool:
+    """The menu entry is for who follows the indicators, and for who can still turn them on (#232)."""
+    from skeleton.service_api import NotFound
+    from skeleton.service_api.access import AccessService
+
+    from .service_api import InsightsService
+
+    try:
+        InsightsService().board(actor=actor)
+    except NotFound:
+        return "access.manage" in AccessService().capabilities(actor=actor)
+    return True
+
+
 def register_all() -> None:
     """Called in ``ready()``: one consumer per event of an appointment, one of the guides, and the setup step."""
     from applications.med_patients.service_api import SetupStep, register_setup_step
     from skeleton.events.registry import register_consumer
+    from skeleton.system.navigation_visibility import register_navigation_visibility
+    from skeleton.web.vocabulary import register_status
 
     for suffix in EVENTS:
         register_consumer(
@@ -157,4 +174,23 @@ def register_all() -> None:
     register_consumer(
         "*", f"{APP_LABEL}.insurance_facts", on_guide_event, owner_app=APP_LABEL, accepts=accepts_insurance
     )
-    register_setup_step(SetupStep("med_insights.board", gettext("Indicadores"), "med_insights:setup", setup_done, 70))
+    register_setup_step(
+        SetupStep(
+            "med_insights.board",
+            gettext("Indicadores"),
+            "med_insights:setup",
+            setup_done,
+            70,
+            description=gettext_lazy("A agenda, o dinheiro e as metas do mês, ao lado do mês anterior."),
+        )
+    )
+    register_navigation_visibility("med_insights", follows)
+    register_status(
+        GOAL_DOMAIN,
+        {
+            "running": (gettext_lazy("Em andamento"), "brand"),
+            "reached": (gettext_lazy("Atingida"), "success"),
+            "missed": (gettext_lazy("Não atingida"), "warning"),
+            "out": (gettext_lazy("Fora do mês"), "neutral"),
+        },
+    )

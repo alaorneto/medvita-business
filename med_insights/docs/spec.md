@@ -37,6 +37,14 @@ Os indicadores de gestão da clínica (#24), no grupo **Gestão** do trilho: a a
 
 **Registros.** Um consumidor por evento de consulta da agenda (`med_insights.fact_on_<evento>`), um para os das guias do Convênios (`med_insights.insurance_facts`), o passo de configuração `med_insights.board` e a entrada "Indicadores" do trilho, em Gestão.
 
+## Telas (#232)
+
+- **Resumo, Agenda, Financeiro e Metas** são abas. O período vem dos atalhos (este mês, mês anterior, este ano) ou das datas, e os números carregam numa região adiada depois que a página abre.
+- **Período comparado:** o mês inteiro anterior para um mês começado no dia 1º, o ano inteiro anterior para o ano, e o mesmo número de dias antes para qualquer outro (`periods.py`).
+- **Vencido a receber** é o de hoje e não é comparado: o Financeiro só informa as contas ainda abertas, e o vencido de um dia passado sairia menor do que foi.
+- **Importar o histórico** tem página própria, para quem altera o quadro.
+- O menu mostra Indicadores a quem lê o quadro e, antes da configuração, a quem administra o acesso.
+
 ## Acceptance
 
 - Os números da agenda batem com as consultas do período: um evento repetido ou atrasado não muda nada.

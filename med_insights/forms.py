@@ -53,6 +53,8 @@ class ImportForm(forms.Form):
     start = forms.DateField(label=gettext_lazy("De"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
     end = forms.DateField(label=gettext_lazy("Até"), widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
 
+    sections = (("", (("start", 6), ("end", 6))),)
+
 
 class GoalForm(forms.Form):
     professional = forms.ChoiceField(label=gettext_lazy("Profissional"))
@@ -62,6 +64,8 @@ class GoalForm(forms.Form):
         max_length=20,
         help_text=gettext_lazy("Na receita, o valor em reais (como 15000,00); nas consultas, quantas."),
     )
+
+    sections = (("", (("professional", 4), ("metric", 4), ("target", 4))),)
 
     def __init__(self, *args: Any, professionals: Any = (), **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)

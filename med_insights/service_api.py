@@ -151,6 +151,14 @@ class FinanceReport:
 
 
 @dataclass(frozen=True, slots=True)
+class MonthAmount:
+    """The net received in a month (its first day); the current one goes until today."""
+
+    month: date
+    amount: int
+
+
+@dataclass(frozen=True, slots=True)
 class OperatorIndicators:
     """The guides of one operator (``operator_id`` ``None`` in the total): billed, paid, denied and still open.
 
@@ -638,6 +646,32 @@ class InsightsService(ServiceAPI):
             overdue_count=sum(row.count for row in overdue),
             as_of=today,
         )
+
+    @service_method(read_only=True, since="0.6.0")
+    def received_by_month(self, *, actor: Any, until: date, months: int = 6) -> tuple[MonthAmount, ...]:
+        """The net received in each of the last ``months`` months, the one of ``until`` last (#232).
+
+        Autorização: leitura do quadro, e do financeiro: cada caixa.
+        Erros: NotFound sem quadro ou para quem não lê caixa nenhum; InvalidInput para data inválida
+        ou mais de 12 meses.
+        Efeitos: nenhum.
+        """
+        from applications.med_finance.service_api import FinanceService
+
+        from .periods import month_end, month_start
+
+        _board(actor)
+        if not isinstance(until, date) or isinstance(until, datetime):
+            raise InvalidInput({"until": [gettext("Informe uma data.")]})
+        if type(months) is not int or not 1 <= months <= 12:
+            raise InvalidInput({"months": [gettext("Consulte de 1 a 12 meses.")]})
+        finance = FinanceService()
+        found = []
+        for back in range(months - 1, -1, -1):
+            first = month_start(until, back)
+            last = until if back == 0 else month_end(first)
+            found.append(MonthAmount(first, finance.receipts_report(actor=actor, start=first, end=last).net))
+        return tuple(found)
 
     # ---------------------------------------------------------------- health plans (#28)
 

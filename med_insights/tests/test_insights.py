@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import pytest
 
-from skeleton.service_api import Conflict, Forbidden, NotFound
+from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 
 from .. import integration
 from ..models import AppointmentFact
@@ -258,3 +258,32 @@ def test_the_history_comes_from_the_schedule(clinic):
     assert (report.total.completed, report.total.cancelled, report.total.lead_days) == (1, 1, None)
     with found.clinic.as_user(found.side.finance) as actor, pytest.raises(Forbidden):
         InsightsService().import_history(actor=actor, **week(found))
+
+
+def test_a_written_off_amount_is_neither_received_nor_overdue(insights):
+    """#232: what the clinic gave up on leaves the overdue and never enters the received of the month."""
+    from applications.med_finance.service_api import FinanceService
+
+    today = scenario.today()
+    charge = insights.owed(5000, today - timedelta(days=3))
+    insights.pay(insights.book("ana"), 25000)
+    service = InsightsService()
+    with insights.clinic.as_user(insights.side.finance) as actor:
+        assert service.finance(actor=actor, start=today, end=today).overdue == 5000
+    with insights.clinic.as_user(insights.side.reception) as actor:
+        FinanceService().write_off_charge(
+            actor=actor,
+            charge_id=charge.sysid,
+            reason="Não vai pagar",
+            expected_revision=charge.revision,
+            idempotency_key="off",
+        )
+    with insights.clinic.as_user(insights.side.finance) as actor:
+        found = service.finance(actor=actor, start=today, end=today)
+        assert (found.overdue, found.received) == (0, 25000)
+        months = service.received_by_month(actor=actor, until=today, months=3)
+        assert [row.amount for row in months] == [0, 0, 25000] and months[-1].month == today.replace(day=1)
+        with pytest.raises(InvalidInput):
+            service.received_by_month(actor=actor, until=today, months=13)
+    with insights.clinic.as_user(insights.side.doctor) as actor, pytest.raises(NotFound):
+        service.received_by_month(actor=actor, until=today)
