@@ -52,8 +52,8 @@ EXCHANGE_JOB = "med_signature.exchange_authorization"
 SIGN_DOCUMENT_JOB = "med_signature.sign_document"
 # The purpose of the digest of a document signature, in the audit and on the PSC's screen.
 DOCUMENT_PURPOSE = "med_signature.document"
-# The apps whose jobs may sign with the clinic's A1 (``docs/adr.md``): the NFS-e (#9).
-A1_APPS = frozenset({"med_nfse"})
+# The apps whose jobs may use the clinic's A1 (``docs/adr.md``): the NFS-e (#9) and the RNDS's mutual TLS (#40).
+A1_APPS = frozenset({"med_nfse", "med_interop"})
 MAX_DIGESTS = 50
 MIN_LIFETIME = 5 * 60
 MAX_LIFETIME = 12 * 60 * 60

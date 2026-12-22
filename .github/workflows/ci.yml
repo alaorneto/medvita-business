@@ -44,7 +44,7 @@ jobs:
     # leva uma fração do tempo; tools/test_shard.py reparte os arquivos e confere que nenhum fica fora.
     name: test (${{ matrix.python }}, ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

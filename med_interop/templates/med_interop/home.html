@@ -1,0 +1,16 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Interoperabilidade" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Interoperabilidade" %}</h1><p class="page-description">{% translate "Cada dose de vacina aplicada na clínica vai à RNDS, como pede a Portaria GM/MS 5.663/2024. Aqui ficam as doses a resolver e as já enviadas; o registro de uma dose é feito na aba Vacinas do paciente." %}</p></div></div>
+{% include "med_interop/_nav.html" %}
+{% if not settings or not settings.complete %}<div class="alert alert-info mb-4" role="status">{% translate "As doses ficam a enviar até a configuração da RNDS estar completa em Configurações › Interoperabilidade: o CNES, o identificador do solicitante e o certificado A1." %}</div>{% elif settings.environment == "homologation" %}<div class="alert alert-warning mb-4" role="status">{% translate "Os envios vão para a homologação da RNDS: servem para testar e não valem como registro." %}</div>{% endif %}
+<nav class="link-tabs" aria-label="{% translate "Situação" %}">{% for key, label in tabs %}<a href="?tab={{ key }}"{% if key == tab %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Doses" %}</caption>
+<thead><tr><th scope="col" class="col-date">{% translate "Aplicada em" %}</th><th scope="col">{% translate "Paciente" %}</th><th scope="col">{% translate "Vacina" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead>
+<tbody>{% for item in rows %}{% with record=item.record %}<tr>
+<td class="col-date" data-label="{% translate "Aplicada em" %}">{{ record.applied_at|moment:"date" }}</td>
+<td data-label="{% translate "Paciente" %}"><a href="{% url 'med_interop:patient' organization_id record.patient_id %}">{{ item.patient }}</a></td>
+<td data-label="{% translate "Vacina" %}"><span class="cell-primary">{{ record.vaccine_name }}</span><span class="cell-secondary">{{ item.dose }} · {% translate "lote" %} {{ record.lot }}</span></td>
+<td data-label="{% translate "Situação" %}">{% include "med_interop/_status.html" %}</td>
+<td class="col-actions">{% if book.writable and record.status == "pending" or book.writable and record.status == "refused" %}<form method="post" action="{% url 'med_interop:send' organization_id record.sysid %}">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ record.revision }}"><input type="hidden" name="next" value="home"><button type="submit" class="btn btn-secondary btn-sm">{% translate "Enviar de novo" %}</button></form>{% endif %}</td>
+</tr>{% endwith %}{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma dose nesta situação.") icon="documents"|concept_icon %}{% endfor %}</tbody></table></div>
+{% endblock %}

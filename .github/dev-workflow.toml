@@ -197,6 +197,10 @@ path = "med_inventory/manifest.json"
 search = '"version": "{current}"'
 
 [[versioning.files]]
+path = "med_interop/manifest.json"
+search = '"version": "{current}"'
+
+[[versioning.files]]
 path = "med_reception/manifest.json"
 search = '"version": "{current}"'
 

@@ -1,0 +1,5 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{{ vaccine.name }} · {% translate "Interoperabilidade" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'med_interop:vaccines' organization_id %}">{% translate "Vacinas da clínica" %}</a></li><li><span aria-current="page">{{ vaccine.name }}</span></li></ol></nav><h1>{{ vaccine.name }}</h1><p class="page-description">{% translate "A dose já registrada guarda o nome; a que ainda não saiu leva os códigos novos no próximo envio." %}</p></div></div>
+<form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ vaccine.revision }}">{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar" %}</button><a class="btn btn-ghost" href="{% url 'med_interop:vaccines' organization_id %}">{% translate "Cancelar" %}</a></div></form>
+{% endblock %}

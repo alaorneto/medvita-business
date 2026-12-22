@@ -51,7 +51,7 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
 | `med_reception` | `io.medvita.reception` | Recepção | Pacientes, Agenda médica, Mensagens (opcional) |
 | `med_insights` | `io.medvita.insights` | Indicadores | Pacientes, Agenda médica, Financeiro; Convênios quando existir (#28) |
 | `med_inventory` | `io.medvita.inventory` | Estoque | Prontuário, Financeiro, Pacientes |
-| `med_interop` | `io.medvita.interop` | Interoperabilidade | Pacientes, Prontuário, Assinatura digital |
+| `med_interop` | `io.medvita.interop` | Interoperabilidade | Pacientes, Prontuário, Agenda médica, Assinatura digital |
 | `med_assistant` | `io.medvita.assistant` | Assistente | Prontuário |
 
 Pacientes, Agenda médica, Prontuário e Financeiro são apps do Medvita Core; as demais são daqui. A ordem da tabela é a do roteiro (`docs/roadmap.md`, epic #3), que respeita essas dependências. Dependência opcional é usada só quando a outra app está ativa, por registry ou evento, nunca por import obrigatório.
@@ -60,7 +60,7 @@ Cada dependência é declarada em `dependencies` do manifesto da app, com a faix
 
 O Repasse e rateio usa a app Equipamentos só pelos eventos `med_equipment.equipment_used` e `med_equipment.cost_recorded`; sem ela ativa, o rateio por equipamento some e o resto funciona.
 
-O A1 do CNPJ guardado pela Assinatura digital só é usado pelo sistema, em job das apps da lista `A1_APPS` do `service_api` dela (hoje só a NFS-e): a app que chama é lida da pilha de chamadas, nunca de um argumento.
+O A1 do CNPJ guardado pela Assinatura digital só é usado pelo sistema, em job das apps da lista `A1_APPS` do `service_api` dela (hoje a NFS-e e a Interoperabilidade): a app que chama é lida da pilha de chamadas, nunca de um argumento.
 
 A Pré-consulta envia o link pela Mensagens só quando ela está ativa, pelo serviço que a Mensagens exporta (#176); sem ela, a recepção copia o link ou mostra o QR code. As respostas entram no cadastro e no prontuário só pelo membro que as revisa, pelos serviços do Core (`med_intake/docs/adr.md`).
 

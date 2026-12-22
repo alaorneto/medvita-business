@@ -1,0 +1,5 @@
+{% load i18n %}<nav class="link-tabs" aria-label="{% translate "Interoperabilidade" %}">
+<a href="{% url 'med_interop:home' organization_id %}"{% if section == "home" %} aria-current="page"{% endif %}>{% translate "Envios à RNDS" %}</a>
+<a href="{% url 'med_interop:vaccines' organization_id %}"{% if section == "vaccines" %} aria-current="page"{% endif %}>{% translate "Vacinas da clínica" %}</a>
+<a href="{% url 'med_interop:results' organization_id %}"{% if section == "results" %} aria-current="page"{% endif %}>{% translate "Resultados recebidos" %}</a>
+</nav>

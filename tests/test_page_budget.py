@@ -57,6 +57,9 @@ from applications.med_equipment.tests import scenario as equipment
 from applications.med_health_receipt.tests import scenario as health_receipt
 from applications.med_insights.tests import scenario as insights
 from applications.med_intake.tests import scenario as intake
+from applications.med_interop.tests import labs as interop_labs
+from applications.med_interop.tests import scenario as interop
+from applications.med_interop.tests import test_lab_results as interop_results
 from applications.med_inventory.tests import scenario as inventory
 from applications.med_messages.tests import scenario as messages
 from applications.med_messages.tests import test_deliveries as deliveries
@@ -106,6 +109,7 @@ MIN_ROUTES = {
     "med_health_receipt": 5,
     "med_insights": 3,
     "med_intake": 11,
+    "med_interop": 10,
     "med_inventory": 7,
     "med_messages": 13,
     "med_nfse": 4,
@@ -123,6 +127,7 @@ MIN_ROUTES = {
 messages_ready = messages.ready
 messages_whatsapp = messages.whatsapp
 intake_ready = intake.ready
+interop_scenario = interop.scenario
 nfse_scenario = nfse.scenario
 prescription_ready = prescription.ready
 signature_ready = signature.ready
@@ -318,6 +323,26 @@ def _messages(clinic, request) -> Prepared:
     )
 
 
+def _interop(clinic, request) -> Prepared:
+    ready = request.getfixturevalue("interop_scenario")
+    ready.configure()
+    patient = ready.patient()
+    ready.dose(patient)
+    ready.dose(ready.patient(cpf="", name="Joana Sem Documento"))
+    # A laboratory and a result it sent (#42): the queue, the check of the result and Laboratórios.
+    interop_results.connect(ready, request.getfixturevalue("settings"))
+    interop_results.patient(ready, cpf="52998224725")
+    assert interop_results.post(ready, interop_labs.bundle(cpf="52998224725")).status_code == 200
+    (received,) = interop_results.rows(ready)
+    return Prepared(
+        (
+            url(clinic, "med_interop:patient", patient.sysid),
+            url(clinic, "med_patients:detail", patient.sysid),
+            url(clinic, "med_interop:result", received.pk),
+        )
+    )
+
+
 def _nfse(clinic, request) -> Prepared:
     ready = request.getfixturevalue("nfse_scenario")
     ready.configure()
@@ -405,6 +430,7 @@ PREPARE: dict[str, Callable[[Any, pytest.FixtureRequest], Prepared]] = {
     "med_health_receipt": _health_receipt,
     "med_insights": _insights,
     "med_intake": _intake,
+    "med_interop": _interop,
     "med_inventory": _inventory,
     "med_messages": _messages,
     "med_nfse": _nfse,
