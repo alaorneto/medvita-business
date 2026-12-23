@@ -38,6 +38,8 @@ class IssuerSettings(OrganizationRecord):
     default_description = models.CharField(max_length=200, blank=True)
     # The occupation code of the Carnê-Leão batch file (225 médico, 226 odontólogo...).
     occupation = models.CharField(max_length=3, default="225")
+    # The registration of the batch file (column 16), needed only by who has more than one active (#266).
+    registration = models.CharField(max_length=15, blank=True)
     starts_on = models.DateField()
     immutable_fields = ("book_id", "professional_id")
 

@@ -33,7 +33,7 @@ from skeleton.service_api import (
     service_method,
 )
 
-from . import services
+from . import returns, services
 from .models import HealthReceipt, HealthReceiptBook, IssuerSettings, PaymentNotice
 
 APP_LABEL = "med_health_receipt"
@@ -58,6 +58,10 @@ __all__ = [
     "ProfessionalMonth",
     "ReceiptInfo",
     "ReceiptPage",
+    "ReturnEntry",
+    "ReturnMatch",
+    "ReturnProblem",
+    "ReturnReading",
     "ReviewResult",
 ]
 
@@ -83,6 +87,7 @@ class IssuerSettingsInfo:
     occupation: str
     starts_on: date
     revision: int
+    registration: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +187,46 @@ class BatchInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class ReturnEntry:
+    """The number of one receipt, for ``register_return``; ``expected_revision`` is the one of the reading."""
+
+    receipt_id: UUID
+    protocol: str
+    expected_revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class ReturnMatch:
+    """A line of the Carnê-Leão Web list and the receipt it belongs to."""
+
+    line: int
+    protocol: str
+    receipt: ReceiptInfo
+
+
+@dataclass(frozen=True, slots=True)
+class ReturnProblem:
+    """A line left out, by its number in the file and a code: never its content."""
+
+    line: int
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReturnReading:
+    """What the list says, before anything is written (#266).
+
+    ``registered`` counts the lines whose number is already on a receipt; ``missing`` are the receipts of
+    the same batches the list does not bring.
+    """
+
+    matches: tuple[ReturnMatch, ...]
+    problems: tuple[ReturnProblem, ...]
+    registered: int
+    missing: tuple[ReceiptInfo, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ProfessionalMonth:
     """The receipts of one professional paid in a month: how many, issued, still to issue and to cancel."""
 
@@ -265,6 +310,7 @@ def settings_info(row: IssuerSettings) -> IssuerSettingsInfo:
         row.occupation,
         row.starts_on,
         row.revision,
+        row.registration,
     )
 
 
@@ -369,6 +415,32 @@ def _manages(actor: Any, professional_id: UUID) -> bool:
         return True
     _readable, writable = _desks(actor)
     return bool(writable)
+
+
+def _registrable(actor: Any) -> Any:
+    """The visible receipts whose issuance the actor may register: ``_manages`` for many at once."""
+    rows = _visible(actor)
+    _readable, writable = _desks(actor)
+    return rows if writable else rows.filter(professional_id=_my_professional_id(actor))
+
+
+def _without_number(rows: Any) -> Any:
+    """The receipts the Receita may have issued and nobody registered: to issue, in a batch or reversed since."""
+    status = HealthReceipt.Status
+    return rows.filter(status__in=(status.PENDING, status.SENT, status.CANCEL_PENDING), protocol="")
+
+
+def _return_text(code: str) -> str:
+    """Why the list was not read, for the person: never a piece of its content."""
+    texts = {
+        "empty": gettext("O arquivo não tem nenhum recibo."),
+        "too_large": gettext("O arquivo passa de 2 MB ou de 5.000 linhas."),
+        "not_csv": gettext("Envie o arquivo de texto (CSV) que o Carnê-Leão Web baixou, sem converter."),
+        "no_number": gettext(
+            "O arquivo não traz número de recibo. Escolha a lista de recibos gerados, não o lote nem as linhas com erro."
+        ),
+    }
+    return texts.get(code, gettext("O arquivo não pôde ser lido."))
 
 
 def _receipt(actor: Any, receipt_id: object, *, write: bool = False, lock: bool = False) -> HealthReceipt:
@@ -529,12 +601,14 @@ class HealthReceiptService(ServiceAPI):
         starts_on: date,
         default_description: str = "",
         occupation: str = "",
+        registration: str | None = None,
         expected_revision: int | None = None,
     ) -> IssuerSettingsInfo:
         """Create or change the issuance settings of a professional (#78), with CAS on a change.
 
         Without settings (or with ``enabled`` false) no payment of the professional gets a receipt;
         ``mode`` "review" leaves every new receipt "in_review". ``occupation`` defaults from the council.
+        ``registration`` (0.8.0) goes in the batch file, for who has more than one active; ``None`` keeps it.
         Autorização: alteração no livro e ser o profissional ou escrever um caixa; leitura do profissional.
         Erros: NotFound; Forbidden; InvalidInput; Conflict("stale_revision") ou ("settings_exist") quando
         já há configuração e ``expected_revision`` falta.
@@ -558,6 +632,12 @@ class HealthReceiptService(ServiceAPI):
         occupation = occupation or services.COUNCIL_OCCUPATIONS.get(professional.council, "225")
         if occupation not in services.OCCUPATIONS:
             errors["occupation"] = [gettext("Escolha a ocupação do Carnê-Leão.")]
+        if registration is not None and (
+            not isinstance(registration, str)
+            or len(registration.strip()) > services.REGISTRATION_LENGTH
+            or services.plain_cell(registration) != registration.strip()
+        ):
+            errors["registration"] = [gettext("Use até 15 caracteres, sem ponto e vírgula nem aspas.")]
         if errors:
             raise InvalidInput(errors)
         values = {
@@ -567,6 +647,8 @@ class HealthReceiptService(ServiceAPI):
             "default_description": default_description.strip(),
             "occupation": occupation,
         }
+        if registration is not None:
+            values["registration"] = registration.strip()
         current = (
             authorized_queryset(IssuerSettings, user=actor, action="update")
             .select_for_update()
@@ -926,6 +1008,7 @@ class HealthReceiptService(ServiceAPI):
                 payer_cpf=row.payer_cpf,
                 beneficiary_cpf=row.beneficiary_cpf or row.payer_cpf,
                 professional_cpf=row.issuer_cpf,
+                registration=setting.registration if setting is not None else "",
             )
             for row in rows
         ]
@@ -978,6 +1061,108 @@ class HealthReceiptService(ServiceAPI):
         for row in rows:
             services.move(row, HealthReceipt.Status.PENDING, batch_key="")
         return len(rows)
+
+    # ---------------------------------------------------------------- the list the Carnê-Leão Web gives back (ADR 3)
+
+    @service_method(read_only=True, since="0.8.0")
+    def read_return(self, *, actor: Any, data: bytes) -> ReturnReading:
+        """Read the list of receipts the Carnê-Leão Web downloads after a batch is imported (#266).
+
+        Each line goes to the receipt still without a number that has its day, amount and CPFs, among those
+        the actor may register; what is not certain is left out with a code. ``register_return`` writes it.
+        Autorização: alteração no livro; cada recibo pede ser o profissional dele ou escrever um caixa.
+        Erros: NotFound; Forbidden; InvalidInput para arquivo vazio, grande demais, ilegível ou sem número.
+        Efeitos: nenhum; o arquivo não é guardado.
+        """
+        from datetime import timedelta
+
+        if not isinstance(data, bytes):
+            raise InvalidInput({"data": [_return_text("not_csv")]})
+        _book(actor, write=True)
+        try:
+            lines = returns.read(data)
+        except returns.UnreadableReturn as error:
+            raise InvalidInput({"data": [_return_text(error.code)]}) from None
+        days = [day for line in lines for day in line.days]
+        if not days:
+            raise InvalidInput({"data": [_return_text("empty")]})
+        zone = _zone(actor)
+        rows = _registrable(actor).filter(
+            paid_at__gte=_day_start(actor, min(days)), paid_at__lt=_day_start(actor, max(days) + timedelta(days=1))
+        )
+        numbers = set(rows.exclude(protocol="").values_list("protocol", flat=True))
+        fresh = tuple(line for line in lines if line.protocol not in numbers)
+        waiting = {row.pk: row for row in _without_number(rows).order_by("paid_at", "sysid")}
+        expected = [
+            returns.Expected(
+                key=row.pk,
+                paid_on=timezone.localtime(row.paid_at, zone).date(),
+                amount=row.amount,
+                professional_cpf=row.issuer_cpf,
+                payer_cpf=row.payer_cpf,
+                beneficiary_cpf=row.beneficiary_cpf or row.payer_cpf,
+                description=row.description,
+            )
+            for row in waiting.values()
+        ]
+        found, problems = returns.match(fresh, expected)
+        chosen = {item.key for item in found}
+        batches = {waiting[key].batch_key for key in chosen} - {""}
+        return ReturnReading(
+            tuple(ReturnMatch(item.line, item.protocol, receipt_info(waiting[item.key])) for item in found),
+            tuple(ReturnProblem(item.line, item.reason) for item in problems),
+            len(lines) - len(fresh),
+            tuple(receipt_info(row) for key, row in waiting.items() if row.batch_key in batches and key not in chosen),
+        )
+
+    @service_method(read_only=False, since="0.8.0")
+    def register_return(self, *, actor: Any, entries: tuple[ReturnEntry, ...]) -> int:
+        """Write the numbers of ``read_return``, all of them or none; return how many receipts got theirs.
+
+        "pending" and "sent" become "issued". A receipt whose payment was reversed meanwhile keeps the
+        number and stays "cancel_pending": it still has to be cancelled in the official app.
+        Autorização: a de ``register_issuance``, em cada recibo.
+        Erros: NotFound; Forbidden; InvalidInput para lista vazia, longa, repetida ou número inválido;
+        Conflict("stale_revision"), ("invalid_transition") ou ("number_used") se outro recibo já tem o número.
+        Efeitos: guarda os números e muda a situação dos recibos.
+        """
+        if (
+            not isinstance(entries, tuple)
+            or not 1 <= len(entries) <= returns.MAX_LINES
+            or not all(isinstance(item, ReturnEntry) for item in entries)
+        ):
+            raise InvalidInput({"entries": [gettext("Informe os recibos e os números.")]})
+        wanted = {as_uuid(item.receipt_id, field="receipt_id"): item for item in entries}
+        if len(wanted) != len(entries) or len({item.protocol for item in entries}) != len(entries):
+            raise InvalidInput({"entries": [gettext("Cada recibo tem um número só dele.")]})
+        for item in entries:
+            if not isinstance(item.protocol, str) or returns.receipt_number(item.protocol) != item.protocol:
+                raise InvalidInput({"protocol": [gettext("Informe o número como está no recibo: 000.000.00.00000.")]})
+        _book(actor, write=True)
+        found = {row.pk: row for row in _visible(actor).select_for_update().filter(pk__in=wanted).order_by("sysid")}
+        if len(found) != len(wanted):
+            raise NotFound()
+        if _registrable(actor).filter(pk__in=wanted).count() != len(wanted):
+            raise Forbidden()
+        if HealthReceipt.objects.filter(protocol__in=[item.protocol for item in entries]).exists():
+            raise Conflict("number_used")
+        now = timezone.now()
+        for key, row in found.items():
+            _check_revision(row, wanted[key].expected_revision)
+            values = {
+                "protocol": wanted[key].protocol,
+                "issued_at": row.issued_at or now,
+                "issued_by": row.issued_by or actor.pk,
+            }
+            if row.status == HealthReceipt.Status.CANCEL_PENDING and not row.protocol:
+                for name, value in values.items():
+                    setattr(row, name, value)
+                row.save(update_fields=set(values))
+            elif row.status in (HealthReceipt.Status.PENDING, HealthReceipt.Status.SENT):
+                services.move(row, HealthReceipt.Status.ISSUED, last_error="", **values)
+            else:
+                raise Conflict("invalid_transition")
+        return len(found)
 
     # ---------------------------------------------------------------- report
 

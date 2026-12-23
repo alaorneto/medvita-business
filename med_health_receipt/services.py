@@ -6,8 +6,7 @@ service, read by the service API as the actor.
 
 from __future__ import annotations
 
-import csv
-import io
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
@@ -46,6 +45,7 @@ OCCUPATIONS = {
 # The council of the professional suggests the occupation of the batch file.
 COUNCIL_OCCUPATIONS = {"CRM": "225", "CRO": "226", "CRFa": "230", "CREFITO": "231", "CRP": "255"}
 BATCH_LIMIT = 1000
+REGISTRATION_LENGTH = 15
 
 
 def can_move(current: str, target: str) -> bool:
@@ -128,25 +128,35 @@ class BatchLine:
     payer_cpf: str
     beneficiary_cpf: str
     professional_cpf: str
+    registration: str = ""
+
+
+def plain_cell(value: str) -> str:
+    """Text for one column of the batch file, the same whatever the Receita reads it as (#266, ADR 3).
+
+    The manual has no quoting, so nothing in it may end the column; and it does not say the encoding, so
+    the text goes without accents, which are what one encoding turns into something else.
+    """
+    text = unicodedata.normalize("NFKD", value.replace(";", ",").replace('"', "'"))
+    return " ".join(text.encode("ascii", "ignore").decode("ascii").split())
 
 
 def batch_csv(lines: list[BatchLine]) -> str:
     """The Carnê-Leão Web batch file ("Importar Escrituração", manual v2.1 question 24): 16 columns, ";".
 
-    The registration column stays empty: the manual allows it when the professional has one
-    registration, and the council label of the agenda is not the registration number the file asks for.
+    The registration may stay empty: the manual asks for it only when the professional has more than one
+    active (#266). The columns are joined as they are, since the manual has no quoting.
     """
-    buffer = io.StringIO()
-    writer = csv.writer(buffer, delimiter=";", lineterminator="\r\n")
+    rows = []
     for line in lines:
-        writer.writerow(
+        rows.append(
             (
                 line.paid_on.strftime("%d/%m/%Y"),
                 "R01.001.001",
                 line.occupation,
                 f"{line.amount // 100},{line.amount % 100:02d}",
                 "",
-                line.description[:255],
+                plain_cell(line.description)[:255],
                 "PF",
                 line.payer_cpf,
                 line.beneficiary_cpf,
@@ -156,10 +166,10 @@ def batch_csv(lines: list[BatchLine]) -> str:
                 "",
                 "S",
                 line.professional_cpf,
-                "",
+                plain_cell(line.registration),
             )
         )
-    return buffer.getvalue()
+    return "".join(";".join(row) + "\r\n" for row in rows)
 
 
 def open_notices(book: Any, limit: int) -> list[PaymentNotice]:

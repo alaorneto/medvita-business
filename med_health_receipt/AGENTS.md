@@ -4,7 +4,7 @@ Regras do repositório: [`../AGENTS.md`](../AGENTS.md), e por ele as do núcleo 
 
 ## Propósito e limites
 
-O recibo do Receita Saúde de cada consulta paga por pessoa física: o aviso do pagamento, a conferência dos dados fiscais, o lote do Carnê-Leão Web, o número do recibo emitido, o cancelamento depois do estorno, o relatório do mês e a guarda fiscal.
+O recibo do Receita Saúde de cada consulta paga por pessoa física: o aviso do pagamento, a conferência dos dados fiscais, o lote do Carnê-Leão Web, o número do recibo emitido (à mão ou pela lista do Carnê-Leão Web, ADR 3), o cancelamento depois do estorno, o relatório do mês e a guarda fiscal.
 
 **Não faz:** NFS-e (emitente CNPJ), declaração do IR, emissão direta na Receita (não há API oficial; ADR 2) e guarda de credencial do profissional.
 

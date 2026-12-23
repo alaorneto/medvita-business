@@ -10,6 +10,7 @@ urlpatterns = [
     path("receipts/<uuid:receipt_id>/<slug:action>/", views.receipt_action, name="receipt_action"),
     path("batch/", views.batch, name="batch"),
     path("batch/undo/", views.batch_undo, name="batch_undo"),
+    path("batch/return/", views.batch_return, name="batch_return"),
     path("report/", views.report, name="report"),
     path("report/csv/", views.report_csv, name="report_csv"),
     path("setup/", views.setup, name="setup"),
