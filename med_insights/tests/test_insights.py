@@ -6,6 +6,8 @@ from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 
@@ -48,6 +50,29 @@ def test_the_schedules_events_make_the_agenda_indicators(insights):
     with insights.clinic.as_system():
         fact = AppointmentFact.objects.get(appointment_id=done.sysid)
     assert fact.status == "completed" and fact.booked_at is not None and not hasattr(fact, "patient_id")
+
+
+def test_the_total_adds_up_the_schedules_and_no_schedule_costs_a_query(insights):
+    """#232: every schedule comes from the same two reads, and the total is their sum."""
+    insights.done(insights.book("ana"))
+    insights.cancel(insights.book("ana"), "patient")
+    one = _fact_reads(insights)
+    insights.done(insights.book("bruno"))
+    insights.cancel(insights.book("bruno"), "patient")
+    insights.cancel(insights.book("bruno"), "clinic")
+    assert _fact_reads(insights) == one == 2
+    report = agenda(insights)
+    total = report.total
+    assert total.appointments == sum(row.appointments for row in report.rows) == 2
+    assert [(item.code, item.count) for item in total.cancellations] == [("patient", 2), ("clinic", 1)]
+    leads = [row.lead_days for row in report.rows if row.lead_days is not None]
+    assert min(leads) <= total.lead_days <= max(leads)
+
+
+def _fact_reads(found):
+    with CaptureQueriesContext(connection) as captured:
+        agenda(found)
+    return sum('FROM "med_insights_appointmentfact"' in query["sql"] for query in captured.captured_queries)
 
 
 def test_a_repeated_or_late_event_changes_nothing(insights):
@@ -260,7 +285,7 @@ def test_the_history_comes_from_the_schedule(clinic):
         InsightsService().import_history(actor=actor, **week(found))
 
 
-def test_a_written_off_amount_is_neither_received_nor_overdue(insights):
+def test_a_written_off_amount_is_neither_received_nor_overdue(insights, monkeypatch):
     """#232: what the clinic gave up on leaves the overdue and never enters the received of the month."""
     from applications.med_finance.service_api import FinanceService
 
@@ -283,6 +308,9 @@ def test_a_written_off_amount_is_neither_received_nor_overdue(insights):
         assert (found.overdue, found.received) == (0, 25000)
         months = service.received_by_month(actor=actor, until=today, months=3)
         assert [row.amount for row in months] == [0, 0, 25000] and months[-1].month == today.replace(day=1)
+        # Past the lines one report lists, the months are read one by one and say the same.
+        monkeypatch.setattr("applications.med_finance.service_api.REPORT_MAX_LINES", 0)
+        assert service.received_by_month(actor=actor, until=today, months=3) == months
         with pytest.raises(InvalidInput):
             service.received_by_month(actor=actor, until=today, months=13)
     with insights.clinic.as_user(insights.side.doctor) as actor, pytest.raises(NotFound):
