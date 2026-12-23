@@ -9,9 +9,9 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.32.0,<0.33.0",
-    "io.medvita.patients": ">=0.32.0,<0.33.0",
-    "io.medvita.scheduling": ">=0.32.0,<0.33.0"
+    "io.medvita.finance": ">=0.33.1,<0.34.0",
+    "io.medvita.patients": ">=0.33.1,<0.34.0",
+    "io.medvita.scheduling": ">=0.33.1,<0.34.0"
   },
   "description": "Repasse da receita e rateio das despesas entre os profissionais, por regra e por período: fechamento selado, demonstrativo do profissional e conta a pagar do saldo.",
   "files": [],
