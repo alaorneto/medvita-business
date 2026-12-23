@@ -73,6 +73,7 @@ LIST_LABEL = gettext_lazy("Ver opções")
 ANSWERS = {
     "confirmed": gettext_lazy("Confirmou pelo link"),
     "cancelled": gettext_lazy("Cancelou pelo link"),
+    "rescheduled": gettext_lazy("Remarcou pelo link"),
     "accepted": gettext_lazy("Aceitou o horário pelo link"),
     "declined": gettext_lazy("Recusou o horário pelo link"),
     "answered": gettext_lazy("Respondeu a pesquisa"),
@@ -126,7 +127,7 @@ PLACEHOLDERS = {
     "hora": gettext_lazy("hora da consulta"),
     "local": gettext_lazy("clínica e endereço, ou teleconsulta"),
     "profissional": gettext_lazy("nome do profissional"),
-    "link": gettext_lazy("link para confirmar ou cancelar"),
+    "link": gettext_lazy("link para confirmar, remarcar ou cancelar"),
     "telefone": gettext_lazy("telefone da clínica"),
     "descadastro": gettext_lazy("link para não receber mais campanhas"),
     "aviso": gettext_lazy("texto do aviso que outro aplicativo pede"),

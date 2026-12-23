@@ -42,6 +42,9 @@ QUOTE_SEQUENCE = "med_packages.quote"
 CYCLE_JOB = "med_packages.cycle"
 MAX_ITEMS = 30
 MAX_SESSIONS = 200
+PAGE_SIZE = 25
+# A package or a quote about to lose its validity asks for a call this many days before.
+EXPIRING_DAYS = 7
 
 
 # ------------------------------------------------------------------------------------ DTOs
@@ -86,7 +89,11 @@ class ProductInfo:
 
 @dataclass(frozen=True, slots=True)
 class PackageInfo:
-    """A patient's package; ``state`` is active, exhausted, expired or cancelled."""
+    """A patient's package; ``state`` is active, exhausted, expired or cancelled.
+
+    ``attention`` (since 0.6.0) of an active one is ``expiring`` (its validity ends in 7 days or
+    less), ``ending`` (one session left) or empty.
+    """
 
     sysid: UUID
     patient_id: UUID
@@ -102,6 +109,27 @@ class PackageInfo:
     charge_id: UUID | None
     state: str
     revision: int
+    attention: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class SoldPackages:
+    """A page of the packages sold to every patient (#231), and how many ask for a call."""
+
+    items: tuple[PackageInfo, ...]
+    total: int
+    page: int
+    pages: int
+    ending: int
+    expiring: int
+
+
+@dataclass(frozen=True, slots=True)
+class PackageSales:
+    """What the clinic sold of packages in a period: how many, and their total in centavos."""
+
+    count: int
+    amount: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +196,16 @@ class QuoteInfo:
     charge_id: UUID | None
     items: tuple[QuoteItemInfo, ...]
     revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class QuotePage:
+    """A page of the quotes of every patient (#231), without their lines (``items`` of each is empty)."""
+
+    items: tuple[QuoteInfo, ...]
+    total: int
+    page: int
+    pages: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,6 +299,27 @@ def _patient(actor: Any, patient_id: object) -> UUID:
     return PatientService().header(actor=actor, patient_id=as_uuid(patient_id, field="patient_id")).sysid
 
 
+def _found_patients(actor: Any, query: object) -> tuple[UUID, ...] | None:
+    """The patients a search finds, by the patients' service (at most 100); ``None`` without a search."""
+    from applications.med_patients.service_api import PatientService
+
+    if not isinstance(query, str) or len(query) > 100:
+        raise InvalidInput({"query": [gettext("Use até 100 caracteres.")]})
+    if not query.strip():
+        return None
+    return tuple(item.sysid for item in PatientService().search(actor=actor, query=query.strip(), page_size=100).items)
+
+
+def _page(rows: Any, page: object) -> tuple[Any, int, int, int]:
+    """The rows of a page, how many there are, the page and how many pages."""
+    if type(page) is not int or page < 1:
+        raise InvalidInput({"page": [gettext("Informe a página.")]})
+    total = rows.count()
+    pages = max((total + PAGE_SIZE - 1) // PAGE_SIZE, 1)
+    page = min(page, pages)
+    return rows[(page - 1) * PAGE_SIZE : page * PAGE_SIZE], total, page, pages
+
+
 def _text(value: object, field_name: str, limit: int, *, required: bool = True) -> str:
     if not isinstance(value, str) or len(value.strip()) > limit or (required and not value.strip()):
         raise InvalidInput({field_name: [gettext("Use até %(n)s caracteres.") % {"n": limit}]})
@@ -318,8 +377,35 @@ def product_info(row: Product) -> ProductInfo:
     )
 
 
+def package_attention(state: str, left: int, used: int, expires_on: date | None, today: date) -> str:
+    """Why an active package asks for a call: its validity ends first, then its sessions."""
+    if state != "active":
+        return ""
+    if expires_on is not None and expires_on <= today + timedelta(days=EXPIRING_DAYS):
+        return "expiring"
+    return "ending" if left == 1 and used else ""
+
+
+def with_used(rows: Any) -> Any:
+    """The packages with ``used``, their sessions used, in the same query."""
+    from django.db.models import Count, IntegerField, OuterRef, Subquery
+    from django.db.models.functions import Coalesce
+
+    uses = (
+        SessionUse.objects.filter(package=OuterRef("pk"))
+        .order_by()
+        .values("package")
+        .annotate(total=Count("pk"))
+        .values("total")
+    )
+    return rows.annotate(used=Coalesce(Subquery(uses, output_field=IntegerField()), 0))
+
+
 def package_info(row: PatientPackage, today: date) -> PackageInfo:
-    used = SessionUse.objects.filter(package=row).count()
+    used = getattr(row, "used", None)
+    if used is None:
+        used = SessionUse.objects.filter(package=row).count()
+    state, left = package_state(row, used, today), max(row.sessions_total - used, 0)
     return PackageInfo(
         row.pk,
         row.patient_id,
@@ -327,21 +413,30 @@ def package_info(row: PatientPackage, today: date) -> PackageInfo:
         row.name,
         row.sessions_total,
         used,
-        max(row.sessions_total - used, 0),
+        left,
         row.amount,
         row.appointment_type_id,
         row.purchased_on,
         row.expires_on,
         row.charge_id,
-        package_state(row, used, today),
+        state,
         row.revision,
+        package_attention(state, left, used, row.expires_on, today),
     )
 
 
-def membership_info(row: Membership) -> MembershipInfo:
+def _grouped(rows: Any, parent: str) -> dict[UUID, list[Any]]:
+    found: dict[UUID, list[Any]] = {}
+    for row in rows:
+        found.setdefault(getattr(row, parent), []).append(row)
+    return found
+
+
+def membership_info(row: Membership, cycle_rows: Any = None) -> MembershipInfo:
+    """``cycle_rows`` are its cycles when a list read them all at once."""
     cycles = tuple(
         CycleInfo(item.number, item.starts_on, item.ends_on, item.charge_id, item.error)
-        for item in Cycle.objects.filter(membership=row)
+        for item in (Cycle.objects.filter(membership=row) if cycle_rows is None else cycle_rows)
     )
     following = None
     if row.status == Membership.Status.ACTIVE:
@@ -362,7 +457,8 @@ def membership_info(row: Membership) -> MembershipInfo:
     )
 
 
-def quote_info(row: Quote, today: date) -> QuoteInfo:
+def quote_info(row: Quote, today: date, item_rows: Any = None) -> QuoteInfo:
+    """``item_rows`` are its lines when a list read them all at once (or leaves them out)."""
     items = tuple(
         QuoteItemInfo(
             item.code,
@@ -372,7 +468,7 @@ def quote_info(row: Quote, today: date) -> QuoteInfo:
             item.discount_amount,
             item.quantity * item.unit_amount - item.discount_amount,
         )
-        for item in QuoteItem.objects.filter(quote=row)
+        for item in (QuoteItem.objects.filter(quote=row) if item_rows is None else item_rows)
     )
     return QuoteInfo(
         row.pk,
@@ -645,8 +741,79 @@ class PackagesService(ServiceAPI):
         book = _book(actor)
         patient = _patient(actor, patient_id)
         today = _today()
-        rows = _queryset(PatientPackage, actor).filter(book=book, patient_id=patient)
+        rows = with_used(_queryset(PatientPackage, actor).filter(book=book, patient_id=patient))
         return tuple(package_info(row, today) for row in rows[:100])
+
+    @service_method(read_only=True, since="0.6.0")
+    def package(self, *, actor: Any, package_id: UUID) -> PackageInfo:
+        """One package sold (#231).
+
+        Autorização: leitura do livro e do paciente.
+        Erros: NotFound.
+        Efeitos: nenhum.
+        """
+        row = _row(actor, PatientPackage, package_id, "package_id")
+        _patient(actor, row.patient_id)
+        return package_info(row, _today())
+
+    @service_method(read_only=True, since="0.6.0")
+    def sold_packages(self, *, actor: Any, attention: str = "", query: str = "", page: int = 1) -> SoldPackages:
+        """The packages sold to every patient, 25 a page: the ones in use first, by the end of the validity (#231).
+
+        ``attention`` keeps only the ones ``expiring`` or ``ending``; ``query`` is a search of the
+        registry (name, CPF, code or phone), never kept.
+        Autorização: leitura do livro; a busca só acha pacientes que o ator lê. Quem lê o livro vê o
+        pacote de um paciente que não lê sem o nome dele (``patient_id`` só).
+        Erros: NotFound sem livro legível; InvalidInput para filtro, busca ou página inválidos.
+        Efeitos: nenhum.
+        """
+        from django.db.models import BooleanField, Case, F, Q, Value, When
+
+        if attention not in ("", "expiring", "ending"):
+            raise InvalidInput({"attention": [gettext("Escolha um filtro da lista.")]})
+        book, today = _book(actor), _today()
+        active = Q(status=PatientPackage.Status.ACTIVE, used__lt=F("sessions_total")) & (
+            Q(expires_on__isnull=True) | Q(expires_on__gte=today)
+        )
+        expiring = active & Q(expires_on__lte=today + timedelta(days=EXPIRING_DAYS))
+        ending = (
+            active
+            & Q(used__gte=1, used=F("sessions_total") - 1)
+            & ~Q(expires_on__isnull=False, expires_on__lte=today + timedelta(days=EXPIRING_DAYS))
+        )
+        rows = with_used(_queryset(PatientPackage, actor).filter(book=book))
+        counts = (rows.filter(ending).count(), rows.filter(expiring).count())
+        found = _found_patients(actor, query)
+        if found is not None:
+            rows = rows.filter(patient_id__in=found)
+        if attention:
+            rows = rows.filter(expiring if attention == "expiring" else ending)
+        rows = rows.annotate(
+            in_use=Case(When(active, then=Value(True)), default=Value(False), output_field=BooleanField())
+        ).order_by("-in_use", F("expires_on").asc(nulls_last=True), "-purchased_on", "sysid")
+        items, total, page, pages = _page(rows, page)
+        return SoldPackages(tuple(package_info(row, today) for row in items), total, page, pages, *counts)
+
+    @service_method(read_only=True, since="0.6.0")
+    def sales(self, *, actor: Any, start: date, end: date) -> PackageSales:
+        """How many packages were sold from ``start`` to ``end`` and their total; the cancelled ones left out (#231).
+
+        Autorização: leitura do livro.
+        Erros: NotFound; InvalidInput para datas inválidas ou mais de 366 dias.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Count, Sum
+
+        first, last = _date(start, "start"), _date(end, "end")
+        if not timedelta() <= last - first <= timedelta(days=366):
+            raise InvalidInput({"end": [gettext("Escolha um período de até um ano.")]})
+        found = (
+            _queryset(PatientPackage, actor)
+            .filter(book=_book(actor), purchased_on__range=(first, last))
+            .exclude(status=PatientPackage.Status.CANCELLED)
+            .aggregate(count=Count("pk"), amount=Sum("amount"))
+        )
+        return PackageSales(found["count"], found["amount"] or 0)
 
     @service_method(read_only=False, since="0.4.0")
     def cancel_package(self, *, actor: Any, package_id: UUID, expected_revision: int) -> PackageInfo:
@@ -735,8 +902,21 @@ class PackagesService(ServiceAPI):
         """
         book = _book(actor)
         patient = _patient(actor, patient_id)
-        rows = _queryset(Membership, actor).filter(book=book, patient_id=patient)
-        return tuple(membership_info(row) for row in rows[:100])
+        rows = list(_queryset(Membership, actor).filter(book=book, patient_id=patient)[:100])
+        cycles = _grouped(Cycle.objects.filter(membership__in=[row.pk for row in rows]), "membership_id")
+        return tuple(membership_info(row, cycles.get(row.pk, [])) for row in rows)
+
+    @service_method(read_only=True, since="0.6.0")
+    def membership(self, *, actor: Any, membership_id: UUID) -> MembershipInfo:
+        """One membership, with its cycles (#231).
+
+        Autorização: leitura do livro e do paciente.
+        Erros: NotFound.
+        Efeitos: nenhum.
+        """
+        row = _row(actor, Membership, membership_id, "membership_id")
+        _patient(actor, row.patient_id)
+        return membership_info(row)
 
     # ---------------------------------------------------------------- quotes
 
@@ -829,8 +1009,37 @@ class PackagesService(ServiceAPI):
         rows = _queryset(Quote, actor).filter(book=_book(actor))
         if patient_id is not None:
             rows = rows.filter(patient_id=_patient(actor, patient_id))
+        today, rows = _today(), list(rows[:200])
+        items = _grouped(QuoteItem.objects.filter(quote__in=[row.pk for row in rows]), "quote_id")
+        return tuple(quote_info(row, today, items.get(row.pk, [])) for row in rows)
+
+    @service_method(read_only=True, since="0.6.0")
+    def quote_page(self, *, actor: Any, state: str = "open", query: str = "", page: int = 1) -> QuotePage:
+        """The quotes of every patient in a state, 25 a page, without their lines (#231).
+
+        ``state`` is ``open`` (the first to expire first), ``approved``, ``expired`` or ``cancelled``;
+        ``query`` is the quote's number or a search of the registry, never kept.
+        Autorização: leitura do livro; a busca só acha pacientes que o ator lê.
+        Erros: NotFound sem livro legível; InvalidInput para situação, busca ou página inválidas.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Q
+
+        if state not in ("open", "approved", "expired", "cancelled"):
+            raise InvalidInput({"state": [gettext("Escolha uma situação da lista.")]})
         today = _today()
-        return tuple(quote_info(row, today) for row in rows[:200])
+        rows = _queryset(Quote, actor).filter(book=_book(actor))
+        if state in ("open", "expired"):
+            limit = {"valid_until__gte": today} if state == "open" else {"valid_until__lt": today}
+            rows = rows.filter(status=Quote.Status.OPEN, **limit)
+        else:
+            rows = rows.filter(status=state)
+        found = _found_patients(actor, query)
+        if found is not None:
+            rows = rows.filter(Q(patient_id__in=found) | Q(code__iexact=query.strip()))
+        rows = rows.order_by("valid_until", "sysid") if state == "open" else rows.order_by("-issued_on", "-code")
+        items, total, page, pages = _page(rows, page)
+        return QuotePage(tuple(quote_info(row, today, ()) for row in items), total, page, pages)
 
     @service_method(read_only=True, since="0.4.0")
     def quote(self, *, actor: Any, quote_id: UUID) -> QuoteInfo:

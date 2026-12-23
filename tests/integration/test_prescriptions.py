@@ -14,6 +14,7 @@ import pytest
 from django.test import Client
 from django.urls import reverse
 
+from applications.med_prescription.models import Prescription
 from applications.med_prescription.service_api import DOCUMENT_KIND, PrescriptionService
 from applications.med_prescription.tests import scenario as rx_scenario
 from applications.med_records.service_api import RecordsService
@@ -22,7 +23,7 @@ from applications.med_signature import pades
 from applications.med_signature.service_api import SignatureService
 from applications.med_signature.tests import pki
 from applications.med_signature.tests import scenario as signature_scenario
-from skeleton.service_api import Conflict
+from skeleton.service_api import Conflict, NotFound
 from skeleton.service_api.access import AccessService
 from skeleton.service_api.documents import DocumentService
 from skeleton.testing.jobs import run_pending_jobs
@@ -71,6 +72,17 @@ def professional(clinic: Any, side: Any) -> None:
             council_number="123456",
             council_state="SP",
             idempotency_key=f"doctor-{side.doctor.pk}",
+        )
+
+
+def reach_clinic(clinic: Any) -> None:
+    """The phone and the address of the practice, for the foot of the pages a patient opens."""
+    with clinic.as_user(clinic.a.admin) as admin:
+        practice = SchedulingService().practice(actor=admin)
+        SchedulingService().update_practice(
+            actor=admin,
+            changes=(("phone", "(61) 3333-0000"), ("address", "Rua A, 10"), ("city", "Brasília"), ("state", "DF")),
+            expected_revision=practice.revision,
         )
 
 
@@ -207,6 +219,41 @@ def test_the_issue_page_leads_to_the_document(rx):
     assert page.status_code == 200 and "Amoxicilina" in page.content.decode()
     chart = client.get(reverse("med_records:patient_section", args=(organization, rx.patient_id))).content.decode()
     assert "Abrir o documento" in chart and "Emitida" in chart
+
+
+def test_the_prescription_of_an_encounter_is_issued_back_into_it(rx):
+    """#230: "Emitir" returns to the draft, where the patient's documents are; signing warns of a draft prescription."""
+    organization = rx.side.organization.pk
+    client = client_for(rx.side.doctor)
+    with rx.doctor() as doctor:
+        encounter = RecordsService().start_encounter(actor=doctor, chart_id=rx.chart_id, idempotency_key="e1").header
+        info = PrescriptionService().start_prescription(
+            actor=doctor, chart_id=rx.chart_id, encounter_id=encounter.sysid, idempotency_key="in"
+        )
+    info = rx.fill(info, AMOXICILLIN)
+    sign = client.get(reverse("med_records:encounter_sign", args=(organization, encounter.sysid))).content.decode()
+    assert "está em rascunho" in sign and "Amoxicilina" not in sign
+    edit = reverse("med_prescription:edit", args=(organization, info.header.sysid))
+    fields = {f"items-0-{key}": value for key, value in AMOXICILLIN.items()}
+    review = client.post(edit, {"expected_revision": info.revision, "item_count": 1, **fields, "action": "review"})
+    html = review.content.decode()
+    assert "Emitir e voltar ao atendimento" in html and 'type="checkbox"' not in html
+    with rx.doctor() as doctor:
+        info = PrescriptionService().prescription(actor=doctor, prescription_id=info.header.sysid)
+        assert RecordsService().document(actor=doctor, document_id=info.header.document_id).header.encounter_id == (
+            encounter.sysid
+        )
+    done = client.post(
+        reverse("med_prescription:issue", args=(organization, info.header.sysid)), {"expected_revision": info.revision}
+    )
+    back = reverse("med_records:encounter_edit", args=(organization, encounter.sysid))
+    assert done.status_code == 302 and done["Location"] == back
+    page = client.get(back).content.decode()
+    share = reverse("med_prescription:share", args=(organization, info.header.sysid))
+    assert f'action="{share}"' in page and "emitida às" in page
+    assert reverse("med_records:document_print", args=(organization, info.header.document_id)) in page
+    sign = client.get(reverse("med_records:encounter_sign", args=(organization, encounter.sysid))).content.decode()
+    assert "a assinatura do atendimento não a emite" not in sign
 
 
 def test_the_issued_prescription_is_signed_with_icp_from_the_document_panel(vault):
@@ -450,6 +497,24 @@ def test_a_new_link_revokes_the_old_one_and_revoking_stops_the_download(clinic, 
     assert Client().get(second.url.removeprefix(PUBLIC_URL)).get("Content-Type") != "application/pdf"
 
 
+def test_a_link_the_app_refuses_says_how_to_reach_the_clinic(clinic, public):
+    """The link is live in the core and is no longer the prescription's: its page has no patient nor medicine."""
+    item = emailed(clinic)
+    reach_clinic(clinic)
+    prescription = issued(item, AMOXICILLIN)
+    render_record_pdf(item.clinic, "document", prescription.header.document_id)
+    path = share(item, prescription).url.removeprefix(PUBLIC_URL)
+    with clinic.as_system(clinic.org_a):
+        row = Prescription.objects.get(pk=prescription.header.sysid)
+        row.link_id = None
+        row.save(update_fields={"link_id"})
+    page = Client().get(path)
+    html = page.content.decode()
+    assert page.status_code == 404 and "Este link não abre mais a receita" in html
+    assert 'href="tel:6133330000"' in html and "Rua A, 10, Brasília/DF" in html
+    assert "Joana" not in html and "Amoxicilina" not in html
+
+
 def test_without_a_sender_for_the_channel_the_link_is_shown_once_in_the_page(clinic, public, mailoutbox):
     item = emailed(clinic, preference="whatsapp")
     prescription = issued(item, AMOXICILLIN)
@@ -458,7 +523,7 @@ def test_without_a_sender_for_the_channel_the_link_is_shown_once_in_the_page(cli
     client = client_for(item.side.doctor)
     document = client.get(reverse("med_records:document", args=(organization, prescription.header.document_id)))
     html = document.content.decode()
-    assert "Envio ao paciente" in html and "A receita ainda não foi enviada ao paciente." in html
+    assert "Entregar ao paciente" in html and "A receita ainda não foi enviada ao paciente." in html
     response = client.post(reverse("med_prescription:share", args=(organization, prescription.header.sysid)))
     page = response.content.decode()
     assert response.status_code == 200 and "no-store" in response["Cache-Control"]
@@ -526,3 +591,165 @@ def test_the_signed_pdf_is_the_one_the_patient_gets(vault, settings, mailoutbox)
     response = Client().get(shared.url.removeprefix(PUBLIC_URL))
     assert shared.signed and response["Content-Type"] == "application/pdf"
     assert b"".join(response.streaming_content if response.streaming else [response.content]) == content
+
+
+# ------------------------------------------------------------------------------ replacement (#230, medvita-core#477)
+
+
+def document_editor(item: Any, document_id: Any) -> str:
+    return reverse("med_prescription:document_editor", args=(item.side.organization.pk, document_id))
+
+
+def replace(item: Any, prescription: Any) -> Any:
+    """The draft that takes the place of an issued prescription, started by the button of the page."""
+    url = document_editor(item, prescription.header.document_id)
+    started = client_for(item.side.doctor).post(url)
+    assert started.status_code == 302
+    with item.doctor() as doctor:
+        draft = PrescriptionService().draft_for_document(actor=doctor, document_id=prescription.header.document_id)
+        assert started["Location"] == reverse("med_prescription:edit", args=(item.side.organization.pk, draft.sysid))
+        return PrescriptionService().prescription(actor=doctor, prescription_id=draft.sysid)
+
+
+def review_and_issue(item: Any, info: Any) -> Any:
+    service = PrescriptionService()
+    with item.doctor() as doctor:
+        review = service.review_prescription(
+            actor=doctor, prescription_id=info.header.sysid, expected_revision=info.revision
+        )
+        return service.issue_prescription(
+            actor=doctor, prescription_id=info.header.sysid, expected_revision=review.prescription.revision
+        )
+
+
+def test_an_issued_prescription_is_replaced_by_a_structured_one(rx):
+    old, client = issued(rx, AMOXICILLIN, CREAM), client_for(rx.side.doctor)
+    organization, document_id = rx.side.organization.pk, old.header.document_id
+    url, common = (
+        document_editor(rx, document_id),
+        reverse("med_records:document_replace", args=(organization, document_id)),
+    )
+    assert client.get(common)["Location"] == url
+    assert url in client.get(reverse("med_records:document", args=(organization, document_id))).content.decode()
+
+    def documents() -> list[Any]:
+        with rx.doctor() as doctor:
+            return [
+                (item.sysid, item.revision) for item in RecordsService().documents(actor=doctor, chart_id=rx.chart_id)
+            ]
+
+    before = documents()
+    page = client.get(url)
+    assert page.status_code == 200 and "Começar a substituição" in page.content.decode()
+    assert "com os mesmos medicamentos" in page.content.decode()
+    assert client.post(common, {"idempotency_key": "r"}).status_code == 409 and documents() == before
+    draft = replace(rx, old)
+    assert [item.medication for item in draft.items] == ["Amoxicilina", "Creme de ureia 10%"]
+    # Asked again, by the button or by the address, it is the same draft that goes on.
+    assert client.get(url)["Location"] == client.post(url)["Location"] and len(documents()) == 2
+    edit = reverse("med_prescription:edit", args=(organization, draft.header.sysid))
+    assert "Esta receita substitui o documento" in client.get(edit).content.decode()
+    new = review_and_issue(rx, rx.fill(draft, CREAM))
+    with rx.doctor() as doctor:
+        records = RecordsService()
+        header = records.document_header(actor=doctor, document_id=new.header.document_id)
+        replaced = records.document(actor=doctor, document_id=document_id)
+        kept = PrescriptionService().prescription(actor=doctor, prescription_id=old.header.sysid)
+    assert header.replaces_id == document_id and replaced.header.replaced_by_code == header.code
+    assert "Amoxicilina" in replaced.body and len(kept.items) == 2 and kept.header.status == "issued"
+    # Replaced once: the page says by which one, and nothing starts another.
+    html = client.get(url).content.decode()
+    assert header.code in html and "Começar a substituição" not in html
+    assert client.post(url).status_code == 409
+    assert client.get(document_editor(rx, new.header.document_id)).status_code == 200
+
+
+def test_the_replacement_goes_through_the_controlled_rules(rx):
+    draft = replace(rx, issued(rx, AMOXICILLIN))
+    draft = rx.fill(draft, {**AMOXICILLIN, "medication": "Morfina 10 mg"})
+    with rx.doctor() as doctor, pytest.raises(Conflict) as error:
+        PrescriptionService().review_prescription(
+            actor=doctor, prescription_id=draft.header.sysid, expected_revision=draft.revision
+        )
+    assert error.value.code == "notification_required"
+
+
+def test_an_issued_document_of_the_common_editor_is_replaced_from_a_blank_prescription(rx):
+    with rx.doctor() as doctor:
+        records = RecordsService()
+        old = records.draft_document(
+            actor=doctor, chart_id=rx.chart_id, kind=DOCUMENT_KIND, title="Receita", body="Texto", idempotency_key="old"
+        ).header
+        records.issue_document(actor=doctor, document_id=old.sysid, expected_revision=old.revision)
+    client = client_for(rx.side.doctor)
+    assert "receita em branco" in client.get(document_editor(rx, old.sysid)).content.decode()
+    started = client.post(document_editor(rx, old.sysid))
+    with rx.doctor() as doctor:
+        draft = PrescriptionService().draft_for_document(actor=doctor, document_id=old.sysid)
+        assert started["Location"].endswith(f"/{draft.sysid}/") and draft.item_count == 0
+        info = PrescriptionService().prescription(actor=doctor, prescription_id=draft.sysid)
+    new = review_and_issue(rx, rx.fill(info, CREAM))
+    with rx.doctor() as doctor:
+        body = RecordsService().document(actor=doctor, document_id=new.header.document_id).body
+    assert "Creme de ureia" in body and "Texto" not in body
+
+
+def test_only_the_author_or_who_manages_the_archive_replaces(rx):
+    old, clinic = issued(rx, AMOXICILLIN), rx.clinic
+    url = document_editor(rx, old.header.document_id)
+    colleague = clinic.add_member(rx.side, "caio-a@clinic.example.test", "physicians", "professionals")
+    client = client_for(colleague)
+    page = client.get(url)
+    assert page.status_code == 200 and "Começar a substituição" not in page.content.decode()
+    assert "Só quem emitiu a receita" in page.content.decode() and client.post(url).status_code == 404
+    nurse = client_for(clinic.add_member(rx.side, "rita-a@clinic.example.test", "professionals"))
+    assert "é preciso prescrever" in nurse.get(url).content.decode() and nurse.post(url).status_code == 404
+    for user in (rx.side.reception, clinic.b.doctor):
+        assert client_for(user).get(url).status_code == client_for(user).post(url).status_code == 404
+    with clinic.as_user(clinic.b.doctor, clinic.b.organization) as foreign, pytest.raises(NotFound):
+        PrescriptionService().replace_prescription(actor=foreign, document_id=old.header.document_id)
+
+
+def test_a_document_replaced_meanwhile_is_not_replaced_twice(rx):
+    """Two drafts replace the same document: the first one issued wins and the other is refused, still a draft."""
+    old = issued(rx, AMOXICILLIN)
+    draft = rx.fill(replace(rx, old), CREAM)
+    records = RecordsService()
+    with rx.doctor() as doctor:
+        other = records.replace_document(
+            actor=doctor, document_id=old.header.document_id, idempotency_key="elsewhere"
+        ).header
+        records.issue_document(actor=doctor, document_id=other.sysid, expected_revision=other.revision)
+    with pytest.raises(Conflict) as error:
+        review_and_issue(rx, draft)
+    assert error.value.code == "already_replaced"
+    edit = reverse("med_prescription:edit", args=(rx.side.organization.pk, draft.header.sysid))
+    assert "já foi substituído por" in client_for(rx.side.doctor).get(edit).content.decode()
+
+
+def test_the_link_of_a_replaced_prescription_stops_and_is_not_sent_again(clinic, public):
+    item = emailed(clinic)
+    old = issued(item, AMOXICILLIN)
+    render_record_pdf(item.clinic, "document", old.header.document_id)
+    link = share(item, old).url.removeprefix(PUBLIC_URL)
+    draft = replace(item, old)
+    assert Client().get(link)["Content-Type"] == "application/pdf"
+    review_and_issue(item, item.fill(draft, CREAM))
+    assert Client().get(link).get("Content-Type") != "application/pdf"
+    with pytest.raises(Conflict) as error:
+        share(item, old)
+    assert error.value.code == "already_replaced"
+
+
+def test_the_review_names_every_allergy_of_the_patient(rx):
+    """The strip of the review says the allergies the text does not cite too, never that there is none."""
+    with rx.doctor() as doctor:
+        RecordsService().add_allergy(
+            actor=doctor, chart_id=rx.chart_id, substance="Dipirona", severity="severe", idempotency_key="a1"
+        )
+    info = rx.fill(rx.start(), CREAM)
+    edit = reverse("med_prescription:edit", args=(rx.side.organization.pk, info.header.sysid))
+    fields = {f"items-0-{key}": value for key, value in CREAM.items()}
+    sent = {"expected_revision": info.revision, "item_count": 1, **fields, "action": "review"}
+    html = client_for(rx.side.doctor).post(edit, sent).content.decode()
+    assert "Texto que será emitido" in html and "Dipirona" in html and "Sem alergias registradas" not in html

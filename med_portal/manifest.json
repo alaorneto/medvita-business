@@ -5,14 +5,14 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.41.0,<0.42.0"
+    "skeleton": ">=0.43.0,<0.44.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.31.1,<0.32.0",
-    "io.medvita.patients": ">=0.31.1,<0.32.0",
-    "io.medvita.records": ">=0.31.1,<0.32.0",
-    "io.medvita.scheduling": ">=0.31.1,<0.32.0"
+    "io.medvita.finance": ">=0.33.1,<0.34.0",
+    "io.medvita.patients": ">=0.33.1,<0.34.0",
+    "io.medvita.records": ">=0.33.1,<0.34.0",
+    "io.medvita.scheduling": ">=0.33.1,<0.34.0"
   },
   "description": "Portal do paciente: o paciente, ou o representante legal, entra no portal da clínica por convite ao e-mail do cadastro e vê só o que é dele: marca consultas nas agendas publicadas, responde as pré-consultas pendentes e tira a segunda via dos recibos.",
   "files": [],
@@ -66,14 +66,15 @@
       "configuration_sections": [],
       "screens": [
         {
-          "id": "terms",
+          "id": "settings",
           "kind": "custom",
-          "label": "Termos do portal",
-          "order": 40,
+          "label": "Portal",
+          "order": 50,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
-          "url_name": "med_portal:terms"
+          "settings_area": "med_patients.messages",
+          "url_name": "med_portal:settings"
         }
       ],
       "sections": [
@@ -90,6 +91,18 @@
     "model_ui": [],
     "navigation": [],
     "portal_urls": "applications.med_portal.portal_urls",
+    "public_links": [
+      {
+        "scope": "change",
+        "label": "Remarcar ou cancelar a consulta",
+        "query": [
+          "consulta",
+          "acao",
+          "de",
+          "quando"
+        ]
+      }
+    ],
     "service_api": {
       "classes": [
         "PortalService"

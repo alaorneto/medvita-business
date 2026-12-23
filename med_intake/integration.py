@@ -17,6 +17,8 @@ APP_LABEL = "med_intake"
 SETUP_STEP = "med_intake.center"
 ANSWERED_EVENT = "med_intake.form_answered"
 STATUS_DOMAIN = "med_intake.request"
+FORM_DOMAIN = "med_intake.form"
+ITEM_DOMAIN = "med_intake.item"
 STATES = {
     "pending": (gettext_lazy("Pendente"), "warning"),
     "blocked": (gettext_lazy("Bloqueado"), "danger"),
@@ -25,6 +27,15 @@ STATES = {
     "record_reviewed": (gettext_lazy("Prontuário revisado"), "success"),
     "expired": (gettext_lazy("Expirado"), "neutral"),
     "cancelled": (gettext_lazy("Cancelado"), "neutral"),
+}
+# A published form in use is the core's "Ativo"; these are the two states before it.
+FORM_STATES = {
+    "changed": (gettext_lazy("Mudanças não publicadas"), "warning"),
+    "unpublished": (gettext_lazy("Não publicado"), "neutral"),
+}
+ITEM_STATES = {
+    "listed": (gettext_lazy("Já consta"), "success"),
+    "new": (gettext_lazy("Novo"), "brand"),
 }
 TIMELINE_SOURCE = "med_intake.requests"
 ANSWERED = ("answered", "registry_reviewed", "record_reviewed")
@@ -127,12 +138,77 @@ def clinical_visible(*, actor, patient_id, **kwargs):
     return any(row.answered_at for row in IntakeService().patient_requests(actor=actor, patient_id=patient_id))
 
 
-def portal_panel(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
-    """Panel "Pré-consultas pendentes" of the portal's home (#47): the forms the person has to answer."""
+def _answered_for(actor: Any, appointment_id: UUID) -> Any:
+    """The latest answer of this appointment that the actor may open, as a request without its content."""
+    from skeleton.service_api import NotFound
+
     from .service_api import IntakeService
 
-    rows = IntakeService().portal_requests(actor=actor)
-    return {"requests": rows} if rows else None
+    try:
+        rows = IntakeService().appointment_requests(actor=actor, appointment_id=appointment_id)
+    except NotFound:
+        return None
+    return max((row for row in rows if row.answered_at), key=lambda row: row.answered_at, default=None)
+
+
+def answered_before_turn(*, actor: Any, appointment_id: UUID, patient_id: UUID) -> bool:
+    """``visible`` of the highlight: who reads the patient's chart, once the patient answered."""
+    from applications.med_records.service_api import RecordsService
+
+    if not RecordsService().charts_for_patient(actor=actor, patient_id=patient_id):
+        return False
+    return _answered_for(actor, appointment_id) is not None
+
+
+def turn_answered(*, request: Any, actor: Any, appointment_id: UUID, patient_id: UUID) -> Any:
+    """That the answers came and where to read them: never an answer, whose reading is recorded on its page."""
+    from applications.med_patients.service_api import clinic_local
+    from skeleton.system.slots import Highlight
+
+    row = _answered_for(actor, appointment_id)
+    if row is None:
+        return None
+    when = clinic_local(row.answered_at, actor=actor)
+    return Highlight(
+        label=gettext("Pré-consulta"),
+        value=gettext("respondida em %(day)s") % {"day": f"{when:%d/%m}"},
+        href_name="med_intake:clinical",
+        href_args=("patient_id",),
+    )
+
+
+def portal_tasks(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
+    """The forms the person has to answer, on the portal's home (#47, #227)."""
+    from zoneinfo import ZoneInfo
+
+    from django.urls import reverse
+
+    from applications.med_patients.service_api import clinic_timezone
+
+    from .service_api import IntakeService
+
+    found = IntakeService().portal_requests(actor=actor)
+    if not found:
+        return None
+    zone = ZoneInfo(clinic_timezone(actor=actor).name)
+    return {
+        "rows": [
+            {
+                "title": gettext("Responder a pré-consulta: %(form)s") % {"form": item.form_name},
+                "detail": gettext("Algumas perguntas antes da consulta de %(day)s")
+                % {"day": item.appointment_starts_at.astimezone(zone).strftime("%d/%m")},
+                "icon": "tasks",
+                "appointment_id": item.appointment_id,
+                "patient_id": item.patient_id,
+                "action": {
+                    "label": gettext("Continuar") if item.started else gettext("Responder"),
+                    "url": reverse("med_intake_portal:answer", args=(organization_id, item.sysid)),
+                    "subject": item.form_name,
+                },
+            }
+            for item in found
+        ]
+    }
 
 
 def contributions() -> tuple[Any, ...]:
@@ -140,12 +216,12 @@ def contributions() -> tuple[Any, ...]:
 
     return (
         SlotContribution(
-            slot="med_portal.home_panels",
+            slot="med_portal.home_tasks",
             name="med_intake.pending",
             owner_app=APP_LABEL,
             label=gettext_lazy("Pré-consultas pendentes"),
-            context=portal_panel,
-            template="med_intake/portal_panel.html",
+            context=portal_tasks,
+            template="skeleton/web/components/action-list.html",
             order=20,
         ),
         SlotContribution(
@@ -174,6 +250,15 @@ def contributions() -> tuple[Any, ...]:
             url_name="med_intake:import",
             method="get",
             order=40,
+        ),
+        SlotContribution(
+            slot="med_scheduling.turn_highlights",
+            name="med_intake.turn_answered",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Pré-consulta"),
+            order=30,
+            visible=answered_before_turn,
+            context=turn_answered,
         ),
         SlotContribution(
             slot="med_scheduling.appointment_actions",
@@ -295,6 +380,8 @@ def register_requests() -> None:
         )
     )
     register_status(STATUS_DOMAIN, STATES)
+    register_status(FORM_DOMAIN, FORM_STATES)
+    register_status(ITEM_DOMAIN, ITEM_STATES)
 
 
 def register_all() -> None:
@@ -307,7 +394,16 @@ def register_all() -> None:
     )
     from skeleton.system.slots import contribute
 
-    register_setup_step(SetupStep(SETUP_STEP, gettext("Pré-consulta"), "med_intake:setup", setup_done, 70))
+    register_setup_step(
+        SetupStep(
+            SETUP_STEP,
+            gettext("Pré-consulta"),
+            "med_intake:setup",
+            setup_done,
+            70,
+            description=gettext_lazy("Formulários que o paciente responde antes da consulta."),
+        )
+    )
     from applications.med_records.service_api import SectionType, register_section_type
 
     register_section_type(SectionType("med_intake.answers", gettext_lazy("Pré-consulta")))

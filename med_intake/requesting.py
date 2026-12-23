@@ -123,7 +123,10 @@ def cancel_for_appointment(appointment_id: UUID) -> int:
 
 
 def move_deadline(appointment_id: UUID) -> int:
-    """The open requests of a rescheduled appointment take its new start as their deadline. How many."""
+    """The requests of a rescheduled appointment take its new start: how many open ones got a new deadline.
+
+    An answered request moves too, because the review queue is ordered by the appointment's start.
+    """
     from applications.med_scheduling.service_api import SchedulingService
 
     try:
@@ -133,11 +136,11 @@ def move_deadline(appointment_id: UUID) -> int:
     if notice.status not in SENDABLE:
         return cancel_for_appointment(appointment_id)
     count = 0
-    rows = IntakeRequest.objects.select_for_update().filter(appointment_id=appointment_id, status__in=OPEN)
-    for row in rows.exclude(deadline=notice.starts_at):
+    rows = IntakeRequest.objects.select_for_update().filter(appointment_id=appointment_id)
+    for row in rows.exclude(deadline=notice.starts_at).exclude(status=IntakeRequest.Status.CANCELLED):
         row.deadline = notice.starts_at
         row.save()
-        count += 1
+        count += row.status in OPEN
     return count
 
 

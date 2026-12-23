@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -129,6 +130,11 @@ def booking(clinic):
     return Booking(ready, schedule, kind, unpublished, monday)
 
 
+def slot_query(booking: Any, hour: int) -> str:
+    """The slot as the page's link carries it."""
+    return f"quando={quote(booking.at(hour).isoformat())}"
+
+
 def test_the_patient_books_a_published_slot_and_the_reception_sees_it(booking):
     client = booking.enter()
     home = client.get(booking.url())
@@ -138,18 +144,23 @@ def test_the_patient_books_a_published_slot_and_the_reception_sees_it(booking):
     week = client.get(booking.slots_url(), {"de": booking.monday.isoformat()})
     page = week.content.decode()
     # The clinic's clock: 08:00 in Manaus, not 09:00 (Brasília) nor 12:00 (UTC).
-    hours = re.findall(r'value="[^"]+" required>(\d\d:\d\d)<', page)
+    hours = re.findall(r"</span>(\d\d:\d\d)</a>", page)
     assert week.status_code == 200 and hours == ["08:00", "08:30", "09:00", "09:30"], hours
-    assert booking.at(8).isoformat() in page
+    assert slot_query(booking, 8) in page and "Marcar para" not in page
+    # The hour chosen comes back in the button: for whom, the day and the hour (#227).
+    chosen = client.get(
+        booking.slots_url(), {"de": booking.monday.isoformat(), "quando": booking.at(8).isoformat()}
+    ).content.decode()
+    assert f"Marcar para Maria: {booking.monday:%d/%m}, às 08:00" in chosen
     response = booking.book(client, booking.ready.adult, 8)
-    assert response.status_code == 302 and response.url == booking.url()
-    shown = client.get(booking.url()).content.decode()
     (appointment,) = booking.booked()
+    assert response.status_code == 302 and response.url == f"{booking.url()}?marcada={appointment.sysid}"
+    shown = client.get(response.url).content.decode()
     assert appointment.booked_online and appointment.patient_id == booking.ready.adult.sysid
     assert appointment.starts_at == booking.at(8)
-    assert "Consulta marcada para" in shown and "às 08:00 com Dra. Ana" in shown and appointment.code in shown
+    assert "Horário reservado:" in shown and "às 08:00, com Dra. Ana" in shown and "Sua próxima consulta" in shown
     again = client.get(booking.slots_url(), {"de": booking.monday.isoformat()}).content.decode()
-    assert booking.at(8).isoformat() not in again
+    assert slot_query(booking, 8) not in again
 
 
 def test_the_same_form_sent_twice_books_once(booking):
@@ -187,7 +198,8 @@ def test_a_schedule_or_kind_not_published_is_not_there(booking):
         scheduling.set_online_booking(
             actor=actor, schedule_id=schedule.sysid, enabled=False, expected_revision=schedule.revision
         )
-    assert "Marcar consulta" not in client.get(booking.url()).content.decode()
+    home = client.get(booking.url()).content.decode()
+    assert "Marcar consulta" not in home and "Para marcar, fale com a clínica." in home
     assert "A clínica ainda não abriu agendas" in client.get(booking.url("marcar/")).content.decode()
     assert client.get(booking.slots_url()).status_code == 404
     assert booking.book(client, booking.ready.adult, 8).status_code == 404

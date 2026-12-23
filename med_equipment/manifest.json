@@ -5,14 +5,14 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.41.0,<0.42.0"
+    "skeleton": ">=0.43.0,<0.44.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.31.1,<0.32.0",
-    "io.medvita.patients": ">=0.31.1,<0.32.0",
-    "io.medvita.records": ">=0.31.1,<0.32.0",
-    "io.medvita.scheduling": ">=0.31.1,<0.32.0"
+    "io.medvita.finance": ">=0.33.1,<0.34.0",
+    "io.medvita.patients": ">=0.33.1,<0.34.0",
+    "io.medvita.records": ">=0.33.1,<0.34.0",
+    "io.medvita.scheduling": ">=0.33.1,<0.34.0"
   },
   "description": "Inventário dos equipamentos da clínica: ficha, ciclo de vida, planos de manutenção e calibração, ordens de serviço seladas, uso no atendimento, custos e depreciação.",
   "files": [],
@@ -97,6 +97,7 @@
       {
         "action": "read",
         "label": "Equipamentos",
+        "order": 530,
         "subject": "Gestão",
         "table_key": "med_equipment.equipmentbook",
         "url_name": "med_equipment:home"

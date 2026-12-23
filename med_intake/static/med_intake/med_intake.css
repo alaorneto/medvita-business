@@ -1,0 +1,14 @@
+/* Pages of the Pré-consulta app (#229). */
+/* The way on comes first in the page, so that Enter goes on, and is drawn at the right end. */
+.intake-actions { display: flex; flex-flow: row-reverse wrap; align-items: center; gap: 0.75rem; margin-top: 1.25rem; }
+.intake-steps { margin-top: 1rem; }
+/* On a phone only the current part keeps its name, so it never falls out of the screen; the others stay read aloud. */
+@media (max-width: 40rem) {
+  .intake-steps .flow-steps > li:not([aria-current]) > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .intake-steps .flow-steps > li + li::before { width: 0.75rem; }
+}
+/* The choices are for a finger: one height for all of them. */
+.intake-choices > label { margin: 0; min-height: 2.75rem; }
+.intake-answer { white-space: pre-line; overflow-wrap: anywhere; }
+.intake-take { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; }
+.intake-take > p { flex: 1 1 18rem; margin: 0; }

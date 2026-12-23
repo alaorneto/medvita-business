@@ -56,12 +56,45 @@ def _redirect(url: str) -> HttpResponse:
     return response
 
 
-def _join(row: Room, participant: Participant) -> HttpResponse | PublicLinkPage:
+def clinics_of(notice: Any) -> tuple[Any, ...]:
+    """The clinic at the foot of the page: the practice of the appointment when there are several, or all of them."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    found = SchedulingService().clinic_contacts(actor=None)
+    if notice is None or len(found) < 2:
+        return found
+    wanted = tuple(" ".join(text.split()) for text in (notice.clinic_name, notice.clinic_address, notice.clinic_phone))
+    return tuple(item for item in found if (item.name, item.address, item.phone) == wanted)[:1] or found
+
+
+def _contact(notice: Any) -> dict[str, Any]:
+    """The clinic on every page of a link (#230): its name, and the foot with how to reach it (#227)."""
+    return {"clinic": getattr(notice, "clinic_name", "") or "", "clinics": clinics_of(notice)}
+
+
+def _notice(row: Room | None) -> Any:
+    """The appointment's notice of Medvita Core, or ``None`` without a room or an appointment."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    if row is None:
+        return None
+    try:
+        return SchedulingService().appointment_notice(actor=None, appointment_id=row.appointment_id)
+    except NotFound:
+        return None
+
+
+def _unavailable(reason: str, status: int, notice: Any = None, **context: Any) -> PublicLinkPage:
+    """Why the link does not open, what to do and how to talk to the clinic."""
+    return PublicLinkPage(UNAVAILABLE, {"reason": reason, **_contact(notice), **context}, status)
+
+
+def _join(row: Room, participant: Participant, notice: Any, retry_url: str) -> HttpResponse | PublicLinkPage:
     from .service_api import window
 
     settings = provider_settings()
     if not settings.ready:
-        return PublicLinkPage(UNAVAILABLE, {"reason": "provider"}, 503)
+        return _unavailable("provider", 503, notice, retry_url=retry_url)
     opens, closes = window(row.starts_at, row.ends_at)
     url = backend().join_url(
         settings=settings, room=row.name, participant=participant, not_before=opens, expires_at=closes
@@ -76,10 +109,11 @@ def _context(row: Room, notice: Any) -> dict[str, Any]:
     opens, closes = window(row.starts_at, row.ends_at)
     now = timezone.now()
     return {
-        "clinic": notice.clinic_name,
+        **_contact(notice),
         "professional": notice.professional_name,
         "day": row.starts_at.astimezone(zone).strftime("%d/%m/%Y"),
         "time": row.starts_at.astimezone(zone).strftime("%H:%M"),
+        "today": row.starts_at.astimezone(zone).date() == now.astimezone(zone).date(),
         "opens": opens.astimezone(zone).strftime("%H:%M"),
         "early": now < opens,
         "ended": now > closes,
@@ -120,15 +154,10 @@ def _arrived(row: Room) -> None:
 
 def patient(visit: PublicLinkVisit) -> HttpResponse | PublicLinkPage:
     """The patient's room: the term and the entry (POST), inside the room's window."""
-    from applications.med_scheduling.service_api import SchedulingService
-
     row = Room.objects.select_for_update().filter(pk=visit.record_id).first()
-    if row is None or row.status != Room.Status.OPEN:
-        return PublicLinkPage(UNAVAILABLE, {"reason": "closed"}, 404)
-    try:
-        notice = SchedulingService().appointment_notice(actor=None, appointment_id=row.appointment_id)
-    except NotFound:
-        return PublicLinkPage(UNAVAILABLE, {"reason": "closed"}, 404)
+    notice = _notice(row)
+    if row is None or notice is None or row.status != Room.Status.OPEN:
+        return _unavailable("closed", 404, notice)
     context = _context(row, notice)
     if visit.method != "POST":
         return PublicLinkPage(PAGE, context)
@@ -144,30 +173,30 @@ def patient(visit: PublicLinkVisit) -> HttpResponse | PublicLinkPage:
     row.patient_entries = min(row.patient_entries + 1, 32000)
     row.save()
     first = notice.code or "paciente"
-    return _join(row, Participant(PATIENT, "Paciente", f"patient-{first}"))
+    return _join(row, Participant(PATIENT, "Paciente", f"patient-{first}"), notice, visit.url)
 
 
 def professional(visit: PublicLinkVisit) -> HttpResponse | PublicLinkPage:
     """The professional's entry: straight to the room, as the one who moderates it."""
-    from applications.med_scheduling.service_api import SchedulingService
-
     from .service_api import window
 
     row = Room.objects.filter(pk=visit.record_id).first()
-    if row is None or row.status != Room.Status.OPEN or timezone.now() > window(row.starts_at, row.ends_at)[1]:
-        return PublicLinkPage(UNAVAILABLE, {"reason": "closed"}, 404)
-    try:
-        notice = SchedulingService().appointment_notice(actor=None, appointment_id=row.appointment_id)
-    except NotFound:
-        return PublicLinkPage(UNAVAILABLE, {"reason": "closed"}, 404)
-    return _join(
-        row, Participant(PROFESSIONAL, notice.professional_name or "Profissional", f"professional-{row.schedule_id}")
-    )
+    notice = _notice(row)
+    if (
+        row is None
+        or notice is None
+        or row.status != Room.Status.OPEN
+        or timezone.now() > window(row.starts_at, row.ends_at)[1]
+    ):
+        return _unavailable("closed", 404, notice)
+    person = Participant(PROFESSIONAL, notice.professional_name or "Profissional", f"professional-{row.schedule_id}")
+    return _join(row, person, notice, visit.url)
 
 
 def document(visit: PublicLinkVisit) -> Any:
     """The PDF of a document sent after the teleconsultation, when the link is the document's latest."""
-    row = SentDocument.objects.filter(pk=visit.record_id).only("link_id").first()
+    row = SentDocument.objects.filter(pk=visit.record_id).only("link_id", "room_id").first()
     if row is None or row.link_id != visit.link_id or not visit.has_document or visit.method != "GET":
-        return PublicLinkPage(UNAVAILABLE, {"reason": "document"}, 404)
+        room = Room.objects.filter(pk=row.room_id).first() if row is not None else None
+        return _unavailable("document", 404, _notice(room))
     return PublicLinkDocument()

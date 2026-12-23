@@ -1,0 +1,10 @@
+{% extends "skeleton/portal/base.html" %}{% load i18n %}
+{% block title %}{% translate "Sua consulta" %} · {% firstof organization_brand.display_name site_name %}{% endblock %}
+{% block content %}
+<nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'med_portal_portal:home' organization_id %}">{% firstof organization_brand.display_name _("Portal do paciente") %}</a></li><li><span aria-current="page">{% translate "Sua consulta" %}</span></li></ol></nav>
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Sua consulta" %}</h1></div></div>
+<div class="grid gap-6">{% include "med_portal/_appointment_panel.html" %}
+{% if tasks %}<section class="card" aria-labelledby="tasks-heading"><h2 id="tasks-heading" class="mb-3">{% translate "O que falta fazer" %}</h2>{% include "skeleton/web/components/action-list.html" with rows=tasks %}</section>{% endif %}
+<p class="helptext">{% translate "Se precisar falar com a clínica, informe o código" %} <span translate="no">{{ code }}</span>.</p></div>
+{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}
+{% endblock %}

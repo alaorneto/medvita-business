@@ -21,9 +21,9 @@ concurrency:
 env:
   # Tag da release do núcleo e do Medvita Core contra as quais as apps são escritas; são também as
   # referências do AGENTS.md e as versões mínimas dos manifestos.
-  SKELETON_REF: v0.41.0
+  SKELETON_REF: v0.43.0
   SKELETON_REPOSITORY: alaorneto/skeleton
-  MEDVITA_CORE_REF: v0.31.1
+  MEDVITA_CORE_REF: v0.33.1
   RUFF_VERSION: "0.17.4"
 
 jobs:

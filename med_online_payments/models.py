@@ -227,7 +227,8 @@ class DunningNotice(OrganizationRecord):
 
     ``waiting`` until the link has the provider's page, then ``sent`` (the message was asked to the
     Mensagens app) or ``skipped`` with a code: paid, cancelled, the link failed or no messages app.
-    A charge gets each step once.
+    A charge gets each step once. ``channel`` is the one the message left by; it stays empty when the
+    message was refused on the spot (no consent, no contact) and in the steps of before 0.6.0.
     """
 
     class Status(models.TextChoices):
@@ -244,6 +245,7 @@ class DunningNotice(OrganizationRecord):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.WAITING)
     reason = models.CharField(max_length=40, blank=True)
     message_id = models.UUIDField(null=True, blank=True)
+    channel = models.CharField(max_length=10, blank=True, default="")
     immutable_fields = ("account_id", "charge_id", "patient_id", "step", "days_overdue")
 
     class Meta(OrganizationRecord.Meta):

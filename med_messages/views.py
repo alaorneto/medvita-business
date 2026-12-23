@@ -21,6 +21,7 @@ from applications.med_patients.service_api import PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 
 from . import forms, services
+from .deliveries import TOKEN_MISSING, TOKEN_STORED
 from .models import Message
 from .service_api import MessagesService, kind_label
 
@@ -97,32 +98,37 @@ def patient(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> Ht
     )
 
 
-def _setup_flow(request: HttpRequest) -> Any:
-    return PatientService().setup_flow(actor=request.user, current="med_messages.center")
+@require_GET
+@clinic_page()
+def setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The old address of the setup step (before #228): the messages are turned on in the settings now."""
+    return redirect("med_messages:settings_start", organization_id)
 
 
 @clinic_page()
-def setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The step "Mensagens" of the clinic setup assistant: the center, read by the groups chosen."""
+def settings_start(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Configurações › Mensagens e portal, before the center exists: create it, read by the groups chosen."""
     from skeleton.service_api.access import AccessService
     from skeleton.service_api.organizations import OrganizationService
 
-    flow = _setup_flow(request)
     service = _service()
-    context: dict[str, Any] = {"organization_id": organization_id, "setup_flow": flow}
+    access = AccessService()
+    if "access.manage" not in access.capabilities(actor=request.user):
+        raise Http404
     if service.is_set_up(actor=request.user):
-        return render(request, "med_messages/setup.html", {**context, "done": True})
+        return redirect("med_messages:settings_reminders", organization_id)
     try:
         groups = OrganizationService().groups(actor=request.user, page_size=100).items
     except Forbidden:
         raise Http404 from None
-    access = AccessService()
     initial = []
     for profile in READER_PROFILES:
         group = access.profile_group(actor=request.user, profile_id=profile)
         if group is not None:
             initial.append(str(group.sysid))
-    form = forms.SetupForm(request.POST or None, groups=groups, initial={"reader_groups": initial})
+    form = forms.SetupForm(
+        request.POST if request.method == "POST" else None, groups=groups, initial={"reader_groups": initial}
+    )
     status = 200
     if request.method == "POST":
         status = 400
@@ -141,9 +147,14 @@ def setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except Conflict:
                 form.add_error(None, gettext("As Mensagens já foram configuradas nesta organização."))
             else:
-                messages.success(request, gettext("Mensagens configuradas."))
-                return redirect("med_patients:clinic_setup", organization_id)
-    return render(request, "med_messages/setup.html", {**context, "form": form, "done": False}, status=status)
+                messages.success(request, gettext("Central criada. Crie agora o primeiro lembrete."))
+                return redirect("med_messages:settings_reminders", organization_id)
+    return render(
+        request,
+        "med_messages/settings_start.html",
+        {"organization_id": organization_id, "settings_section": "reminders", "form": form},
+        status=status,
+    )
 
 
 # ------------------------------------------------------------------------------------ settings (#88)
@@ -176,120 +187,260 @@ def _add_errors(form: Any, error: InvalidInput, fields: dict[str, str] | None = 
         form.add_error(name if name in form.fields else None, " ".join(str(text) for text in texts))
 
 
-def _settings_context(request: HttpRequest, organization_id: UUID, **forms_given: Any) -> dict[str, Any]:
-    service = _service()
+def _center(request: HttpRequest) -> Any:
+    """The center, for who changes it; 404 for anyone else."""
     try:
-        center = service.center(actor=request.user)
-        templates = service.templates(actor=request.user)
-        rules = service.reminder_rules(actor=request.user)
-        surveys = service.survey_rules(actor=request.user)
+        center = _service().center(actor=request.user)
     except NotFound:
         raise Http404 from None
     if not center.writable:
         raise Http404
-    schedules = _schedules(request)
-    names = {row.sysid: row.name for row in schedules}
-    by_template = {row.sysid: row for row in templates}
-    reminders = [row for row in templates if row.kind == "med_messages.reminder"]
-    survey_templates = [row for row in templates if row.kind == "med_messages.survey"]
-    return {
-        "organization_id": organization_id,
-        "center": center,
-        "templates": [{"row": row, "kind": kind_label(row.kind)} for row in templates],
-        "rules": [
-            {
-                "row": row,
-                "schedule": names.get(row.schedule_id, gettext("Agenda que você não lê")),
-                "template": by_template[row.template_id].name if row.template_id in by_template else "",
-            }
-            for row in rules
-        ],
-        "whatsapp_form": forms_given.get("whatsapp_form")
-        or forms.WhatsAppForm(
-            initial={
-                "phone_number_id": center.whatsapp_phone_number_id,
-                "business_account_id": center.whatsapp_business_account_id,
-            }
-        ),
-        "rule_form": forms_given.get("rule_form") or forms.RuleForm(schedules=schedules, templates=reminders),
-        "surveys": [
-            {
-                "row": row,
-                "schedule": names.get(row.schedule_id, gettext("Agenda que você não lê")),
-                "template": by_template[row.template_id].name if row.template_id in by_template else "",
-            }
-            for row in surveys
-        ],
-        "survey_form": forms_given.get("survey_form")
-        or forms.SurveyRuleForm(schedules=schedules, templates=survey_templates),
-        "placeholders": services.PLACEHOLDERS,
-    }
+    return center
+
+
+def _settings_center(request: HttpRequest) -> Any:
+    """The center, or ``None`` when it was never created and the person may do it (``settings_start``)."""
+    from skeleton.service_api.access import AccessService
+
+    if not _service().is_set_up(actor=request.user) and "access.manage" in AccessService().capabilities(
+        actor=request.user
+    ):
+        return None
+    return _center(request)
+
+
+def _start(organization_id: UUID) -> HttpResponse:
+    return redirect("med_messages:settings_start", organization_id)
+
+
+def _whatsapp_off(center: Any) -> bool:
+    """Whether nothing goes by WhatsApp for sure: without the clinic's numbers, or without the token."""
+    return (
+        not (center.whatsapp_phone_number_id and center.whatsapp_business_account_id)
+        or center.whatsapp_token_state == TOKEN_MISSING
+    )
+
+
+def _schedule_rows(request: HttpRequest, rules: Any, templates: Any) -> list[dict[str, Any]]:
+    names = {row.sysid: row.name for row in _schedules(request)}
+    by_template = {row.sysid: row.name for row in templates}
+    return [
+        {
+            "row": row,
+            "schedule": names.get(row.schedule_id, gettext("Agenda que você não lê")),
+            "template": by_template.get(row.template_id, ""),
+        }
+        for row in rules
+    ]
 
 
 @require_GET
 @clinic_page()
 def settings(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """Configurações › Mensagens: the reminders of each schedule, the templates and the clinic's WhatsApp."""
-    return render(request, "med_messages/settings.html", _settings_context(request, organization_id))
+    """The app's one screen in Configurações › Mensagens e portal: it only leads to the first tab (#228)."""
+    return redirect("med_messages:settings_reminders", organization_id)
 
 
-@require_POST
+@require_GET
+@clinic_page()
+def settings_reminders(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The tab Lembretes: the reminders of each schedule, and whether WhatsApp can take them."""
+    center = _settings_center(request)
+    if center is None:
+        return _start(organization_id)
+    service = _service()
+    rules = service.reminder_rules(actor=request.user)
+    return render(
+        request,
+        "med_messages/settings.html",
+        {
+            "organization_id": organization_id,
+            "settings_section": "reminders",
+            "rules": _schedule_rows(request, rules, service.templates(actor=request.user)),
+            "whatsapp_off": _whatsapp_off(center),
+        },
+    )
+
+
+def _token_url(organization_id: UUID) -> str:
+    """Where the token is written: the app's page of the core, which encrypts it and never shows it again."""
+    from django.urls import reverse
+
+    return reverse("application-admin", args=(organization_id, "med_messages"))
+
+
+def _connection(request: HttpRequest, organization_id: UUID, center: Any) -> dict[str, Any]:
+    """The three steps of the clinic's WhatsApp and the one that is next, from what the app knows.
+
+    Whether Meta approved the templates is not known here: that step never says it is done.
+    """
+    from django.urls import reverse
+
+    numbers = bool(center.whatsapp_phone_number_id and center.whatsapp_business_account_id)
+    token = center.whatsapp_token_state
+    whatsapp_url = reverse("med_messages:settings_whatsapp", args=(organization_id,))
+    check = {
+        "label": gettext("Conferir de novo") if token else gettext("Conferir"),
+        "url": reverse("med_messages:settings_whatsapp_check", args=(organization_id,)),
+        "icon": "refresh",
+        "method": "post",
+        "fields": {},
+    }
+    write = {"label": gettext("Gravar o token"), "url": _token_url(organization_id), "icon": "key"}
+    now: dict[str, Any] = {}
+    if not numbers:
+        now = {
+            "eyebrow": gettext("Passo 1 de 3"),
+            "title": gettext("Faltam os números da sua conta"),
+            "detail": gettext("Copie os dois números do WhatsApp Manager e salve abaixo."),
+            "primary": {"label": gettext("Preencher os números"), "url": f"{whatsapp_url}#numeros"},
+        }
+    elif token == TOKEN_MISSING:
+        now = {
+            "eyebrow": gettext("Passo 2 de 3"),
+            "title": gettext("Falta gravar o token"),
+            "detail": gettext(
+                "Sem ele, nenhuma mensagem sai pelo WhatsApp. Você copia o token na página da Meta; ele fica cifrado "
+                "e não aparece de novo."
+            ),
+            "primary": write,
+            "secondary": {**check, "label": gettext("Já gravei")},
+        }
+    states = {
+        TOKEN_STORED: ("completed", gettext("Gravado")),
+        TOKEN_MISSING: ("pending", gettext("Falta gravar")),
+        "": ("withdrawn", gettext("A conferir")),
+    }
+    done, todo = ("completed", gettext("Feito")), ("pending", gettext("Falta preencher"))
+    steps = [
+        {
+            "title": gettext("1. Copie os dois números da sua conta"),
+            "detail": gettext("No WhatsApp Manager, em Números de telefone."),
+            "state": done if numbers else todo,
+        },
+        {
+            "title": gettext("2. Grave o token do WhatsApp"),
+            "detail": gettext("Em Aplicativos, Mensagens."),
+            "state": states.get(token, states[""]),
+            "action": check if token == "" else (None if token == TOKEN_STORED else write),
+        },
+        {
+            "title": gettext("3. Confira os modelos aprovados"),
+            "detail": gettext("O nome de cada modelo aqui precisa ser o do aprovado na Meta."),
+            "state": ("withdrawn", gettext("A conferir")),
+            "action": {
+                "label": gettext("Ver modelos"),
+                "url": reverse("med_messages:settings_templates", args=(organization_id,)),
+            },
+        },
+    ]
+    return {"now": now, "steps": steps}
+
+
 @clinic_page()
 def settings_whatsapp(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    form = forms.WhatsAppForm(request.POST)
-    if form.is_valid():
-        try:
-            with transaction.atomic():
-                _service().connect_whatsapp(
-                    actor=request.user,
-                    phone_number_id=form.cleaned_data["phone_number_id"].strip(),
-                    business_account_id=form.cleaned_data["business_account_id"].strip(),
-                    expected_revision=_revision(request),
-                )
-        except (NotFound, Forbidden):
-            raise Http404 from None
-        except InvalidInput as error:
-            _add_errors(form, error)
-        except Conflict as error:
-            form.add_error(None, _conflict(error))
-        else:
-            messages.success(request, gettext("WhatsApp da clínica salvo."))
-            return redirect("med_messages:settings", organization_id)
-    context = _settings_context(request, organization_id, whatsapp_form=form)
-    return render(request, "med_messages/settings.html", context, status=400)
+    """The tab WhatsApp: what is missing to turn it on, the clinic's numbers at Meta and who pays."""
+    from .service_api import InboxService
+
+    center = _settings_center(request)
+    if center is None:
+        return _start(organization_id)
+    form = forms.WhatsAppForm(
+        request.POST if request.method == "POST" else None,
+        initial={
+            "phone_number_id": center.whatsapp_phone_number_id,
+            "business_account_id": center.whatsapp_business_account_id,
+        },
+    )
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    _service().connect_whatsapp(
+                        actor=request.user,
+                        phone_number_id=form.cleaned_data["phone_number_id"].strip(),
+                        business_account_id=form.cleaned_data["business_account_id"].strip(),
+                        expected_revision=_revision(request),
+                    )
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                _add_errors(form, error)
+            except Conflict as error:
+                form.add_error(None, _conflict(error))
+            else:
+                messages.success(request, gettext("Números da conta salvos."))
+                return redirect("med_messages:settings_whatsapp", organization_id)
+    return render(
+        request,
+        "med_messages/settings_whatsapp.html",
+        {
+            "organization_id": organization_id,
+            "settings_section": "whatsapp",
+            "center": center,
+            "form": form,
+            "inbox_on": InboxService().is_set_up(actor=request.user),
+            **_connection(request, organization_id, center),
+        },
+        status=status,
+    )
 
 
 @require_POST
 @clinic_page()
-def settings_rule_add(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    service = _service()
+def settings_whatsapp_check(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Look again whether the token is stored: a job does it, since a page reads no secret."""
     try:
-        reminders = [row for row in service.templates(actor=request.user) if row.kind == "med_messages.reminder"]
-    except NotFound:
+        with transaction.atomic():
+            _service().check_whatsapp(actor=request.user)
+    except (NotFound, Forbidden):
         raise Http404 from None
-    form = forms.RuleForm(request.POST, schedules=_schedules(request), templates=reminders)
-    if form.is_valid():
-        values = form.cleaned_data
-        try:
-            with transaction.atomic():
-                service.add_reminder_rule(
-                    actor=request.user,
-                    schedule_id=UUID(values["schedule"]),
-                    hours_before=values["hours_before"],
-                    template_id=UUID(values["template"]),
-                    idempotency_key=f"rule-{values['schedule']}-{values['hours_before']}",
+    messages.success(request, gettext("Conferência pedida. Atualize a página em alguns segundos."))
+    return redirect("med_messages:settings_whatsapp", organization_id)
+
+
+@clinic_page()
+def settings_rule_add(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """A new reminder: the schedule, how long before, and the template."""
+    _center(request)
+    service = _service()
+    reminders = [row for row in service.templates(actor=request.user) if row.kind == "med_messages.reminder"]
+    form = forms.RuleForm(
+        request.POST if request.method == "POST" else None, schedules=_schedules(request), templates=reminders
+    )
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            values = form.cleaned_data
+            try:
+                with transaction.atomic():
+                    service.add_reminder_rule(
+                        actor=request.user,
+                        schedule_id=UUID(values["schedule"]),
+                        hours_before=values["hours_before"],
+                        template_id=UUID(values["template"]),
+                        idempotency_key=f"rule-{values['schedule']}-{values['hours_before']}",
+                    )
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                _add_errors(form, error, {"schedule_id": "schedule", "template_id": "template"})
+            except Conflict as error:
+                form.add_error(None, _conflict(error))
+            else:
+                messages.success(
+                    request, gettext("Lembrete criado. Vale para as consultas marcadas a partir de agora.")
                 )
-        except (NotFound, Forbidden):
-            raise Http404 from None
-        except InvalidInput as error:
-            _add_errors(form, error, {"schedule_id": "schedule", "template_id": "template"})
-        except Conflict as error:
-            form.add_error(None, _conflict(error))
-        else:
-            messages.success(request, gettext("Lembrete criado. Vale para as consultas marcadas a partir de agora."))
-            return redirect("med_messages:settings", organization_id)
-    context = _settings_context(request, organization_id, rule_form=form)
-    return render(request, "med_messages/settings.html", context, status=400)
+                return redirect("med_messages:settings_reminders", organization_id)
+    return render(
+        request,
+        "med_messages/settings_rule.html",
+        {"organization_id": organization_id, "settings_section": "reminders", "form": form},
+        status=status,
+    )
 
 
 @require_POST
@@ -316,7 +467,26 @@ def settings_rule(request: HttpRequest, organization_id: UUID, rule_id: UUID) ->
         messages.error(request, text)
     else:
         messages.success(request, gettext("Lembrete atualizado."))
-    return redirect("med_messages:settings", organization_id)
+    return redirect("med_messages:settings_reminders", organization_id)
+
+
+@require_GET
+@clinic_page()
+def settings_templates(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The tab Modelos: the text of each kind of message and the template it goes as on WhatsApp."""
+    if _settings_center(request) is None:
+        return _start(organization_id)
+    return render(
+        request,
+        "med_messages/settings_templates.html",
+        {
+            "organization_id": organization_id,
+            "settings_section": "templates",
+            "templates": [
+                {"row": row, "kind": kind_label(row.kind)} for row in _service().templates(actor=request.user)
+            ],
+        },
+    )
 
 
 @clinic_page()
@@ -375,13 +545,14 @@ def settings_template(request: HttpRequest, organization_id: UUID, template_id: 
                 form.add_error(None, _conflict(error))
             else:
                 messages.success(request, gettext("Modelo salvo."))
-                return redirect("med_messages:settings", organization_id)
+                return redirect("med_messages:settings_templates", organization_id)
     return render(
         request,
         "med_messages/settings_template.html",
         {
             "organization_id": organization_id,
             "form": form,
+            "settings_section": "templates",
             "current": current,
             "placeholders": services.PLACEHOLDERS,
         },
@@ -392,37 +563,46 @@ def settings_template(request: HttpRequest, organization_id: UUID, template_id: 
 # ------------------------------------------------------------------------- satisfaction survey (#91)
 
 
-@require_POST
 @clinic_page()
 def settings_survey_add(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Turn the survey on in a schedule."""
+    _center(request)
     service = _service()
-    try:
-        templates = [row for row in service.templates(actor=request.user) if row.kind == "med_messages.survey"]
-    except NotFound:
-        raise Http404 from None
-    form = forms.SurveyRuleForm(request.POST, schedules=_schedules(request), templates=templates)
-    if form.is_valid():
-        values = form.cleaned_data
-        try:
-            with transaction.atomic():
-                service.add_survey_rule(
-                    actor=request.user,
-                    schedule_id=UUID(values["schedule"]),
-                    hours_after=values["hours_after"],
-                    template_id=UUID(values["template"]),
-                    idempotency_key=f"survey-{values['schedule']}",
+    templates = [row for row in service.templates(actor=request.user) if row.kind == "med_messages.survey"]
+    form = forms.SurveyRuleForm(
+        request.POST if request.method == "POST" else None, schedules=_schedules(request), templates=templates
+    )
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            values = form.cleaned_data
+            try:
+                with transaction.atomic():
+                    service.add_survey_rule(
+                        actor=request.user,
+                        schedule_id=UUID(values["schedule"]),
+                        hours_after=values["hours_after"],
+                        template_id=UUID(values["template"]),
+                        idempotency_key=f"survey-{values['schedule']}",
+                    )
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                _add_errors(form, error, {"schedule_id": "schedule", "template_id": "template"})
+            except Conflict as error:
+                form.add_error(None, _conflict(error))
+            else:
+                messages.success(
+                    request, gettext("Pesquisa ligada. Vale para as consultas concluídas a partir de agora.")
                 )
-        except (NotFound, Forbidden):
-            raise Http404 from None
-        except InvalidInput as error:
-            _add_errors(form, error, {"schedule_id": "schedule", "template_id": "template"})
-        except Conflict as error:
-            form.add_error(None, _conflict(error))
-        else:
-            messages.success(request, gettext("Pesquisa ligada. Vale para as consultas concluídas a partir de agora."))
-            return redirect("med_messages:settings", organization_id)
-    context = _settings_context(request, organization_id, survey_form=form)
-    return render(request, "med_messages/settings.html", context, status=400)
+                return redirect("med_messages:settings_surveys", organization_id)
+    return render(
+        request,
+        "med_messages/settings_survey.html",
+        {"organization_id": organization_id, "settings_section": "surveys", "form": form},
+        status=status,
+    )
 
 
 @require_POST
@@ -443,24 +623,41 @@ def settings_survey(request: HttpRequest, organization_id: UUID, rule_id: UUID) 
         messages.error(request, _conflict(error) if isinstance(error, Conflict) else _errors(error))
     else:
         messages.success(request, gettext("Pesquisa atualizada."))
-    return redirect("med_messages:settings", organization_id)
+    return redirect("med_messages:settings_surveys", organization_id)
+
+
+def _moved(request: HttpRequest, route: str, organization_id: UUID) -> HttpResponse:
+    from django.urls import reverse
+
+    query = request.META.get("QUERY_STRING", "")
+    return redirect(reverse(route, args=(organization_id,)) + (f"?{query}" if query else ""))
 
 
 @require_GET
 @clinic_page()
 def survey_report(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """Configurações › Pesquisa de satisfação: the NPS by professional in a period (the last 30 days first)."""
+    """The old address of the report (before #228): a tab of the settings now, with the period asked for."""
+    return _moved(request, "med_messages:settings_surveys", organization_id)
+
+
+@require_GET
+@clinic_page()
+def settings_surveys(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The tab Pesquisa: the NPS by professional in a period (the last 30 days first) and the schedules that ask."""
     from datetime import timedelta
 
     from django.utils import timezone
 
+    if _settings_center(request) is None:
+        return _start(organization_id)
+    service = _service()
     today = timezone.localdate()
     form = forms.PeriodForm(request.GET or {"date_from": today - timedelta(days=29), "date_to": today})
     rows: tuple[Any, ...] = ()
     status = 200
     if form.is_valid():
         try:
-            rows = _service().survey_report(
+            rows = service.survey_report(
                 actor=request.user, date_from=form.cleaned_data["date_from"], date_to=form.cleaned_data["date_to"]
             )
         except (NotFound, Forbidden):
@@ -473,7 +670,15 @@ def survey_report(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     return render(
         request,
         "med_messages/survey_report.html",
-        {"organization_id": organization_id, "form": form, "rows": rows},
+        {
+            "organization_id": organization_id,
+            "settings_section": "surveys",
+            "form": form,
+            "rows": rows,
+            "surveys": _schedule_rows(
+                request, service.survey_rules(actor=request.user), service.templates(actor=request.user)
+            ),
+        },
         status=status,
     )
 
@@ -481,9 +686,18 @@ def survey_report(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 @require_GET
 @clinic_page()
 def usage(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """Configurações › Uso das mensagens (#92): what went in a month, by channel, and the estimated WhatsApp cost."""
+    """The old address of the usage (before #228): a page of the settings now, with the month asked for."""
+    return _moved(request, "med_messages:settings_usage", organization_id)
+
+
+@require_GET
+@clinic_page()
+def settings_usage(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Uso das mensagens (#92), from the tab WhatsApp: what went in a month, by channel, and the estimated WhatsApp cost."""
     from django.utils import timezone
 
+    if _settings_center(request) is None:
+        return _start(organization_id)
     form = forms.MonthForm(request.GET or {"month": timezone.localdate().strftime("%Y-%m")})
     rows: tuple[Any, ...] = ()
     status = 200
@@ -514,6 +728,7 @@ def usage(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "organization_id": organization_id,
             "form": form,
             "rows": lines,
+            "settings_section": "whatsapp",
             "total_sent": sum(row.sent for row in rows),
             "total_cost": sum(costs) if costs else None,
         },
@@ -558,63 +773,94 @@ def _campaign_row(item: Any, templates: dict[UUID, str]) -> dict[str, Any]:
     }
 
 
-def _campaigns_context(request: HttpRequest, organization_id: UUID, form: Any = None) -> dict[str, Any]:
-    service = _service()
+def _campaign_templates(request: HttpRequest) -> list[Any]:
     try:
-        rows = service.campaigns(actor=request.user)
-        templates = [row for row in service.templates(actor=request.user) if row.kind == services.CAMPAIGN_KIND]
+        return [row for row in _service().templates(actor=request.user) if row.kind == services.CAMPAIGN_KIND]
     except (NotFound, Forbidden):
         raise Http404 from None
-    names = {row.sysid: row.name for row in templates}
-    return {
-        "organization_id": organization_id,
-        "rows": [_campaign_row(row, names) for row in rows],
-        "form": form or forms.CampaignForm(templates=templates),
-        "has_templates": bool(templates),
-    }
 
 
+@require_GET
 @clinic_page()
 def campaigns(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """Campanhas (#129): the campaigns scheduled and a new one, to a ready-made segment."""
-    if request.method not in ("GET", "POST"):
-        return HttpResponse(status=405)
-    if request.method == "GET":
-        return render(request, "med_messages/campaigns.html", _campaigns_context(request, organization_id))
-    service = _service()
+    """Campanhas (#129): the campaigns scheduled and sent, each with what came of it."""
     try:
-        templates = [row for row in service.templates(actor=request.user) if row.kind == services.CAMPAIGN_KIND]
-    except NotFound:
+        rows = _service().campaigns(actor=request.user)
+    except (NotFound, Forbidden):
         raise Http404 from None
-    form = forms.CampaignForm(request.POST, templates=templates)
-    if form.is_valid():
-        values = form.cleaned_data
-        try:
-            with transaction.atomic():
-                service.schedule_campaign(
-                    actor=request.user,
-                    name=values["name"],
-                    segment=values["segment"],
-                    inactive_months=values["inactive_months"] if values["segment"] == "inactive" else None,
-                    template_id=UUID(values["template"]),
-                    send_at=values["send_at"],
-                    idempotency_key=f"campaign-{values['request_key']}",
-                )
-        except (NotFound, Forbidden):
-            raise Http404 from None
-        except InvalidInput as error:
-            _add_errors(form, error, {"template_id": "template", "send_at": "send_date"})
-        else:
-            messages.success(request, gettext("Campanha agendada. Só recebe quem consentiu com campanhas."))
-            return redirect("med_messages:campaigns", organization_id)
-    context = _campaigns_context(request, organization_id, form=form)
-    return render(request, "med_messages/campaigns.html", context, status=400)
+    names = {row.sysid: row.name for row in _campaign_templates(request)}
+    return render(
+        request,
+        "med_messages/campaigns.html",
+        {"organization_id": organization_id, "rows": [_campaign_row(row, names) for row in rows]},
+    )
 
 
-@require_POST
+@clinic_page()
+def campaign_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """A new campaign, to a ready-made segment, on a page of its own (#228)."""
+    _center(request)
+    templates = _campaign_templates(request)
+    form = forms.CampaignForm(request.POST if request.method == "POST" else None, templates=templates)
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            values = form.cleaned_data
+            try:
+                with transaction.atomic():
+                    _service().schedule_campaign(
+                        actor=request.user,
+                        name=values["name"],
+                        segment=values["segment"],
+                        inactive_months=values["inactive_months"] if values["segment"] == "inactive" else None,
+                        template_id=UUID(values["template"]),
+                        send_at=values["send_at"],
+                        idempotency_key=f"campaign-{values['request_key']}",
+                    )
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                _add_errors(form, error, {"template_id": "template", "send_at": "send_date"})
+            else:
+                messages.success(request, gettext("Campanha agendada. Só recebe quem consentiu com campanhas."))
+                return redirect("med_messages:campaigns", organization_id)
+    return render(
+        request,
+        "med_messages/campaign_new.html",
+        {"organization_id": organization_id, "form": form, "has_templates": bool(templates)},
+        status=status,
+    )
+
+
 @clinic_page()
 def campaign_cancel(request: HttpRequest, organization_id: UUID, campaign_id: UUID) -> HttpResponse:
-    """Cancel a campaign (the button of its row): what is still queued does not go."""
+    """GET: what cancelling does. POST: the campaign cancelled; what is still queued does not go."""
+    if request.method != "POST":
+        try:
+            rows = _service().campaigns(actor=request.user)
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        found = next((row for row in rows if row.sysid == campaign_id), None)
+        if found is None:
+            raise Http404
+        row = _campaign_row(found, {})
+        if not row["open"]:
+            messages.error(request, str(CONFLICTS["campaign_closed"]))
+            return redirect("med_messages:campaigns", organization_id)
+        return render(
+            request,
+            "med_messages/campaign_cancel.html",
+            {
+                "organization_id": organization_id,
+                "row": row,
+                "consequences": [
+                    gettext("As mensagens que ainda não saíram não serão enviadas."),
+                    gettext("As que já saíram não voltam."),
+                    gettext("Para enviar de novo, crie outra campanha."),
+                ],
+            },
+        )
     try:
         with transaction.atomic():
             _service().cancel_campaign(

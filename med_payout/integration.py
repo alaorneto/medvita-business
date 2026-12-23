@@ -16,7 +16,7 @@ from uuid import UUID
 from django.utils.translation import gettext, gettext_lazy
 
 APP_LABEL = "med_payout"
-SETTLEMENT_DOMAIN = "med_payout.settlement"
+BILL_DOMAIN = "med_payout.bill"
 MEMBER_DOMAIN = "med_payout.member"
 USED_EVENT = "med_equipment.equipment_used"
 COST_EVENT = "med_equipment.cost_recorded"
@@ -136,10 +136,84 @@ def charge_panel(*, actor: Any, charge_id: UUID, request: Any = None) -> dict[st
     return {"lines": list(lines)}
 
 
+# ------------------------------------------------------------------------------------ menu and home (#232)
+
+
+def _book_use(actor: Any) -> str:
+    """What the book is to the person, once per request: ``writes``, ``reads``, ``sets_up`` or empty."""
+    from skeleton.service_api import NotFound, request_memo
+    from skeleton.service_api.access import AccessService
+
+    from .service_api import PayoutService
+
+    def load() -> str:
+        try:
+            return "writes" if PayoutService().book(actor=actor).writable else "reads"
+        except NotFound:
+            return "sets_up" if "access.manage" in AccessService().capabilities(actor=actor) else ""
+
+    return request_memo("med_payout.book_use", actor.pk, load)
+
+
+def manages(*, actor: Any) -> bool:
+    return bool(_book_use(actor))
+
+
+def takes_part(*, actor: Any) -> bool:
+    """ "Meu repasse" is for the professional: who has a statement or is in the sharing."""
+    from .service_api import PayoutService
+
+    return PayoutService().takes_part(actor=actor)
+
+
+def closes(*, actor: Any, organization_id: Any = None) -> bool:
+    return _book_use(actor) == "writes"
+
+
+def home_rows(*, request: Any, actor: Any, organization_id: Any) -> dict[str, Any] | None:
+    """ "Precisa de você": the bills of the last closing that were not created; counts only, never a name."""
+    from django.urls import reverse
+    from django.utils.translation import ngettext
+
+    from .service_api import PayoutService
+
+    found = PayoutService().refused_bills(actor=actor)
+    if not found:
+        return None
+    count = len(found)
+    title = ngettext(
+        "%(count)d conta do repasse não foi criada", "%(count)d contas do repasse não foram criadas", count
+    )
+    return {
+        "rows": [
+            {
+                "title": title % {"count": count},
+                "detail": gettext("O fechamento diz o motivo e tenta de novo."),
+                "icon": "billing",
+                "tone": "warning",
+                "action": {
+                    "label": gettext("Ver fechamento"),
+                    "url": reverse("med_payout:closing", args=(organization_id, found[0])),
+                },
+            }
+        ]
+    }
+
+
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
     return (
+        SlotContribution(
+            slot="med_patients.home_pending",
+            name="med_payout.home_payout",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Repasse"),
+            order=410,
+            visible=closes,
+            context=home_rows,
+            template="skeleton/web/components/action-list.html",
+        ),
         SlotContribution(
             slot="med_finance.charge_panels",
             name="med_payout.split",
@@ -158,6 +232,7 @@ def register_all() -> None:
     from applications.med_patients.service_api import SetupStep, register_setup_step
     from skeleton.events.registry import register_consumer
     from skeleton.sequences.registry import SequenceSpec, register_sequence
+    from skeleton.system.navigation_visibility import register_navigation_visibility
     from skeleton.system.slots import contribute
     from skeleton.web.vocabulary import register_status
 
@@ -175,12 +250,15 @@ def register_all() -> None:
     register_sequence(SequenceSpec(key=CLOSING_SEQUENCE, period="none", template="RP{number:06d}", owner_app=APP_LABEL))
     register_bill_origin(BillOrigin(APP_LABEL, gettext_lazy("Repasse e rateio")))
     register_status(
-        SETTLEMENT_DOMAIN,
+        BILL_DOMAIN,
         {
-            "billed": (gettext_lazy("Conta a pagar criada"), "success"),
-            "refused": (gettext_lazy("Conta recusada"), "danger"),
-            "carried": (gettext_lazy("Saldo a compensar"), "warning"),
-            "zero": (gettext_lazy("Sem saldo"), "neutral"),
+            "paid": (gettext_lazy("Paga"), "success"),
+            "open": (gettext_lazy("Em aberto"), "warning"),
+            "refused": (gettext_lazy("Não criada"), "danger"),
+            "cancelled": (gettext_lazy("Cancelada"), "neutral"),
+            "unknown": (gettext_lazy("Criada"), "neutral"),
+            "carried": (gettext_lazy("A compensar"), "warning"),
+            "zero": (gettext_lazy("Sem conta"), "neutral"),
         },
     )
     register_status(
@@ -189,8 +267,20 @@ def register_all() -> None:
             "active": (gettext_lazy("Ativo"), "success"),
             "inactive": (gettext_lazy("Inativo"), "neutral"),
             "ended": (gettext_lazy("Encerrada"), "neutral"),
+            "closed": (gettext_lazy("Fechado"), "success"),
         },
     )
-    register_setup_step(SetupStep("med_payout.book", gettext("Repasse e rateio"), "med_payout:setup", setup_done, 62))
+    register_setup_step(
+        SetupStep(
+            "med_payout.book",
+            gettext("Repasse e rateio"),
+            "med_payout:setup",
+            setup_done,
+            62,
+            description=gettext_lazy("Quanto cada profissional recebe, com a conta a pagar no fechamento."),
+        )
+    )
+    register_navigation_visibility("med_payout:home", manages)
+    register_navigation_visibility("med_payout:mine", takes_part)
     for item in contributions():
         contribute(item)

@@ -1,0 +1,6 @@
+{% load i18n skeleton_format %}{% comment %}The tabs of Indicadores (#232); `tab` names the current one.{% endcomment %}<nav class="link-tabs" aria-label="{% translate "Indicadores" %}">
+<a href="{% url 'med_insights:home' organization_id %}"{% if tab == "summary" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="insights"|concept_icon class="size-4" only %}{% translate "Resumo" %}</a>
+<a href="{% url 'med_insights:agenda' organization_id %}"{% if tab == "agenda" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="calendar"|concept_icon class="size-4" only %}{% translate "Agenda" %}</a>
+<a href="{% url 'med_insights:finance' organization_id %}"{% if tab == "finance" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="billing"|concept_icon class="size-4" only %}{% translate "Financeiro" %}</a>
+<a href="{% url 'med_insights:goals' organization_id %}"{% if tab == "goals" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-4" only %}{% translate "Metas" %}</a>
+</nav>

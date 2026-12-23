@@ -124,6 +124,40 @@ def payer_document(value: object) -> str:
     return number if is_cpf(number) or is_cnpj(number) else ""
 
 
+def emitter_problems(emitter: Emitter | None) -> tuple[str, ...]:
+    """What the registration of the emitter still lacks to send any invoice, as codes; read from the stored row only."""
+    if emitter is None or not emitter.enabled:
+        return ("emission_off",)
+    found = []
+    if not is_cnpj(emitter.cnpj):
+        found.append("emitter_cnpj_missing")
+    if len(digits(emitter.municipality)) != 7:
+        found.append("municipality_missing")
+    if len(digits(emitter.service_code)) != 6:
+        found.append("service_code_missing")
+    if emitter.certificate_id is None:
+        found.append("certificate_missing")
+    return tuple(found)
+
+
+def invoice_problems(invoice: Invoice) -> tuple[str, ...]:
+    """What an invoice lacks to go in a batch, as codes; never the value.
+
+    The layout takes an invoice without a payer, so a missing CPF or CNPJ only keeps it out of the
+    batch: whoever sends that one alone reads that it goes without the payer.
+    """
+    found = []
+    if not invoice.payer_document:
+        found.append("payer_document_missing")
+    elif not (is_cpf(invoice.payer_document) or is_cnpj(invoice.payer_document)):
+        found.append("payer_document_invalid")
+    elif not invoice.payer_name.strip():
+        found.append("payer_name_missing")
+    if not invoice.description.strip():
+        found.append("description_missing")
+    return tuple(found)
+
+
 def open_notices(book: Any, limit: int) -> list[PaymentNotice]:
     return list(PaymentNotice.objects.filter(book=book, status=PaymentNotice.Status.NEW).order_by("created_at")[:limit])
 
@@ -149,6 +183,10 @@ class MonthLine:
     payer_name: str
 
 
+# A cell a spreadsheet would run as a formula: the payer's name comes from the registration.
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+
 def month_csv(lines: list[MonthLine]) -> str:
     """The month's totals for the accountant: one line per NFS-e and the totals, ``;`` separated."""
     buffer = io.StringIO()
@@ -165,7 +203,7 @@ def month_csv(lines: list[MonthLine]) -> str:
                 line.status,
                 f"{line.amount // 100},{line.amount % 100:02d}",
                 line.payer_document,
-                line.payer_name,
+                "'" + line.payer_name if line.payer_name.startswith(FORMULA_START) else line.payer_name,
             )
         )
         if line.status == "cancelada":

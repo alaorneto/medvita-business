@@ -1,0 +1,1 @@
+{% load i18n skeleton_format med_packages_format %}{% if row.state == "open" and row.valid_until|is_near:today %}{% with label=row.valid_until|days_left:today %}{{ "warning"|status_badge:label }}{% endwith %}{% else %}{{ row.state|status_badge:quote_domain }}{% endif %}

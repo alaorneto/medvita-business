@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from django import template
+from django.utils.translation import gettext
 
 register = template.Library()
 
@@ -35,3 +36,11 @@ def percent(points: object) -> str:
         return ""
     whole, rest = divmod(points, 100)
     return f"{whole}%" if not rest else f"{whole},{rest:02d}".rstrip("0") + "%"
+
+
+@register.filter
+def share_text(share: Any) -> str:
+    """What a beneficiary takes: "60%" or "R$ 40,00 por item"."""
+    if share.kind == "percent":
+        return percent(share.value)
+    return gettext("%(amount)s por item") % {"amount": reais(share.value)}

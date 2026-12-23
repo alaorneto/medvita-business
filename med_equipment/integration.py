@@ -90,6 +90,71 @@ def setup_done(*, actor: Any) -> bool:
     return EquipmentService().is_set_up(actor=actor)
 
 
+# ------------------------------------------------------------------------------------ menu and home (#232)
+
+
+def _book_use(actor: Any) -> str:
+    """What the book is to the person, once per request: ``writes``, ``reads``, ``sets_up`` or empty."""
+    from skeleton.service_api import NotFound, request_memo
+    from skeleton.service_api.access import AccessService
+
+    from .service_api import EquipmentService
+
+    def load() -> str:
+        try:
+            return "writes" if EquipmentService().book(actor=actor).writable else "reads"
+        except NotFound:
+            return "sets_up" if "access.manage" in AccessService().capabilities(actor=actor) else ""
+
+    return request_memo("med_equipment.book_use", actor.pk, load)
+
+
+def menu_visible(*, actor: Any) -> bool:
+    return bool(_book_use(actor))
+
+
+def registers(*, actor: Any, organization_id: Any = None) -> bool:
+    return _book_use(actor) == "writes"
+
+
+def home_rows(*, request: Any, actor: Any, organization_id: Any) -> dict[str, Any] | None:
+    """ "Precisa de você": how many are stopped and how many have the maintenance overdue; never a name."""
+    from django.urls import reverse
+    from django.utils.translation import ngettext
+
+    from .service_api import EquipmentService
+
+    board = EquipmentService().board(actor=actor)
+    address = reverse("med_equipment:home", args=(organization_id,))
+    rows = []
+    for count, state, title in (
+        (
+            board.stopped,
+            "stopped",
+            ngettext("%(count)d equipamento parado", "%(count)d equipamentos parados", board.stopped),
+        ),
+        (
+            board.overdue,
+            "overdue",
+            ngettext(
+                "%(count)d equipamento com manutenção vencida",
+                "%(count)d equipamentos com manutenção vencida",
+                board.overdue,
+            ),
+        ),
+    ):
+        if count:
+            rows.append(
+                {
+                    "title": title % {"count": count},
+                    "icon": "tables",
+                    "tone": "warning",
+                    "action": {"label": gettext("Ver equipamentos"), "url": f"{address}?state={state}"},
+                }
+            )
+    return {"rows": rows} if rows else None
+
+
 def due_widget(*, request: Any, actor: Any) -> dict[str, Any]:
     """The dashboard box (#153): the plans overdue or due soon of the book the actor reads."""
     from .service_api import EquipmentService
@@ -116,6 +181,8 @@ def register_all() -> None:
     from skeleton.jobs.registry import JobType, register_job_type
     from skeleton.sequences.registry import SequenceSpec, register_sequence
     from skeleton.system.dashboard_widgets import DashboardWidget, register_dashboard_widget
+    from skeleton.system.navigation_visibility import register_navigation_visibility
+    from skeleton.system.slots import SlotContribution, contribute
     from skeleton.web.vocabulary import register_status
 
     from . import jobs
@@ -184,7 +251,29 @@ def register_all() -> None:
             "failed": (gettext_lazy("Reprovado"), "danger"),
         },
     )
-    register_setup_step(SetupStep("med_equipment.book", gettext("Equipamentos"), "med_equipment:setup", setup_done, 60))
+    register_setup_step(
+        SetupStep(
+            "med_equipment.book",
+            gettext("Equipamentos"),
+            "med_equipment:setup",
+            setup_done,
+            60,
+            description=gettext_lazy("A ficha de cada aparelho, com manutenção, calibração e ordens de serviço."),
+        )
+    )
+    register_navigation_visibility("med_equipment", menu_visible)
+    contribute(
+        SlotContribution(
+            slot="med_patients.home_pending",
+            name="med_equipment.home_equipment",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Equipamentos"),
+            order=500,
+            visible=registers,
+            context=home_rows,
+            template="skeleton/web/components/action-list.html",
+        )
+    )
     register_dashboard_widget(
         DashboardWidget(
             name="med_equipment.due_plans",

@@ -43,11 +43,19 @@ class Ready:
     def side(self) -> Any:
         return self.clinic.a
 
-    def invite(self, patient: Any, recipient: str = "patient", *, key: str = "invite", user: Any = None) -> Any:
+    def invite(
+        self,
+        patient: Any,
+        recipient: str = "patient",
+        *,
+        key: str = "invite",
+        user: Any = None,
+        scopes: tuple[str, ...] = (),
+    ) -> Any:
         mail.outbox.clear()
         with self.clinic.as_user(user or self.side.reception) as actor:
             return PortalService().invite(
-                actor=actor, patient_id=patient.sysid, recipient=recipient, idempotency_key=key
+                actor=actor, patient_id=patient.sysid, recipient=recipient, idempotency_key=key, scopes=scopes
             )
 
     def links(self, patient: Any, user: Any = None, organization: Any = None) -> tuple[Any, ...]:

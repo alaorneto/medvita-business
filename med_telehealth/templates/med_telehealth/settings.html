@@ -1,7 +1,7 @@
-{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Teleconsulta" %} · {{ site_name }}{% endblock %}
-{% block content %}
-<div class="page-header"><div class="min-w-0"><h1>{% translate "Teleconsulta" %}</h1><p class="page-description">{% translate "O link da sala vai ao paciente três horas antes da teleconsulta, pelo canal preferido dele." %}</p></div></div>
-<section class="card max-w-3xl mb-6" aria-labelledby="link-heading"><h2 id="link-heading">{% translate "Link da sala" %}</h2>
+{% extends "med_telehealth/settings_page.html" %}{% load i18n %}{% block title %}{% translate "Teleconsultas" %} · {% translate "Configuração" %} · {{ site_name }}{% endblock %}
+{% block heading %}{% translate "Teleconsultas" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "O link da sala vai ao paciente três horas antes, pelo canal preferido." %}</p>{% endblock %}
+{% block body %}<section class="card max-w-3xl mb-6" aria-labelledby="link-heading"><h2 id="link-heading" class="card-heading">{% translate "Link da sala" %}</h2>
 <p>{% if telehealth.send_link %}{% translate "O link é enviado automaticamente." %}{% else %}{% translate "O link não é enviado: a clínica o entrega pela página da sala." %}{% endif %}</p>
-{% if telehealth.writable %}<form method="post">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ telehealth.revision }}"><input type="hidden" name="enabled" value="{% if telehealth.send_link %}0{% else %}1{% endif %}"><div class="form-actions"><button type="submit" class="btn btn-secondary">{% if telehealth.send_link %}{% translate "Parar de enviar o link" %}{% else %}{% translate "Enviar o link automaticamente" %}{% endif %}</button></div></form>{% endif %}</section>
+{% if telehealth.writable %}<form method="post">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ telehealth.revision }}"><input type="hidden" name="enabled" value="{% if telehealth.send_link %}0{% else %}1{% endif %}"><div class="form-actions"><button type="submit" class="btn {% if telehealth.send_link %}btn-secondary{% else %}btn-primary{% endif %}">{% if telehealth.send_link %}{% translate "Parar de enviar o link" %}{% else %}{% translate "Enviar o link automaticamente" %}{% endif %}</button></div></form>{% endif %}</section>
 {% endblock %}

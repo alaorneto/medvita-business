@@ -4,7 +4,7 @@ A receita estruturada do prontuário. O médico monta a receita com os medicamen
 
 ## Contract
 
-**Dependências.** Pacientes (o assistente de configuração e o cabeçalho do paciente) e Prontuário (o prontuário, os medicamentos em uso, as alergias e o documento clínico), pelo `service_api`. A Assinatura digital não é dependência declarada: ela assina o documento emitido pelo painel dela na página do documento (#97). Sem ela ativa, a receita emitida é selada pelo Prontuário e impressa para a assinatura à mão.
+**Dependências.** Pacientes (o assistente de configuração e o cabeçalho do paciente) e Prontuário (o prontuário, os medicamentos em uso, as alergias e o documento clínico) e Agenda médica (o telefone e o endereço da clínica nas páginas do paciente), pelo `service_api`. A Assinatura digital não é dependência declarada: ela assina o documento emitido pelo painel dela na página do documento (#97). Sem ela ativa, a receita emitida é selada pelo Prontuário e impressa para a assinatura à mão.
 
 **Tabelas.**
 
@@ -13,7 +13,7 @@ A receita estruturada do prontuário. O médico monta a receita com os medicamen
 - `PrescriptionFavorite`: um favorito (um item) ou protocolo (vários) de um médico (#134), derivado do receituário. Guarda o dono, o nome e os itens, no formato dos da receita. Não guarda paciente, prontuário nem receita. Arquivado, sai da lista e fica na tabela.
 - `RenewalRequest` (#131): o pedido de renovação de uma receita emitida, feito no portal do paciente, derivado do receituário. Guarda a receita de origem, o paciente, o autor dela, a conta e o acesso do portal de quem pediu (o paciente ou o representante legal), a mensagem (até 300 caracteres, dado de saúde em `sensitive_fields`), a situação (`pending`, `approved` ou `refused`), quem decidiu e quando, o motivo da recusa e a receita nova da aprovação. Um pedido pendente por receita.
 - `PrescriptionPad`: contêiner, um por organização, criado pelo assistente. Quem o altera prescreve; quem o lê vê as receitas dos prontuários que lê.
-- `Prescription`: uma receita de um prontuário, derivada do receituário. Guarda o prontuário, o paciente, o autor, a situação (`draft` ou `issued`), o tipo (`common` ou `special`), a justificativa do art. 60 da Portaria 344 (dado de saúde, em `sensitive_fields`), os itens (`items`, dado de saúde em `sensitive_fields`) e o documento clínico que a leva. Emitida, guarda também o `sysid` do link do paciente (#104), a validade dele e a data e o canal do envio; nunca o link nem o endereço de e-mail.
+- `Prescription`: uma receita de um prontuário, derivada do receituário. Guarda o prontuário, o paciente, o autor, o atendimento em que nasceu (`encounter_id`, imutável, vazio na receita feita direto no prontuário, #230), a situação (`draft` ou `issued`), o tipo (`common` ou `special`), a justificativa do art. 60 da Portaria 344 (dado de saúde, em `sensitive_fields`), os itens (`items`, dado de saúde em `sensitive_fields`) e o documento clínico que a leva. Emitida, guarda também o `sysid` do link do paciente (#104), a validade dele e a data e o canal do envio; nunca o link nem o endereço de e-mail.
 
 **Acesso.** O receituário decide quem prescreve; o prontuário decide em qual paciente. O serviço pergunta ao `RecordsService` a cada chamada:
 
@@ -25,11 +25,16 @@ A receita estruturada do prontuário. O médico monta a receita com os medicamen
 
 **Receita.**
 
-1. O botão **Nova receita** do painel "Prescrição", na aba Prontuário, cria o rascunho do prontuário.
-2. Na página da receita, cada item tem medicamento (obrigatório), apresentação, quantidade, via e posologia (obrigatória). O item vem de três lugares: digitado; dos **medicamentos em uso** do prontuário, com nome, dose, via e frequência; ou do **catálogo**, buscado por produto ou princípio ativo. Até 20 itens. Todo botão grava o que foi digitado.
-3. **Revisar e emitir** cria o rascunho do documento clínico `med_prescription.prescription` no prontuário. O texto traz o paciente e os itens agrupados por via ("Uso oral"), numerados, com a posologia. A página mostra esse texto e as alergias ativas que ele cita, pela comparação do Prontuário.
-4. **Emitir a receita** emite o documento pelo Prontuário, com a confirmação de cada alergia citada. Ele fica selado, com o profissional e o conselho do autor, e publica o `med_records.document_issued`. A receita passa a `issued` e não muda mais: a correção é substituir o documento no Prontuário.
-5. Na página do documento, o autor gera o PDF e assina com ICP-Brasil, pelo painel da Assinatura digital.
+1. **Nova receita** fica no cabeçalho da aba Prontuário do paciente e, com o atendimento aberto, no quadro "Receita" ao lado do rascunho. A página abre em branco e nada é gravado até o primeiro "Salvar", "Acrescentar", "Incluir" ou "Revisar" (#230): quem abre e volta não deixa rascunho.
+2. Na página da receita, cada item tem medicamento (obrigatório), apresentação, quantidade, via e posologia (obrigatória). O item vem de três lugares: digitado; dos **medicamentos em uso** do prontuário, com nome, dose, via e frequência; ou do **catálogo**, buscado por produto ou princípio ativo. Até 20 itens. Todo botão grava o que foi digitado: **Acrescentar medicamento** abre mais um sem salvar antes, e **Retirar** tira só o dele. A justificativa do art. 60 aparece só na receita de controle especial.
+3. **Revisar e emitir** cria o rascunho do documento clínico `med_prescription.prescription` no prontuário. O texto traz o paciente e os itens agrupados por via ("Uso oral"), numerados, com a posologia. A página mostra esse texto e as alergias ativas que ele cita, pela comparação do Prontuário. Só há o que marcar quando há aviso: uma alergia citada ou um limite de adendo.
+4. **Emitir a receita** emite o documento pelo Prontuário, com a confirmação de cada alergia citada. Ele fica selado, com o profissional e o conselho do autor, e publica o `med_records.document_issued`. A receita passa a `issued` e não muda mais: a correção é substituir o documento (item 7). O PDF é pedido na hora.
+5. Feita dentro do atendimento, a emissão volta a ele, onde estão Imprimir e Enviar; fora dele, leva à página do documento, com imprimir, assinar e enviar.
+6. Na página do documento, o autor assina com ICP-Brasil, pelo painel da Assinatura digital.
+7. **Substituir documento**, na página do documento, abre "Substituir a receita" (#230). O botão começa um rascunho com os mesmos medicamentos, que passa por revisão e emissão com os mesmos avisos e regras. A receita antiga vale até a nova ser emitida; depois consta como substituída, o link dela deixa de funcionar e ela não é mais enviada. Substitui quem a emitiu ou quem gere o acesso do arquivo, e prescreve. Cada pessoa tem um só rascunho de substituição por documento, e só a primeira substituta emitida vale.
+8. O documento "Receita" só é escrito nestas páginas: ele não aparece em "Novo documento", "Outro documento" nem nos modelos de texto, e as páginas comuns do Prontuário trazem para cá (alaorneto/medvita-core#477). Um rascunho escrito antes no editor comum, sem receita, abre só para leitura, com "Nova receita" como caminho: ele nunca é emitido.
+
+**Rascunhos (#230).** A receita em rascunho do autor aparece em Prontuário › Meus rascunhos, com o paciente e quantos medicamentos, nunca quais. Um rascunho sem medicamento não aparece. Na conferência antes de assinar o atendimento, um aviso diz que a receita dele ainda está em rascunho: a assinatura do atendimento não a emite.
 
 Receita sem item é recusada na revisão e na emissão.
 
@@ -63,16 +68,16 @@ O emitente, o conselho e a data vêm do documento do Prontuário (art. 55, a, d)
 **Favoritos e protocolos (#134).** Na página da receita em edição:
 
 - **Salvar:** "Salvar como favorito" grava os itens da receita com um nome. Um item é um favorito; vários, um protocolo.
-- **Aplicar:** "Aplicar" soma os itens do favorito depois dos da receita. Um item igual, campo a campo, a um que já está nela não se repete, e a soma vale até 20 itens. O médico confere a quantidade e a posologia antes de emitir.
+- **Aplicar:** "Aplicar", ao lado da receita, soma os itens do favorito depois dos da receita. Um item igual, campo a campo, a um que já está nela não se repete, e a soma vale até 20 itens. O médico confere a quantidade e a posologia antes de emitir.
 - **Posse:** o favorito é só de quem o salvou. Outro médico não o vê, não o aplica nem o arquiva; quem não prescreve não tem favoritos.
-- **Arquivar:** em "Meus favoritos". O favorito arquivado sai da lista e fica guardado, sem exclusão física.
+- **Arquivar:** em Prontuário › Modelos › Receitas favoritas (#230). O favorito arquivado sai da lista e fica guardado, sem exclusão física.
 - **Limite:** até 100 favoritos ativos por médico.
 - **Conteúdo:** o favorito guarda só o que foi prescrito, sem dado do paciente. As regras da receita (listas de controle, alergias, duplicidade) valem na receita em que ele é aplicado.
 
-**Envio ao paciente e conferência pela farmácia (#104).** O painel "Envio ao paciente" (encaixe `med_records.document_panels`) aparece no documento de uma receita emitida. Quem prescreve no receituário usa "Enviar ao paciente":
+**Envio ao paciente e conferência pela farmácia (#104).** O painel "Entregar ao paciente" (encaixe `med_records.document_panels`) aparece no documento de uma receita emitida. Quem prescreve no receituário usa "Enviar ao paciente":
 
 - **O PDF.** A app escolhe o PDF mais novo assinado com ICP-Brasil, o que o núcleo derivou do original (`derived_from`); sem ele, o PDF mais novo do documento. Sem PDF disponível, ela pede o PDF ao Prontuário e recusa o envio até o núcleo gerá-lo (`pdf_pending`). A página avisa quando o link entrega o PDF ainda sem assinatura.
-- **O link.** É um link público do núcleo (escopo `download`), com validade de 30 dias, a validade da receita de controle especial. O núcleo guarda só o digest do token e, a cada abertura, entrega o PDF conferido com o selo. A app confere também que a receita segue emitida e que o link é o último dela: link vencido, revogado ou substituído cai numa página neutra, sem paciente nem medicamento. Um link novo revoga o anterior; "Revogar o link" o desfaz na hora. O endereço é `/l/<organização>/<token>/`, sem dado pessoal.
+- **O link.** É um link público do núcleo (escopo `download`), com validade de 30 dias, a validade da receita de controle especial. O núcleo guarda só o digest do token e, a cada abertura, entrega o PDF conferido com o selo. A app confere também que a receita segue emitida e que o link é o último dela: link vencido, revogado ou substituído cai numa página neutra, sem paciente nem medicamento; quando é a app que recusa, ela traz no pé o contato da clínica (#227). Um link novo revoga o anterior; "Revogar o link" o desfaz na hora. O endereço é `/l/<organização>/<token>/`, sem dado pessoal.
 - **O envio (#183).** Ele vai pelo `PatientService.send_notice` do Medvita Core, com a finalidade `med_patients.contact`. O Medvita Core confere o contato, o consentimento e o responsável legal, e entrega pelo canal preferido do paciente: o e-mail pelo `MailService` do núcleo, com o assunto "Aviso da clínica", e o WhatsApp pela Mensagens, quando ela está ativa (#184). A Prescrição não depende da Mensagens nem lê o telefone ou o e-mail: de `contact_for` ela usa só o primeiro nome, para a saudação. O aviso leva só o primeiro nome, o link e a validade, nunca medicamento ou diagnóstico. A chave `med_prescription:link:<sysid do link>` torna o pedido repetido inofensivo.
 - **Sem envio.** Sem consentimento, sem quem entregue pelo canal (`no_sender`, como o telefone, ou o WhatsApp sem a Mensagens) ou com o envio recusado na hora (`send_failed`), nada sai. A página mostra o link uma vez, sem cache, para quem prescreve entregá-lo, e diz o motivo. O painel diz por qual canal o link foi.
 - **A farmácia** confere a assinatura pela página de verificação impressa no PDF assinado (#98) e pelo Validar do ITI. A dispensação não é registrada aqui.
@@ -92,17 +97,19 @@ A busca é sem acento nem caixa e aceita parte de palavra. A página mostra a ve
 
 - `register_document_kind("med_prescription.prescription")`: o tipo do documento clínico da receita;
 - o painel "Prescrição" no encaixe `med_records.chart_overview`;
-- o painel "Envio ao paciente" no encaixe `med_records.document_panels` (#104);
+- o painel "Entregar ao paciente" no encaixe `med_records.document_panels` (#104);
+- os encaixes do Prontuário para trabalhar sem sair do atendimento (#230): `med_records.chart_actions` (Nova receita), `med_records.encounter_draft_panels` (Receita), `med_records.sign_review` (receita em rascunho), `med_records.drafts` (Meus rascunhos), `med_records.work_tabs` (Renovações de receita) e `med_records.template_tabs` (Receitas favoritas);
+- a linha dos pedidos de renovação em `med_patients.home_to_finish`, no Início, só com a quantidade;
 - o link público `med_prescription.download`, atendido por `sharing.download` (#104);
 - o passo "Prescrição" do assistente de configuração (`med_prescription.pad`, ordem 75);
 - os estados `med_prescription.prescription` (rascunho, emitida) para o `status_badge`.
 
 **Renovação pelo portal (#131).**
 
-1. No portal do paciente, o painel "Renovação de receita" da página inicial e a página `/portal/<org>/apps/med_prescription/renovar/` listam as receitas comuns emitidas no último ano para os pacientes da pessoa (no máximo 20), com os medicamentos e a resposta do último pedido. A receita de controle especial nunca aparece.
+1. No portal do paciente, o cartão "Renovar receita" da página inicial, só para quem tem o que renovar, leva à página `/portal/<org>/apps/med_prescription/renovar/`, que lista as receitas comuns emitidas no último ano para os pacientes da pessoa (no máximo 20), com os medicamentos e a resposta do último pedido. A receita de controle especial nunca aparece.
 2. A pessoa pede a renovação, com uma mensagem opcional ao médico. O pedido vai ao autor da receita, que recebe o aviso "Pedido de renovação de receita" na caixa de entrada, sem paciente nem medicamento. Pedir de novo com um pedido pendente não cria outro.
-3. Em **Atendimento › Renovações de receita**, o autor vê os pedidos pendentes das receitas que emitiu, com o paciente, os medicamentos e a mensagem.
-4. **Aprovar e abrir a receita** cria o rascunho no mesmo prontuário, com os itens da receita de origem. O médico confere, revisa e emite pelo fluxo normal. **Recusar** pede o motivo, que a pessoa lê no portal; depois dela, a pessoa pode pedir de novo.
+3. Em **Prontuário › Renovações de receita** (#230), o autor vê os pedidos pendentes das receitas que emitiu, com o paciente, os medicamentos, a mensagem e há quanto tempo o pedido espera.
+4. **Aprovar e abrir** cria o rascunho no mesmo prontuário, com os itens da receita de origem. O médico confere, revisa e emite pelo fluxo normal. **Recusar pedido**, no menu da linha, abre uma página que pede o motivo, o que a pessoa lê no portal; depois dela, a pessoa pode pedir de novo.
 5. Só o autor responde: outro médico, a recepção e quem não escreve no prontuário recebem `NotFound` ou `Forbidden`.
 
 **Dados pessoais e de saúde.** Os itens são dado de saúde: ficam no banco, só aparecem nas páginas de quem lê o prontuário e nunca vão para URL, log ou evento. A busca no catálogo vai por POST. Os URLs levam só `sysid`. A receita emitida é o documento do Prontuário, com a retenção do prontuário.

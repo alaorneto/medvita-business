@@ -191,54 +191,103 @@ def send_links() -> None:
 # --------------------------------------------------------------------------- the appointment's buttons
 
 
-def can_enter(*, actor: Any, appointment_id: UUID) -> bool:
-    """``visible`` of "Entrar na teleconsulta": the professional of the schedule, inside the room's window."""
+def _entry(actor: Any, appointment_id: UUID) -> str:
+    """ "enter" for the professional of the schedule inside the room's window, "room" for who reads it, or ""."""
+    from skeleton.service_api import Forbidden, NotFound
+    from skeleton.service_api.memo import request_memo
+
     from .service_api import TelehealthService
 
-    return TelehealthService().can_enter(actor=actor, appointment_id=appointment_id)
+    def read() -> str:
+        service = TelehealthService()
+        if service.can_enter(actor=actor, appointment_id=appointment_id):
+            return "enter"
+        try:
+            service.room(actor=actor, appointment_id=appointment_id)
+        except (NotFound, Forbidden):
+            return ""
+        return "room"
+
+    return str(request_memo("med_telehealth.entry", str(appointment_id), read))
+
+
+def can_enter(*, actor: Any, appointment_id: UUID) -> bool:
+    """``visible`` of "Entrar na teleconsulta": the professional of the schedule, inside the room's window."""
+    return _entry(actor, appointment_id) == "enter"
 
 
 def has_room(*, actor: Any, appointment_id: UUID) -> bool:
-    """``visible`` of "Sala da teleconsulta": who reads the room of the appointment."""
-    from skeleton.service_api import Forbidden, NotFound
+    """``visible`` of "Sala da teleconsulta": who reads the room, out of the time to enter it."""
+    return _entry(actor, appointment_id) == "room"
+
+
+def follows_rooms(*, actor: Any = None, **subject: Any) -> bool:
+    """``visible`` of the tab of the Agenda (#230): who reads the teleconsultations, and everyone before they are
+    set up, so that the page says what is missing instead of hiding it."""
+    from skeleton.service_api import NotFound
+    from skeleton.service_api.memo import request_memo
 
     from .service_api import TelehealthService
 
-    try:
-        TelehealthService().room(actor=actor, appointment_id=appointment_id)
-    except (NotFound, Forbidden):
-        return False
-    return True
+    def read() -> bool:
+        service = TelehealthService()
+        try:
+            service.telehealth(actor=actor)
+        except NotFound:
+            return not service.is_set_up(actor=actor)
+        return True
+
+    return bool(request_memo("med_telehealth.follows_rooms", "tab", read))
 
 
-def portal_panel(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
-    """Panel "Teleconsultas" of the portal's home (#133): the rooms the person enters, or will."""
+def portal_tasks(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
+    """The teleconsultations on the portal's home (#133, #227): "Entrar na sala" once it is open, or when it opens.
+
+    ``lead`` is what the home says on top of the appointment; a room not open yet has no action, so
+    it is only that sentence.
+    """
     from zoneinfo import ZoneInfo
 
-    from django.template.context_processors import csrf
+    from django.urls import reverse
 
     from applications.med_patients.service_api import clinic_timezone
 
     from .service_api import TelehealthService
 
-    rows = TelehealthService().portal_rooms(actor=actor)
-    if not rows:
+    rooms = TelehealthService().portal_rooms(actor=actor)
+    if not rooms:
         return None
     # The hours are the clinic's, whatever the person's zone.
     zone = ZoneInfo(clinic_timezone(actor=actor).name)
-    items = [
-        {
-            "appointment_id": row.appointment_id,
-            "day": row.starts_at.astimezone(zone).strftime("%d/%m/%Y"),
-            "hour": row.starts_at.astimezone(zone).strftime("%H:%M"),
-            "opens": row.opens_at.astimezone(zone).strftime("%H:%M"),
-            "professional_name": row.professional_name,
-            "can_enter": row.can_enter,
+    rows: list[dict[str, Any]] = []
+    for room in rooms:
+        starts, opens = room.starts_at.astimezone(zone), room.opens_at.astimezone(zone)
+        row: dict[str, Any] = {
+            "title": gettext("Teleconsulta de %(day)s, às %(hour)s")
+            % {"day": starts.strftime("%d/%m"), "hour": starts.strftime("%H:%M")},
+            "detail": room.professional_name,
+            "icon": "connected_devices",
+            "appointment_id": room.appointment_id,
+            "patient_id": room.patient_id,
         }
-        for row in rows
-    ]
-    # The core draws the panel without the request's values (alaorneto/skeleton#1498).
-    return {"rooms": items, "organization_id": organization_id, **csrf(request)}
+        if room.can_enter:
+            row["action"] = {
+                "label": gettext("Entrar na sala"),
+                "url": reverse("med_telehealth_portal:enter", args=(organization_id, room.appointment_id)),
+                "method": "post",
+            }
+            row["lead"] = {
+                "now": True,
+                "eyebrow": gettext("Sua consulta é agora"),
+                "detail": gettext("A chamada é no navegador, sem instalar nada."),
+            }
+        else:
+            row["lead"] = {
+                "detail": gettext("A sala abre às %(hour)s, 15 minutos antes, aqui no portal.")
+                % {"hour": opens.strftime("%H:%M")}
+            }
+        rows.append(row)
+    return {"rows": rows}
 
 
 def contributions() -> tuple[Any, ...]:
@@ -246,14 +295,24 @@ def contributions() -> tuple[Any, ...]:
 
     return (
         SlotContribution(
+            slot="med_scheduling.tabs",
+            name="med_telehealth.rooms_tab",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Teleconsultas"),
+            order=10,
+            visible=follows_rooms,
+            url_name="med_telehealth:home",
+        ),
+        # The room's page opens the video in another window and goes on to the encounter (#230).
+        SlotContribution(
             slot="med_scheduling.appointment_actions",
             name="med_telehealth.enter",
             owner_app=APP_LABEL,
             label=gettext_lazy("Entrar na teleconsulta"),
             order=10,
             visible=can_enter,
-            url_name="med_telehealth:enter",
-            method="post",
+            url_name="med_telehealth:room",
+            method="get",
         ),
         SlotContribution(
             slot="med_scheduling.appointment_actions",
@@ -266,13 +325,13 @@ def contributions() -> tuple[Any, ...]:
             method="get",
         ),
         SlotContribution(
-            slot="med_portal.home_panels",
+            slot="med_portal.home_tasks",
             name="med_telehealth.rooms",
             owner_app=APP_LABEL,
             label=gettext_lazy("Teleconsultas"),
-            order=5,
-            context=portal_panel,
-            template="med_telehealth/portal_panel.html",
+            order=10,
+            context=portal_tasks,
+            template="skeleton/web/components/action-list.html",
         ),
     )
 
@@ -357,5 +416,12 @@ def register_all() -> None:
     )
     register_document_note(f"{APP_LABEL}.issued_remotely", document_note)
     register_setup_step(
-        SetupStep("med_telehealth.rooms", gettext("Telemedicina"), "med_telehealth:setup", setup_done, 64)
+        SetupStep(
+            "med_telehealth.rooms",
+            gettext("Telemedicina"),
+            "med_telehealth:setup",
+            setup_done,
+            64,
+            description=gettext_lazy("Consulta por vídeo, com o termo do paciente e o registro no prontuário."),
+        )
     )

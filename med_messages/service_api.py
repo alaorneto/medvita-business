@@ -40,6 +40,7 @@ from . import services
 from .models import (
     Campaign,
     Conversation,
+    ConversationForward,
     ConversationMessage,
     Inbox,
     Message,
@@ -54,6 +55,8 @@ from .models import (
 APP_LABEL = "med_messages"
 CENTER_TABLE = "med_messages.messagecenter"
 HISTORY_LIMIT = 100
+# Rows of a list of the agenda asked at once: what Medvita Core's ``row_marks`` asks for.
+MAX_ROWS = 200
 _KEY = re.compile(r"^[A-Za-z0-9:._-]{1,200}$")
 
 __all__ = [
@@ -62,12 +65,15 @@ __all__ = [
     "kind_label",
     "CampaignInfo",
     "CenterInfo",
+    "ConversationForwardInfo",
     "ConversationInfo",
     "ConversationMessageInfo",
+    "ForwardTarget",
     "InboxInfo",
     "InboxService",
     "QuickReplyInfo",
     "MessageInfo",
+    "MessageState",
     "MessagesService",
     "ReminderRuleInfo",
     "SurveyReportRow",
@@ -88,6 +94,8 @@ class CenterInfo:
     revision: int
     whatsapp_phone_number_id: str = ""
     whatsapp_business_account_id: str = ""
+    # What the last check found of the token (#228): "" not looked yet, "stored" or "missing".
+    whatsapp_token_state: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +138,20 @@ class MessageInfo:
     answered_at: datetime | None = None
     delivered_at: datetime | None = None
     read_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MessageState:
+    """What happened to the message about one row of a list of the agenda (#228): no patient, contact or text.
+
+    ``row_id`` is the appointment or the waitlist entry; ``at`` is when the message went, None before.
+    """
+
+    row_id: UUID
+    status: str
+    reason: str = ""
+    answer: str = ""
+    at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,6 +251,18 @@ def message_info(row: Message) -> MessageInfo:
     )
 
 
+def _enqueue_check(actor: Any) -> None:
+    from skeleton.service_api.jobs import JobService
+
+    from .deliveries import CHECK_JOB
+
+    JobService().enqueue(
+        actor=actor,
+        job_type=CHECK_JOB,
+        idempotency_key=f"check-whatsapp:{uuid.uuid4().hex}",
+    )
+
+
 def center_info(center: MessageCenter, writable: bool) -> CenterInfo:
     return CenterInfo(
         center.pk,
@@ -237,6 +271,7 @@ def center_info(center: MessageCenter, writable: bool) -> CenterInfo:
         center.revision,
         center.whatsapp_phone_number_id,
         center.whatsapp_business_account_id,
+        center.whatsapp_token_state,
     )
 
 
@@ -563,10 +598,8 @@ class MessagesService(ServiceAPI):
         Erros: NotFound sem central legível (inclusive antes do ``setup``).
         Efeitos: nenhum.
         """
-        from skeleton.access.policies import authorized_queryset
-
         center = _center(actor)
-        writable = authorized_queryset(MessageCenter, user=actor, action="update").filter(pk=center.pk).exists()
+        writable = _queryset(MessageCenter, actor, "update").filter(pk=center.pk).exists()
         return center_info(center, writable)
 
     @service_method(read_only=True, since="0.1.0")
@@ -895,7 +928,8 @@ class MessagesService(ServiceAPI):
         Autorização: alteração na central.
         Erros: NotFound; Forbidden se só lê; InvalidInput para identificador que não é só dígitos;
         Conflict("stale_revision").
-        Efeitos: grava os identificadores (vazios desligam o WhatsApp). Nada é chamado na Meta.
+        Efeitos: grava os identificadores (vazios desligam o WhatsApp) e enfileira a conferência do
+        token. Nada é chamado na Meta.
         """
         center = _center(actor, write=True)
         values = {"phone_number_id": phone_number_id, "business_account_id": business_account_id}
@@ -909,7 +943,20 @@ class MessagesService(ServiceAPI):
         _revision(center, expected_revision)
         center.whatsapp_phone_number_id, center.whatsapp_business_account_id = phone_number_id, business_account_id
         center.save(update_fields={"whatsapp_phone_number_id", "whatsapp_business_account_id"})
+        _enqueue_check(actor)
         return center_info(center, True)
+
+    @service_method(read_only=False, since="0.6.0")
+    def check_whatsapp(self, *, actor: Any) -> None:
+        """Ask for the check of the clinic's WhatsApp: whether the token is stored (``CenterInfo.whatsapp_token_state``).
+
+        A page never reads a secret: the job does, and keeps only whether there is one.
+        Autorização: alteração na central.
+        Erros: NotFound; Forbidden se só lê.
+        Efeitos: enfileira a conferência. Nada é chamado na Meta.
+        """
+        _center(actor, write=True)
+        _enqueue_check(actor)
 
     @service_method(read_only=True, since="0.1.0")
     def templates(self, *, actor: Any) -> tuple[TemplateInfo, ...]:
@@ -1272,6 +1319,68 @@ class MessagesService(ServiceAPI):
         rows = authorized_queryset(Message, user=actor, action="read").filter(center=center, subject_id=appointment)
         return tuple(message_info(row) for row in rows.order_by("-created_at", "sysid")[:HISTORY_LIMIT])
 
+    @service_method(read_only=True, since="0.6.0")
+    def reminder_states(self, *, actor: Any, appointment_ids: tuple[UUID, ...]) -> tuple[MessageState, ...]:
+        """The reminder of each appointment, for the lists of the agenda: the last one that left the queue,
+        or the one still in it. Only of the time the appointment has now, never of one it was moved from.
+
+        Autorização: leitura da central e de cada consulta (``SchedulingService.appointments_by_id``); as
+        ilegíveis e as sem lembrete ficam de fora.
+        Erros: NotFound sem central legível; InvalidInput para mais de 200 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+
+        from . import reminders
+
+        center = _center(actor)
+        wanted = _row_ids(appointment_ids, "appointment_ids")
+        rows = _queryset(Message, actor).filter(center=center, kind=reminders.REMINDER, subject_id__in=wanted)
+        rows = list(rows.exclude(status=Message.Status.CANCELLED).order_by("send_at", "created_at", "sysid"))
+        having = tuple({row.subject_id: None for row in rows})
+        scheduling = SchedulingService()
+        starts = {
+            item.sysid: item.starts_at
+            for first in range(0, len(having), 50)
+            for item in scheduling.appointments_by_id(actor=actor, appointment_ids=having[first : first + 50])
+        }
+        found: dict[UUID, Message] = {}
+        for row in rows:
+            if row.subject_starts_at != starts.get(row.subject_id):
+                continue
+            if row.status != Message.Status.QUEUED or row.subject_id not in found:
+                found[row.subject_id] = row
+        return tuple(_message_state(pk, found[pk]) for pk in wanted if pk in found)
+
+    @service_method(read_only=True, since="0.6.0")
+    def offer_states(self, *, actor: Any, entry_ids: tuple[UUID, ...]) -> tuple[MessageState, ...]:
+        """The last offer of a freed time made to each waitlist entry, while that time is still ahead.
+
+        Autorização: leitura da central e do cadastro de cada paciente (``PatientService.summaries``); os
+        ilegíveis e os sem oferta ficam de fora.
+        Erros: NotFound sem central legível; InvalidInput para mais de 200 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from django.utils import timezone
+
+        from applications.med_patients.service_api import PatientService
+
+        from . import reminders
+
+        center = _center(actor)
+        wanted = _row_ids(entry_ids, "entry_ids")
+        rows = _queryset(Message, actor).filter(
+            center=center,
+            kind=reminders.WAITLIST_OFFER,
+            waitlist_entry_id__in=wanted,
+            subject_starts_at__gt=timezone.now(),
+        )
+        rows = rows.exclude(status=Message.Status.CANCELLED).order_by("created_at", "sysid")
+        found = {row.waitlist_entry_id: row for row in rows}
+        patients = tuple({row.patient_id: None for row in found.values()})
+        readable = {item.sysid for item in PatientService().summaries(actor=actor, patient_ids=patients)}
+        return tuple(_message_state(pk, found[pk]) for pk in wanted if pk in found and found[pk].patient_id in readable)
+
     # ---------------------------------------------------------------- campaigns (#129)
 
     @service_method(read_only=True, since="0.1.0")
@@ -1424,7 +1533,9 @@ class ConversationInfo:
     """A conversation as the inbox lists it: the number, the name WhatsApp gave, the patient if known.
 
     ``window_open`` says whether a free answer may go (the patient wrote in the last 24 hours);
-    ``handed_off`` that the assistant passed it to the reception (#127).
+    ``handed_off`` that the assistant passed it to the reception (#127). ``waiting_since`` is when the
+    patient began to wait for an answer (#228), ``None`` when nobody waits. The lists fill ``last``,
+    the last message of the conversation.
     """
 
     sysid: UUID
@@ -1439,6 +1550,40 @@ class ConversationInfo:
     window_open: bool
     handed_off: bool
     revision: int
+    waiting_since: datetime | None = None
+    last: ConversationMessageInfo | None = None
+    # Of ``conversation`` only: whether the inbox has the approved template that resumes it (``reopen``).
+    can_reopen: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationForwardInfo:
+    """A conversation handed to a professional (#228): by whom, when, the note and how it ended.
+
+    ``live`` while the professional still answers it; ``returned`` when it went back to the
+    reception, with ``return_note``. The patient sees none of it.
+    """
+
+    sysid: UUID
+    to_user_id: Any
+    by_user_id: Any
+    note: str
+    forwarded_at: datetime
+    ended_at: datetime | None
+    live: bool
+    returned: bool
+    return_note: str
+
+
+@dataclass(frozen=True, slots=True)
+class ForwardTarget:
+    """A professional a conversation may go to (#228), with the latest appointment the actor reads of the
+    patient with them: attended (``attended_at``) and to come (``next_at``)."""
+
+    user_id: Any
+    name: str
+    attended_at: datetime | None = None
+    next_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1476,6 +1621,16 @@ class QuickReplyInfo:
     revision: int
 
 
+def _row_ids(values: Any, field: str) -> tuple[UUID, ...]:
+    if not isinstance(values, tuple) or len(values) > MAX_ROWS:
+        raise InvalidInput({field: [gettext("Informe até 200 linhas.")]})
+    return tuple(dict.fromkeys(as_uuid(item, field=field) for item in values))
+
+
+def _message_state(row_id: UUID, row: Message) -> MessageState:
+    return MessageState(row_id=row_id, status=row.status, reason=row.reason, answer=row.answer, at=row.sent_at)
+
+
 def _queryset(model: type, actor: Any, action: str = "read") -> Any:
     from django.core.exceptions import PermissionDenied
 
@@ -1510,7 +1665,9 @@ def inbox_info(actor: Any, row: Inbox) -> InboxInfo:
     )
 
 
-def conversation_info(row: Conversation) -> ConversationInfo:
+def conversation_info(
+    row: Conversation, last: ConversationMessageInfo | None = None, *, can_reopen: bool = False
+) -> ConversationInfo:
     from . import inbox
 
     return ConversationInfo(
@@ -1526,6 +1683,38 @@ def conversation_info(row: Conversation) -> ConversationInfo:
         inbox.window_open(row),
         row.assistant_step == "handoff",
         row.revision,
+        row.waiting_since,
+        last,
+        can_reopen,
+    )
+
+
+def _listed(rows: Any) -> tuple[ConversationInfo, ...]:
+    """The conversations of a list, who waits longest first, each with its last message (one query)."""
+    from django.db.models import F
+
+    ordered = rows.order_by(F("waiting_since").asc(nulls_last=True), "-last_message_at", "sysid")
+    found = list(ordered[:CONVERSATION_LIMIT])
+    last = {
+        row.conversation_id: conversation_message_info(row)
+        for row in ConversationMessage.objects.filter(conversation_id__in=[row.pk for row in found])
+        .order_by("conversation_id", "-created_at", "-sysid")
+        .distinct("conversation_id")
+    }
+    return tuple(conversation_info(row, last.get(row.pk)) for row in found)
+
+
+def forward_info(row: ConversationForward) -> ConversationForwardInfo:
+    return ConversationForwardInfo(
+        row.pk,
+        row.owner_id,
+        row.forwarded_by_id,
+        row.note,
+        row.forwarded_at,
+        row.ended_at,
+        row.ended_at is None,
+        row.returned,
+        row.return_note,
     )
 
 
@@ -1553,13 +1742,72 @@ def quick_reply_info(row: QuickReply) -> QuickReplyInfo:
     return QuickReplyInfo(row.pk, row.title, row.text, row.is_active, row.revision)
 
 
+def _own_forwards(actor: Any, action: str = "read") -> Any:
+    """The forwards the actor received; who only administers the organization answers nobody's."""
+    return _queryset(ConversationForward, actor, action).filter(owner_id=actor.pk)
+
+
 def _conversation(actor: Any, conversation_id: object, *, write: bool = False, lock: bool = False) -> Conversation:
-    inbox = _inbox(actor, write=write)
-    rows = Conversation.objects.filter(inbox=inbox, pk=as_uuid(conversation_id, field="conversation_id"))
-    found = (rows.select_for_update() if lock else rows).first()
+    """A conversation the actor may answer: by the inbox, or by a live forward to them (#228).
+
+    The forward is read again once the conversation is locked: it may have gone to someone else while
+    this request waited.
+    """
+    pk = as_uuid(conversation_id, field="conversation_id")
+    rows = Conversation.objects.select_for_update(of=("self",)) if lock else Conversation.objects.all()
+    inbox = _queryset(Inbox, actor, "update" if write else "read").first()
+    if inbox is not None:
+        found = rows.filter(inbox=inbox, pk=pk).first()
+        if found is None:
+            raise NotFound()
+        return found
+    live = _own_forwards(actor, "update" if write else "read").filter(conversation_id=pk, ended_at__isnull=True)
+    found = rows.filter(pk=pk).first() if live.exists() else None
+    if found is None or not live.exists():
+        if write and _queryset(Inbox, actor).exists():
+            raise Forbidden()
+        raise NotFound()
+    return found
+
+
+def _replies_inbox(actor: Any) -> Inbox:
+    """The inbox whose ready answers the actor reads: its readers, and who has received a conversation (#228)."""
+    found = _queryset(Inbox, actor).first()
+    if found is None:
+        own = _own_forwards(actor).select_related("conversation__inbox").first()
+        found = own.conversation.inbox if own is not None else None
     if found is None:
         raise NotFound()
     return found
+
+
+def _live_forward(conversation: Conversation) -> ConversationForward | None:
+    return (
+        ConversationForward.objects.select_for_update(of=("self",))
+        .filter(conversation=conversation, ended_at__isnull=True)
+        .first()
+    )
+
+
+def _forwarded_to(conversation: Conversation) -> Any:
+    """Who has the conversation by a forward now, or ``None``."""
+    rows = ConversationForward.objects.filter(conversation=conversation, ended_at__isnull=True)
+    return rows.values_list("owner_id", flat=True).first()
+
+
+def _end_forward(conversation: Conversation, *, unless: Any = None) -> None:
+    """The live forward ends: its recipient reads the conversation no more; not when it is ``unless``'s."""
+    from . import inbox
+
+    row = _live_forward(conversation)
+    if row is not None and (unless is None or row.owner_id != unless):
+        inbox.end_forward(row)
+
+
+def _note(value: object) -> str:
+    if not isinstance(value, str) or len(value.strip()) > 500:
+        raise InvalidInput({"note": [gettext("Escreva um recado de até 500 caracteres.")]})
+    return value.strip()
 
 
 def _answer_text(value: object, limit: int = 4096) -> str:
@@ -1573,7 +1821,8 @@ class InboxService(ServiceAPI):
 
     The inbox is a container of its own: the reception and the administration of the clinic answer
     it (``update``); nobody else reads it. A conversation, its messages and the ready answers
-    derive from it.
+    derive from it. A conversation may be forwarded to a professional (#228), who then reads and
+    answers that one, and no other, until it goes back or to someone else.
     """
 
     app_label = APP_LABEL
@@ -1670,10 +1919,13 @@ class InboxService(ServiceAPI):
     # ---------------------------------------------------------------- conversations (#125)
 
     @service_method(read_only=True, since="0.4.0")
-    def conversations(self, *, actor: Any, status: str = "open", mine: bool = False) -> tuple[ConversationInfo, ...]:
-        """The conversations of the inbox, the latest first (at most 100): open, resolved, or ``all``.
+    def conversations(
+        self, *, actor: Any, status: str = "open", mine: bool = False, unassigned: bool = False
+    ) -> tuple[ConversationInfo, ...]:
+        """The conversations of the inbox (at most 100): open, resolved, or ``all``.
 
-        ``mine`` keeps only the ones the actor took.
+        Who waits longest comes first, then the latest. ``mine`` keeps only the ones the actor took;
+        ``unassigned`` (0.6.0) only the ones nobody did.
         Autorização: leitura da caixa.
         Erros: NotFound; InvalidInput para situação desconhecida.
         Efeitos: nenhum.
@@ -1685,23 +1937,198 @@ class InboxService(ServiceAPI):
             rows = rows.filter(status=status)
         if mine:
             rows = rows.filter(assignee_id=actor.pk)
-        return tuple(conversation_info(row) for row in rows.order_by("-last_message_at", "sysid")[:CONVERSATION_LIMIT])
+        if unassigned:
+            rows = rows.filter(assignee_id__isnull=True)
+        return _listed(rows)
+
+    @service_method(read_only=True, since="0.6.0")
+    def waiting_count(self, *, actor: Any) -> int:
+        """How many patients wait for an answer: in the inbox for who reads it, else among those forwarded to the actor.
+
+        Autorização: leitura da caixa, ou encaminhamento ao ator; zero para os demais.
+        Erros: nenhum.
+        Efeitos: nenhum.
+        """
+        rows = Conversation.objects.filter(status=Conversation.Status.OPEN, waiting_since__isnull=False)
+        box = _queryset(Inbox, actor).first()
+        if box is not None:
+            return rows.filter(inbox=box).count()
+        live = _own_forwards(actor).filter(ended_at__isnull=True)
+        return rows.filter(pk__in=live.values("conversation_id")).count()
+
+    # ---------------------------------------------------------------- forwarding (#228)
+
+    @service_method(read_only=True, since="0.6.0")
+    def can_receive(self, *, actor: Any) -> bool:
+        """Whether a conversation may be forwarded to the actor: their profile answers the ones they receive.
+
+        Autorização: vínculo ativo do ator.
+        Erros: nenhum.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import has_table_permission
+
+        return has_table_permission(ConversationForward, user=actor, action="update")
+
+    @service_method(read_only=True, since="0.6.0")
+    def forwarded(self, *, actor: Any, status: str = "waiting") -> tuple[ConversationInfo, ...]:
+        """The conversations forwarded to the actor: ``waiting`` for an answer, ``answered``, ``resolved`` or ``all``.
+
+        Who waits longest comes first. One that went back to the reception or to someone else is not here.
+        Autorização: os encaminhamentos do próprio ator; vazio para quem não recebeu nenhum.
+        Erros: InvalidInput para situação desconhecida.
+        Efeitos: nenhum.
+        """
+        if status not in ("waiting", "answered", "resolved", "all"):
+            raise InvalidInput({"status": [gettext("Escolha esperando, respondidas, resolvidas ou todas.")]})
+        live = _own_forwards(actor).filter(ended_at__isnull=True)
+        rows = Conversation.objects.filter(pk__in=live.values("conversation_id")).exclude(phone="")
+        if status == "resolved":
+            rows = rows.filter(status=Conversation.Status.RESOLVED)
+        elif status != "all":
+            rows = rows.filter(status=Conversation.Status.OPEN, waiting_since__isnull=status == "answered")
+        return _listed(rows)
+
+    @service_method(read_only=True, since="0.6.0")
+    def forwards(self, *, actor: Any, conversation_id: UUID) -> tuple[ConversationForwardInfo, ...]:
+        """To whom a conversation was forwarded, oldest first (the last 20), with the notes.
+
+        Autorização: leitura da conversa (pela caixa ou por encaminhamento ao ator).
+        Erros: NotFound.
+        Efeitos: nenhum.
+        """
+        conversation = _conversation(actor, conversation_id)
+        rows = ConversationForward.objects.filter(conversation=conversation).order_by("-forwarded_at", "-sysid")[:20]
+        return tuple(forward_info(row) for row in reversed(list(rows)))
+
+    @service_method(read_only=True, since="0.6.0")
+    def forward_targets(self, *, actor: Any, conversation_id: UUID) -> tuple[ForwardTarget, ...]:
+        """The professionals a conversation may go to: those who attended the patient first, then by name.
+
+        The appointments are those of the schedules the actor reads, of the last and the next 90 days.
+        Autorização: alteração na conversa (pela caixa ou por encaminhamento ao ator).
+        Erros: NotFound; Forbidden.
+        Efeitos: nenhum.
+        """
+        from django.utils import timezone
+
+        from applications.med_scheduling.service_api import SchedulingService
+
+        conversation = _conversation(actor, conversation_id, write=True)
+        now = timezone.now()
+        attended: dict[Any, datetime] = {}
+        coming: dict[Any, datetime] = {}
+        try:
+            people = SchedulingService().professionals(actor=actor)
+            if conversation.patient_id is not None:
+                found = SchedulingService().appointments(
+                    actor=actor,
+                    patient_id=conversation.patient_id,
+                    start=now - timedelta(days=90),
+                    end=now + timedelta(days=90),
+                    page_size=100,
+                )
+                for item in found.items:
+                    if item.status in ("completed", "in_progress"):
+                        attended[item.professional_id] = item.starts_at
+                    elif item.status in ("scheduled", "confirmed", "arrived") and item.starts_at >= now:
+                        coming.setdefault(item.professional_id, item.starts_at)
+        except (NotFound, Forbidden):
+            return ()
+        live = _forwarded_to(conversation)
+        targets = [
+            ForwardTarget(row.user_id, row.display_name, attended.get(row.sysid), coming.get(row.sysid))
+            for row in people
+            if row.is_active and row.user_id is not None and row.user_id not in (actor.pk, live)
+        ]
+        order = {True: 0, False: 1}
+        targets.sort(key=lambda row: (order[row.attended_at is not None], order[row.next_at is not None], row.name))
+        return tuple(targets)
+
+    @service_method(read_only=False, since="0.6.0")
+    def forward(
+        self, *, actor: Any, conversation_id: UUID, to_user_id: Any, expected_revision: int, note: str = ""
+    ) -> ConversationInfo:
+        """Hand the conversation to a professional, or back to the reception with ``to_user_id=None``.
+
+        The professional becomes the responsible, is told of it and from then on reads and answers
+        this conversation, and no other; the answer goes out by the clinic's number. Who had it
+        before by a forward reads it no more. The note is internal: the patient never sees it.
+        Autorização: alteração na conversa (pela caixa ou por encaminhamento ao ator).
+        Erros: NotFound; Forbidden; InvalidInput para quem não é profissional ativo da agenda, não
+        pode receber conversas ou já é o responsável, e para recado acima de 500 caracteres;
+        Conflict("conversation_resolved"); Conflict("not_forwarded") ao devolver o que ninguém
+        recebeu; Conflict("stale_revision").
+        Efeitos: encerra o encaminhamento anterior, grava o novo e avisa quem recebe, sem dado do
+        paciente no aviso.
+        """
+        from django.utils import timezone
+
+        from skeleton.access.policies import has_table_permission
+
+        from . import inbox
+        from .integration import notify_forward
+
+        text = _note(note)
+        conversation = _conversation(actor, conversation_id, write=True, lock=True)
+        _revision(conversation, expected_revision)
+        if conversation.status != Conversation.Status.OPEN:
+            raise Conflict("conversation_resolved", gettext("Esta conversa já foi resolvida."))
+        live = _live_forward(conversation)
+        if to_user_id is None:
+            if live is None:
+                raise Conflict("not_forwarded", gettext("Esta conversa já está com a recepção."))
+            inbox.end_forward(live, returned=True, note=text)
+            conversation.assignee_id = None
+            # The people of the clinic have it: the assistant (#127) does not start over.
+            conversation.assistant_step, conversation.assistant_offer = "handoff", []
+            conversation.save()
+            return conversation_info(conversation)
+        wrong = InvalidInput(
+            {"to_user_id": [gettext("Escolha um profissional da agenda que possa receber conversas.")]}
+        )
+        names = {
+            str(row.user_id): row.user_id for row in self.forward_targets(actor=actor, conversation_id=conversation.pk)
+        }
+        target = names.get(str(to_user_id))
+        if target is None:
+            raise wrong
+        row = ConversationForward(
+            organization_id=conversation.organization_id,
+            owner_id=target,
+            visibility="private",
+            conversation=conversation,
+            forwarded_by_id=actor.pk,
+            forwarded_at=timezone.now(),
+            note=text,
+        )
+        if not has_table_permission(ConversationForward, user=row.owner, action="update"):
+            raise wrong
+        if live is not None:
+            inbox.end_forward(live)
+        row.save()
+        conversation.assignee_id = target
+        conversation.assistant_step, conversation.assistant_offer = "handoff", []
+        conversation.save()
+        notify_forward(actor=actor, row=row)
+        return conversation_info(conversation)
 
     @service_method(read_only=True, since="0.4.0")
     def conversation(self, *, actor: Any, conversation_id: UUID) -> ConversationInfo:
         """One conversation of the inbox.
 
-        Autorização: leitura da caixa.
+        Autorização: leitura da caixa ou encaminhamento da conversa ao ator.
         Erros: NotFound.
         Efeitos: nenhum.
         """
-        return conversation_info(_conversation(actor, conversation_id))
+        row = _conversation(actor, conversation_id)
+        return conversation_info(row, can_reopen=bool(row.inbox.reopen_template))
 
     @service_method(read_only=True, since="0.4.0")
     def thread(self, *, actor: Any, conversation_id: UUID) -> tuple[ConversationMessageInfo, ...]:
         """The messages of a conversation, oldest first (the last 200).
 
-        Autorização: leitura da caixa.
+        Autorização: leitura da caixa ou encaminhamento da conversa ao ator.
         Erros: NotFound.
         Efeitos: nenhum.
         """
@@ -1716,7 +2143,7 @@ class InboxService(ServiceAPI):
     def mark_read(self, *, actor: Any, conversation_id: UUID) -> ConversationInfo:
         """The attendant read the conversation: nothing is unread any more.
 
-        Autorização: alteração na caixa.
+        Autorização: alteração na caixa ou encaminhamento da conversa ao ator.
         Erros: NotFound; Forbidden.
         Efeitos: zera as não lidas.
         """
@@ -1745,7 +2172,7 @@ class InboxService(ServiceAPI):
 
         The answer is queued and goes by a job; its situation follows what the provider says. Who
         answers a conversation nobody took takes it.
-        Autorização: alteração na caixa.
+        Autorização: alteração na caixa ou encaminhamento da conversa ao ator.
         Erros: NotFound; Forbidden; InvalidInput para texto vazio ou acima de 4096 caracteres ou
         chave inválida; Conflict("outside_window") fora da janela: só o modelo aprovado (``reopen``).
         Efeitos: grava a resposta na fila e enfileira o envio. A mesma chave devolve a mesma resposta.
@@ -1781,7 +2208,7 @@ class InboxService(ServiceAPI):
         """Outside the window, send the inbox's approved template, which invites the patient to answer.
 
         Counted in the WhatsApp utility meter, as a reminder is.
-        Autorização: alteração na caixa.
+        Autorização: alteração na caixa ou encaminhamento da conversa ao ator.
         Erros: NotFound; Forbidden; InvalidInput para chave inválida; Conflict("no_template") sem
         modelo na caixa; Conflict("window_open") dentro da janela, onde vai texto livre;
         Conflict("quota_exceeded") no limite do plano.
@@ -1821,13 +2248,14 @@ class InboxService(ServiceAPI):
     def take(self, *, actor: Any, conversation_id: UUID, expected_revision: int) -> ConversationInfo:
         """The actor takes the conversation: the assistant stops answering it.
 
-        Autorização: alteração na caixa.
+        Autorização: alteração na caixa ou encaminhamento da conversa ao ator.
         Erros: NotFound; Forbidden; Conflict("stale_revision").
-        Efeitos: o ator passa a ser o responsável.
+        Efeitos: o ator passa a ser o responsável; termina o encaminhamento a outra pessoa.
         """
         row = _conversation(actor, conversation_id, write=True, lock=True)
         _revision(row, expected_revision)
         if row.assignee_id != actor.pk:
+            _end_forward(row, unless=actor.pk)
             row.assignee_id = actor.pk
             row.save()
         return conversation_info(row)
@@ -1836,13 +2264,14 @@ class InboxService(ServiceAPI):
     def release(self, *, actor: Any, conversation_id: UUID, expected_revision: int) -> ConversationInfo:
         """Leave the conversation without a responsible, for another attendant to take.
 
-        Autorização: alteração na caixa.
+        Autorização: alteração na caixa ou encaminhamento da conversa ao ator.
         Erros: NotFound; Forbidden; Conflict("stale_revision").
-        Efeitos: a conversa fica sem responsável.
+        Efeitos: a conversa fica sem responsável; termina o encaminhamento, se havia.
         """
         row = _conversation(actor, conversation_id, write=True, lock=True)
         _revision(row, expected_revision)
         if row.assignee_id is not None:
+            _end_forward(row)
             row.assignee_id = None
             row.save()
         return conversation_info(row)
@@ -1852,8 +2281,9 @@ class InboxService(ServiceAPI):
         """Resolve the conversation, or open it again.
 
         A resolved conversation has no responsible and the assistant starts over at the patient's
-        next message; a new message of the patient opens it again.
-        Autorização: alteração na caixa.
+        next message; a new message of the patient opens it again. Who resolved a forwarded one (#228)
+        keeps reading it until the patient writes again, and has it back when opening it.
+        Autorização: alteração na caixa ou encaminhamento da conversa ao ator.
         Erros: NotFound; Forbidden; InvalidInput para situação desconhecida; Conflict("stale_revision").
         Efeitos: grava a situação.
         """
@@ -1866,6 +2296,9 @@ class InboxService(ServiceAPI):
             if status == Conversation.Status.RESOLVED:
                 row.assignee_id, row.unread = None, 0
                 row.assistant_step, row.assistant_offer = "", []
+                row.waiting_since = None
+            else:
+                row.assignee_id = _forwarded_to(row)
             row.save()
         return conversation_info(row)
 
@@ -1875,11 +2308,11 @@ class InboxService(ServiceAPI):
     def quick_replies(self, *, actor: Any, active_only: bool = True) -> tuple[QuickReplyInfo, ...]:
         """The ready answers of the inbox, by title.
 
-        Autorização: leitura da caixa.
+        Autorização: leitura da caixa, ou ter recebido uma conversa encaminhada.
         Erros: NotFound.
         Efeitos: nenhum.
         """
-        rows = QuickReply.objects.filter(inbox=_inbox(actor))
+        rows = QuickReply.objects.filter(inbox=_replies_inbox(actor))
         if active_only:
             rows = rows.filter(is_active=True)
         return tuple(quick_reply_info(row) for row in rows.order_by("title", "sysid"))

@@ -28,6 +28,9 @@ class MessageCenter(SecuredRecord):
     # The clinic's WhatsApp number at Meta (#88): identifiers, not secrets; the token is an app secret.
     whatsapp_phone_number_id = models.CharField(max_length=40, blank=True)
     whatsapp_business_account_id = models.CharField(max_length=40, blank=True)
+    # Whether the token is stored, as the check job last found (#228): "" not looked yet, "stored" or
+    # "missing". A page never reads a secret, so it shows this, never the token.
+    whatsapp_token_state = models.CharField(max_length=12, blank=True)
 
     class Meta(SecuredRecord.Meta):
         ordering = ("created_at", "sysid")
@@ -307,6 +310,9 @@ class Conversation(OrganizationRecord):
     last_inbound_at = models.DateTimeField(null=True, blank=True)
     last_message_at = models.DateTimeField()
     unread = models.PositiveIntegerField(default=0)
+    # Since when the patient waits for a person of the clinic (#228): their first message without an
+    # answer; empty once the clinic or the assistant answered, or the conversation was resolved.
+    waiting_since = models.DateTimeField(null=True, blank=True)
     assistant_step = models.CharField(max_length=20, blank=True)
     assistant_offer = models.JSONField(default=list, blank=True)
     immutable_fields = ("inbox_id",)
@@ -327,6 +333,38 @@ class Conversation(OrganizationRecord):
             models.Index(fields=("organization", "patient_id"), name="med_msg_conv_patient"),
         ]
         ordering = ("-last_message_at", "sysid")
+
+
+class ConversationForward(SecuredRecord):
+    """A conversation handed to one professional (#228), owned by who receives it.
+
+    A private record of its own: the inbox's readers stay the same, and the recipient reads this
+    conversation, and no other, while ``ended_at`` is empty. The forward ends when the conversation
+    goes to someone else or back to the reception, never by being deleted. The notes are internal (the
+    patient does not see them) and are wiped with the texts past the retention: ``note`` for who
+    receives it, ``return_note`` for the reception when it comes back.
+    """
+
+    conversation = models.ForeignKey(Conversation, on_delete=models.PROTECT, related_name="+")
+    forwarded_by = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, related_name="+")
+    forwarded_at = models.DateTimeField()
+    note = models.CharField(max_length=500, blank=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+    # Given back to the reception, and not only passed on or taken over.
+    returned = models.BooleanField(default=False)
+    return_note = models.CharField(max_length=500, blank=True)
+    immutable_fields = ("conversation_id", "forwarded_by_id", "forwarded_at")
+
+    class Meta(SecuredRecord.Meta):
+        constraints = SecuredRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "conversation"),
+                condition=Q(deleted_at__isnull=True, ended_at__isnull=True),
+                name="med_messages_one_live_forward",
+            ),
+        ]
+        indexes = [models.Index(fields=("organization", "conversation", "forwarded_at"), name="med_msg_forward_conv")]
+        ordering = ("-forwarded_at", "sysid")
 
 
 class ConversationMessage(OrganizationRecord):

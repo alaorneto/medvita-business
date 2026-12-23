@@ -125,5 +125,16 @@ def register_all() -> None:
             gettext_lazy("Apoio de inteligência artificial"),
         )
     )
-    register_setup_step(SetupStep(SETUP_STEP, gettext("Assistente de IA"), "med_assistant:setup", setup_done, 66))
+    register_setup_step(
+        SetupStep(
+            SETUP_STEP,
+            gettext("Assistente de IA"),
+            "med_assistant:setup",
+            setup_done,
+            66,
+            description=gettext_lazy(
+                "Grava a consulta com o consentimento do paciente e sugere o texto, que o médico revisa."
+            ),
+        )
+    )
     jobs.register()

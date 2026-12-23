@@ -1,6 +1,8 @@
 {% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Teleconsultas" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><h1>{% translate "Teleconsultas" %}</h1></div></div>
-{% include "skeleton/web/components/empty-state.html" with message=_("A telemedicina ainda não foi configurada nesta organização, ou você não acompanha as teleconsultas.") hint=_("A configuração diz quem cuida das salas; a consulta marcada como teleconsulta ganha a sua sala.") icon="calendar"|concept_icon %}
-<p><a class="btn btn-secondary" href="{% url 'med_telehealth:setup' organization_id %}">{% translate "Configurar a telemedicina" %}</a></p>
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Agenda" %}</p><h1>{% translate "Teleconsultas" %}</h1><p class="page-description">{% translate "As salas de vídeo do dia." %}</p></div></div>
+{% include "med_scheduling/_nav.html" with section="telehealth" %}
+{% if is_set_up %}{% include "skeleton/web/components/empty-state.html" with message=_("Você não acompanha as teleconsultas.") hint=_("Peça a quem administra a clínica para incluir você entre quem cuida das salas.") icon="calendar"|concept_icon %}
+{% elif setup_url %}{% include "skeleton/web/components/empty-state.html" with message=_("A telemedicina ainda não está pronta") hint=_("Diga quem cuida das salas. Depois, cada teleconsulta marcada ganha a própria sala.") icon="calendar"|concept_icon action_url=setup_url action_label=_("Ligar a telemedicina") %}
+{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("A telemedicina ainda não está pronta") hint=_("Peça a quem administra a clínica para ligar em Configuração. Depois, cada teleconsulta marcada ganha a própria sala.") icon="calendar"|concept_icon %}{% endif %}
 {% endblock %}

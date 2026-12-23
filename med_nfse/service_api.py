@@ -43,15 +43,25 @@ APP_LABEL = "med_nfse"
 BOOK_TABLE = "med_nfse.nfsebook"
 REVIEW_LIMIT = 200
 LIST_LIMIT = 200
+BATCH_LIMIT = 100
+PAGE_SIZE = 25
+PERIOD_MAX_DAYS = 366
 
 __all__ = [
+    "BatchResult",
     "BookInfo",
     "DanfseInfo",
     "EmitterInfo",
+    "HeldInvoice",
     "InvoiceInfo",
+    "InvoicePage",
     "MonthReport",
     "NfseService",
+    "PendingInvoices",
+    "PeriodFile",
+    "PeriodInvoices",
     "ReviewResult",
+    "SendingCheck",
 ]
 
 
@@ -140,6 +150,69 @@ class ReviewResult:
 
 
 @dataclass(frozen=True, slots=True)
+class PendingInvoices:
+    """What waits for a person: the invoices to send, the refused ones, the refused cancellations and the payments.
+
+    ``ready`` counts the invoices to send that name the payer: the others wait for the document, or
+    go one at a time without the payer.
+    """
+
+    to_send: int
+    to_send_total: int
+    ready: int
+    rejected: int
+    rejected_total: int
+    sending: int
+    cancel_refused: int
+    to_review: int
+
+
+@dataclass(frozen=True, slots=True)
+class InvoicePage:
+    """One page of a list of invoices, with the count and the total of the whole list.
+
+    ``numbers`` gives the NFS-e number of the invoices the page's ones replace or were replaced by.
+    """
+
+    items: tuple[InvoiceInfo, ...]
+    total: int
+    amount: int
+    page: int
+    pages: int
+    numbers: tuple[tuple[UUID, str], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class HeldInvoice:
+    """An invoice that does not go in the batch, and the codes of what it lacks."""
+
+    invoice: InvoiceInfo
+    problems: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SendingCheck:
+    """The check before sending (#231), from the stored data: what goes, what stays and what the emitter lacks."""
+
+    emitter_problems: tuple[str, ...]
+    ready: tuple[InvoiceInfo, ...]
+    held: tuple[HeldInvoice, ...]
+    total: int
+    rejected: tuple[InvoiceInfo, ...]
+    # Invoices ready beyond the limit of one batch: they stay for the next one.
+    remaining: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class BatchResult:
+    """What a batch put in the queue, and each invoice left out with the code of why."""
+
+    sent: int
+    total: int
+    not_sent: tuple[tuple[UUID, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class DanfseInfo:
     """What the DANFSe prints (NT 008), read from the authorized XML and the invoice."""
 
@@ -159,6 +232,34 @@ class MonthReport:
     issued_total: int
     cancelled_total: int
     filename: str
+    zip_base64: str
+    # What is still to issue of the payments of the month (#231): to send, on the way or refused.
+    pending: int = 0
+    pending_total: int = 0
+    rejected: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class PeriodInvoices:
+    """How many NFS-e a period has, for who closes the month (#231): counts only, never an amount or a person.
+
+    ``fiscal`` are those of the file (issued, cancelled or replaced), by the day of the issuance; ``to_send``
+    (with the ones on the way) and ``rejected`` go by the day of the payment; ``to_review`` are the payments
+    registered in the period that nobody turned into an invoice yet.
+    """
+
+    fiscal: int
+    to_send: int
+    rejected: int
+    to_review: int
+
+
+@dataclass(frozen=True, slots=True)
+class PeriodFile:
+    """The ZIP of a period (base64), as the one of the month report, named after the period only."""
+
+    filename: str
+    invoices: int
     zip_base64: str
 
 
@@ -253,6 +354,17 @@ def _book(actor: Any, *, write: bool = False) -> NfseBook:
     if found is None:
         raise NotFound()
     return found
+
+
+def _writable(actor: Any, book: NfseBook) -> bool:
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.access.policies import authorized_queryset
+
+    try:
+        return authorized_queryset(NfseBook, user=actor, action="update").filter(pk=book.pk).exists()
+    except PermissionDenied:  # Who only reads the table is refused, not given an empty list.
+        return False
 
 
 def _desks(actor: Any) -> tuple[set[UUID], set[UUID]]:
@@ -361,10 +473,10 @@ def _emitter_values(values: dict[str, Any]) -> dict[str, Any]:
     return clean
 
 
-def _replacement_values(
-    payer_name: object, payer_document: object, description: object, reason: object, reason_text: object
-) -> dict[str, str]:
-    """The corrected data of a replacement, checked, or ``InvalidInput`` with each wrong field (never its value)."""
+def _payer_values(
+    payer_name: object, payer_document: object, description: object
+) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """The payer and the description of a correction, and the message of each wrong field (never its value)."""
     errors: dict[str, list[str]] = {}
     texts = {
         name: value if isinstance(value, str) else ""
@@ -372,7 +484,6 @@ def _replacement_values(
             ("payer_name", payer_name),
             ("payer_document", payer_document),
             ("description", description),
-            ("reason_text", reason_text),
         )
     }
     document = services.digits(texts["payer_document"])
@@ -384,20 +495,91 @@ def _replacement_values(
     text = dps.clean(texts["description"], 2000)
     if not text:
         errors["description"] = [gettext("Informe a discriminação do serviço.")]
+    return {"payer_name": name, "payer_document": document, "description": text}, errors
+
+
+def _replacement_values(
+    payer_name: object, payer_document: object, description: object, reason: object, reason_text: object
+) -> dict[str, str]:
+    """The corrected data of a replacement, checked, or ``InvalidInput`` with each wrong field (never its value)."""
+    values, errors = _payer_values(payer_name, payer_document, description)
     if reason not in Invoice.ReplaceReason.values:
         errors["reason"] = [gettext("Escolha um dos motivos do leiaute nacional.")]
-    motive = dps.clean(texts["reason_text"], services.REPLACE_TEXT[1])
+    motive = dps.clean(reason_text if isinstance(reason_text, str) else "", services.REPLACE_TEXT[1])
     if (motive or reason == Invoice.ReplaceReason.OTHER) and len(motive) < services.REPLACE_TEXT[0]:
         errors["reason_text"] = [gettext("Descreva o motivo com 15 a 255 caracteres (obrigatório em Outros).")]
     if errors:
         raise InvalidInput(errors)
-    return {
-        "payer_name": name,
-        "payer_document": document,
-        "description": text,
-        "replace_reason": str(reason),
-        "replace_text": motive,
-    }
+    return {**values, "replace_reason": str(reason), "replace_text": motive}
+
+
+def _require_emitter(book_id: UUID) -> None:
+    """Refuse to send while the emitter's registration lacks something, before any job or call to the issuer."""
+    if services.emitter_problems(Emitter.objects.filter(book_id=book_id).first()):
+        raise Conflict("emitter_incomplete")
+
+
+def _queue(actor: Any, row: Invoice, **values: str) -> None:
+    """Put an invoice in review or refused in the queue and enqueue its job; a refused one is built again."""
+    if row.status == Invoice.Status.REJECTED:
+        environment = Emitter.objects.values_list("environment", flat=True).get(pk=row.emitter_id)
+        values.update(dps_xml="", last_error="")
+        services.move(row, Invoice.Status.QUEUED, environment=environment, attempts=row.attempts + 1, **values)
+    else:
+        services.move(row, Invoice.Status.QUEUED, **values)
+    jobs.enqueue_emit(actor, row)
+
+
+def _month_window(actor: Any, year: object, month: object) -> tuple[datetime, datetime]:
+    """The month in the practice's zone, from its first instant to the next month's; ``InvalidInput`` otherwise."""
+    if type(year) is not int or type(month) is not int or not 2020 <= year <= 2100 or not 1 <= month <= 12:
+        raise InvalidInput({"month": [gettext("Informe um mês válido.")]})
+    zone = jobs.zone(actor)
+    return (
+        datetime(year, month, 1, tzinfo=zone),
+        datetime(year + month // 12, month % 12 + 1, 1, tzinfo=zone),
+    )
+
+
+def _period_window(actor: Any, start: object, end: object) -> tuple[datetime, datetime]:
+    """The days ``start`` to ``end`` in the practice's zone, up to a year; ``InvalidInput`` otherwise."""
+    if type(start) is not date or type(end) is not date or not 0 <= (end - start).days <= PERIOD_MAX_DAYS:
+        raise InvalidInput({"start": [gettext("Informe um período válido, de até um ano.")]})
+    zone = jobs.zone(actor)
+    last = end + timedelta(days=1)
+    return (
+        datetime(start.year, start.month, start.day, tzinfo=zone),
+        datetime(last.year, last.month, last.day, tzinfo=zone),
+    )
+
+
+def _fiscal_rows(visible: Any, start: datetime, end: datetime) -> Any:
+    """The invoices of the accountant's file: issued in ``[start, end)``, cancelled and replaced ones too."""
+    return visible.filter(status__in=services.FISCAL_STATUSES, issued_at__gte=start, issued_at__lt=end)
+
+
+def _fiscal_lines(rows: Any, zone: Any, *, with_file: bool) -> tuple[list[services.MonthLine], bytes]:
+    """The lines of the accountant's file, oldest first, and its ZIP when asked."""
+    if not with_file:
+        rows = rows.defer("dps_xml", "nfse_xml")
+    label = {Invoice.Status.CANCELLED: "cancelada", Invoice.Status.REPLACED: "substituida"}
+    lines, documents = [], {}
+    for row in rows.order_by("issued_at", "sysid"):
+        lines.append(
+            services.MonthLine(
+                row.access_key,
+                row.nfse_number,
+                timezone.localtime(row.issued_at, zone).date(),
+                row.competence,
+                label.get(row.status, "emitida"),
+                row.amount,
+                row.payer_document,
+                row.payer_name,
+            )
+        )
+        if with_file:
+            documents[row.access_key] = row.nfse_xml
+    return lines, services.month_zip(lines, documents) if with_file else b""
 
 
 # ------------------------------------------------------------------------------------ service
@@ -476,11 +658,8 @@ class NfseService(ServiceAPI):
         Erros: NotFound sem livro legível (inclusive antes do ``setup``).
         Efeitos: nenhum.
         """
-        from skeleton.access.policies import authorized_queryset
-
         book = _book(actor)
-        writable = authorized_queryset(NfseBook, user=actor, action="update").filter(pk=book.pk).exists()
-        return BookInfo(book.pk, book.name, writable, book.revision)
+        return BookInfo(book.pk, book.name, _writable(actor, book), book.revision)
 
     @service_method(read_only=True, since="0.4.0")
     def is_set_up(self, *, actor: Any) -> bool:
@@ -750,24 +929,218 @@ class NfseService(ServiceAPI):
         """Send an invoice in review, or one rejected and corrected, to the national issuer.
 
         Autorização: alteração no livro e escrita do caixa da nota.
-        Erros: NotFound; Forbidden; Conflict("stale_revision") ou ("invalid_transition").
+        Erros: NotFound; Forbidden; Conflict("stale_revision"), ("invalid_transition") ou
+        ("emitter_incomplete") quando falta algo no cadastro do emitente (``sending_check`` diz o quê).
         Efeitos: a nota vai para a fila e um job a envia; uma recusada é montada de novo.
         """
         row = _invoice(actor, invoice_id, write=True)
         _check_revision(row, expected_revision)
-        if row.status == Invoice.Status.REJECTED:
-            emitter = Emitter.objects.get(pk=row.emitter_id)
-            services.move(
-                row,
-                Invoice.Status.QUEUED,
-                dps_xml="",
-                environment=emitter.environment,
-                attempts=row.attempts + 1,
-                last_error="",
+        _require_emitter(row.book_id)
+        _queue(actor, row)
+        return invoice_info(row)
+
+    @service_method(read_only=True, since="0.6.0")
+    def pending(self, *, actor: Any) -> PendingInvoices:
+        """How much waits for a person: invoices to send, refused ones, refused cancellations and payments (#231).
+
+        Autorização: leitura do livro e do caixa de cada nota.
+        Erros: NotFound sem livro legível.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Count, Q, Sum
+
+        status = Invoice.Status
+        in_review, rejected = Q(status=status.IN_REVIEW), Q(status=status.REJECTED)
+        found = (
+            _visible(actor)
+            .order_by()
+            .aggregate(
+                to_send=Count("pk", filter=in_review),
+                to_send_total=Sum("amount", filter=in_review),
+                ready=Count("pk", filter=in_review & ~Q(payer_document="")),
+                rejected=Count("pk", filter=rejected),
+                rejected_total=Sum("amount", filter=rejected),
+                sending=Count("pk", filter=Q(status=status.QUEUED)),
+                cancel_refused=Count("pk", filter=Q(status=status.CANCEL_REFUSED)),
             )
-        else:
-            services.move(row, Invoice.Status.QUEUED)
-        jobs.enqueue_emit(actor, row)
+        )
+        return PendingInvoices(
+            **{name: int(value or 0) for name, value in found.items()}, to_review=self.notices_to_review(actor=actor)
+        )
+
+    @service_method(read_only=True, since="0.6.0")
+    def invoice_page(
+        self,
+        *,
+        actor: Any,
+        statuses: tuple[str, ...],
+        month: tuple[int, int] | None = None,
+        query: str = "",
+        page: int = 1,
+        page_size: int = PAGE_SIZE,
+    ) -> InvoicePage:
+        """One page of the invoices in ``statuses``, of the month they were issued, searched by payer or number (#231).
+
+        Autorização: leitura do livro e do caixa de cada nota.
+        Erros: NotFound; InvalidInput para situação, mês, busca (até 100 caracteres) ou página inválidos.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Count, Sum
+
+        from skeleton.service_api import search_queryset
+
+        if (
+            not isinstance(statuses, tuple)
+            or not statuses
+            or any(item not in Invoice.Status.values for item in statuses)
+        ):
+            raise InvalidInput({"statuses": [gettext("Situação inválida.")]})
+        if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= LIST_LIMIT:
+            raise InvalidInput({"page": [gettext("Página inválida.")]})
+        if not isinstance(query, str) or len(query) > 100:
+            raise InvalidInput({"query": [gettext("Use até 100 caracteres.")]})
+        rows = _visible(actor).filter(status__in=statuses)
+        if month is not None:
+            if not isinstance(month, tuple) or len(month) != 2:
+                raise InvalidInput({"month": [gettext("Informe um mês válido.")]})
+            start, end = _month_window(actor, *month)
+            rows = rows.filter(issued_at__gte=start, issued_at__lt=end)
+        rows = rows.order_by("-paid_at", "-sysid")
+        if query.strip():
+            try:
+                rows = search_queryset(
+                    rows, fields=("payer_name", "nfse_number", "payer_document"), term=query, config="simple"
+                )
+            except ValidationError:
+                raise InvalidInput({"query": [gettext("Revise o texto da busca.")]}) from None
+        found = rows.order_by().aggregate(total=Count("pk"), amount=Sum("amount"))
+        total = found["total"] or 0
+        pages = max(1, (total + page_size - 1) // page_size)
+        page = min(page, pages)
+        items = tuple(invoice_info(row) for row in rows[(page - 1) * page_size : page * page_size])
+        linked = {item.replaces_id for item in items} | {item.replaced_by_id for item in items}
+        linked.discard(None)
+        numbers = Invoice.objects.filter(pk__in=linked).values_list("pk", "nfse_number") if linked else ()
+        return InvoicePage(items, total, int(found["amount"] or 0), page, pages, tuple(numbers))
+
+    @service_method(read_only=True, since="0.6.0")
+    def sending_check(self, *, actor: Any) -> SendingCheck:
+        """The check before sending (#231): what goes in the batch and what each invoice left out lacks.
+
+        Only the stored data is read (the emitter's CNPJ, municipality, service code and
+        certificate; the payer and the description of each invoice): the issuer is never called.
+        The codes are ``emission_off``, ``emitter_cnpj_missing``, ``municipality_missing``,
+        ``service_code_missing`` and ``certificate_missing`` of the emitter, and
+        ``payer_document_missing``, ``payer_document_invalid``, ``payer_name_missing``,
+        ``description_missing`` and ``desk_not_writable`` of an invoice. The oldest go first, up to
+        100 in a batch.
+        Autorização: leitura do livro e do caixa de cada nota; a nota de um caixa que o ator só lê fica de fora.
+        Erros: NotFound sem livro legível.
+        Efeitos: nenhum.
+        """
+        status = Invoice.Status
+        rows = _visible(actor).filter(status__in=(status.IN_REVIEW, status.REJECTED)).order_by("paid_at", "sysid")
+        _readable, writable = _desks(actor)
+        emitter = Emitter.objects.filter(book=_book(actor)).first()
+        ready, held, rejected = [], [], []
+        for row in rows[: LIST_LIMIT * 5]:
+            if row.status == status.REJECTED:
+                rejected.append(invoice_info(row))
+                continue
+            problems = services.invoice_problems(row)
+            if row.desk_id not in writable:
+                problems += ("desk_not_writable",)
+            if problems:
+                held.append(HeldInvoice(invoice_info(row), problems))
+            else:
+                ready.append(invoice_info(row))
+        batch = tuple(ready[:BATCH_LIMIT])
+        return SendingCheck(
+            services.emitter_problems(emitter),
+            batch,
+            tuple(held),
+            sum(item.amount for item in batch),
+            tuple(rejected),
+            len(ready) - len(batch),
+        )
+
+    @service_method(read_only=False, since="0.6.0")
+    def send_batch(self, *, actor: Any, items: tuple[tuple[UUID, int], ...]) -> BatchResult:
+        """Send the invoices the person checked, each with the revision they read, one job per invoice (#231).
+
+        Each invoice is checked again and goes to the queue on its own; one that changed, was already
+        sent or lacks something stays as it is, with the code of why (``already_sent``,
+        ``stale_revision``, ``not_found`` or a code of ``sending_check``). Repeating the call sends
+        nothing twice: an invoice in the queue is no longer in review.
+        Autorização: alteração no livro e escrita do caixa de cada nota.
+        Erros: NotFound; Forbidden; InvalidInput para lista vazia, repetida ou com mais de 100 notas;
+        Conflict("emitter_incomplete") quando falta algo no cadastro do emitente.
+        Efeitos: cada nota aceita vai para a fila e o job dela a envia; as outras não mudam.
+        """
+        if not isinstance(items, tuple) or not 1 <= len(items) <= BATCH_LIMIT:
+            raise InvalidInput({"items": [gettext("Escolha de 1 a 100 notas.")]})
+        wanted: dict[UUID, int] = {}
+        for item in items:
+            if not isinstance(item, tuple) or len(item) != 2 or type(item[1]) is not int:
+                raise InvalidInput({"items": [gettext("Informe cada nota com a revisão dela.")]})
+            wanted[as_uuid(item[0], field="items")] = item[1]
+        if len(wanted) != len(items):
+            raise InvalidInput({"items": [gettext("A mesma nota aparece duas vezes.")]})
+        _require_emitter(_book(actor, write=True).pk)
+        _readable, writable = _desks(actor)
+        # Locked in one order, so two people sending at once never wait for each other.
+        rows = {row.pk: row for row in _visible(actor).select_for_update().filter(pk__in=wanted).order_by("sysid")}
+        sent = total = 0
+        left = []
+        for pk, revision in wanted.items():
+            row = rows.get(pk)
+            if row is None:
+                code = "not_found"
+            elif row.status != Invoice.Status.IN_REVIEW:
+                code = "already_sent"
+            elif row.revision != revision:
+                code = "stale_revision"
+            elif row.desk_id not in writable:
+                code = "desk_not_writable"
+            else:
+                code = next(iter(services.invoice_problems(row)), "")
+            if code:
+                left.append((pk, code))
+                continue
+            _queue(actor, row)
+            sent += 1
+            total += row.amount
+        return BatchResult(sent, total, tuple(left))
+
+    @service_method(read_only=False, since="0.6.0")
+    def correct(
+        self,
+        *,
+        actor: Any,
+        invoice_id: UUID,
+        expected_revision: int,
+        payer_name: str,
+        payer_document: str,
+        description: str,
+    ) -> InvoiceInfo:
+        """Correct the payer and the description of an invoice in review or refused, and send it again (#231).
+
+        An issued NFS-e is never edited: it is replaced (``replace``). Without a document the
+        invoice goes without the payer. The patient's registration does not change.
+        Autorização: alteração no livro e escrita do caixa da nota.
+        Erros: NotFound; Forbidden; InvalidInput por campo (nunca com o valor);
+        Conflict("stale_revision"), ("invalid_transition") para nota já enviada ou ("emitter_incomplete").
+        Efeitos: grava a correção, a nota vai para a fila e um job a envia, com o mesmo número de DPS.
+        """
+        row = _invoice(actor, invoice_id, write=True)
+        _check_revision(row, expected_revision)
+        if row.status not in (Invoice.Status.IN_REVIEW, Invoice.Status.REJECTED):
+            raise Conflict("invalid_transition")
+        values, errors = _payer_values(payer_name, payer_document, description)
+        if errors:
+            raise InvalidInput(errors)
+        _require_emitter(row.book_id)
+        _queue(actor, row, **values)
         return invoice_info(row)
 
     @service_method(read_only=False, since="0.4.0")
@@ -914,44 +1287,35 @@ class NfseService(ServiceAPI):
     # ---------------------------------------------------------------- month
 
     @service_method(read_only=True, since="0.4.0")
-    def month_report(self, *, actor: Any, year: int, month: int) -> MonthReport:
+    def month_report(self, *, actor: Any, year: int, month: int, with_file: bool = True) -> MonthReport:
         """The month's NFS-e for the accountant (#16): the totals and the ZIP of the authorized XMLs.
 
         The month is the issuance's, in the practice's zone; a cancellation keeps the invoice in its
         month, marked, and a replaced one stays in its month, out of the totals (its replacement counts). The file is named after the emitter's CNPJ and the month, never a person.
+        ``with_file=False`` leaves the ZIP out, for a page that only shows the totals. What is still
+        to issue is counted by the month of the payment.
         Autorização: leitura do livro e do caixa de cada nota.
         Erros: NotFound; InvalidInput para mês inválido.
         Efeitos: nenhum.
         """
-        if type(year) is not int or type(month) is not int or not 2020 <= year <= 2100 or not 1 <= month <= 12:
-            raise InvalidInput({"month": [gettext("Informe um mês válido.")]})
-        zone = jobs.zone(actor)
-        start = datetime(year, month, 1, tzinfo=zone)
-        end = datetime(year + month // 12, month % 12 + 1, 1, tzinfo=zone)
-        rows = list(
-            _visible(actor)
-            .filter(status__in=services.FISCAL_STATUSES, issued_at__gte=start, issued_at__lt=end)
-            .order_by("issued_at", "sysid")
-        )
-        lines, documents = [], {}
-        label = {Invoice.Status.CANCELLED: "cancelada", Invoice.Status.REPLACED: "substituida"}
-        for row in rows:
-            lines.append(
-                services.MonthLine(
-                    row.access_key,
-                    row.nfse_number,
-                    timezone.localtime(row.issued_at, zone).date(),
-                    row.competence,
-                    label.get(row.status, "emitida"),
-                    row.amount,
-                    row.payer_document,
-                    row.payer_name,
-                )
+        from django.db.models import Count, Q, Sum
+
+        start, end = _month_window(actor, year, month)
+        zone = start.tzinfo
+        visible = _visible(actor)
+        lines, content = _fiscal_lines(_fiscal_rows(visible, start, end), zone, with_file=with_file)
+        status = Invoice.Status
+        waiting = (
+            visible.filter(
+                status__in=(status.IN_REVIEW, status.QUEUED, status.REJECTED),
+                competence__gte=start.date(),
+                competence__lt=end.date(),
             )
-            documents[row.access_key] = row.nfse_xml
+            .order_by()
+            .aggregate(count=Count("pk"), total=Sum("amount"), rejected=Count("pk", filter=Q(status=status.REJECTED)))
+        )
         emitter = Emitter.objects.filter(book=_book(actor)).first()
         cnpj = emitter.cnpj if emitter is not None else "00000000000000"
-        content = services.month_zip(lines, documents)
         issued = [line for line in lines if line.status == "emitida"]
         cancelled = [line for line in lines if line.status == "cancelada"]
         return MonthReport(
@@ -962,5 +1326,59 @@ class NfseService(ServiceAPI):
             sum(line.amount for line in issued),
             sum(line.amount for line in cancelled),
             f"nfse-{cnpj}-{year:04d}-{month:02d}.zip",
+            base64.b64encode(content).decode("ascii"),
+            waiting["count"] or 0,
+            int(waiting["total"] or 0),
+            waiting["rejected"] or 0,
+        )
+
+    @service_method(read_only=True, since="0.6.0")
+    def period_invoices(self, *, actor: Any, start: date, end: date) -> PeriodInvoices:
+        """How many NFS-e of the days ``start`` to ``end`` are in the file, and how many are still missing (#231).
+
+        Autorização: leitura do livro e do caixa de cada nota.
+        Erros: NotFound sem livro legível; InvalidInput para período invertido ou de mais de um ano.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Count, Q
+
+        from skeleton.access.policies import authorized_queryset
+
+        first, last = _period_window(actor, start, end)
+        status = Invoice.Status
+        paid = Q(competence__gte=start, competence__lte=end)
+        found = (
+            _visible(actor)
+            .order_by()
+            .aggregate(
+                fiscal=Count(
+                    "pk", filter=Q(status__in=services.FISCAL_STATUSES, issued_at__gte=first, issued_at__lt=last)
+                ),
+                to_send=Count("pk", filter=paid & Q(status__in=(status.IN_REVIEW, status.QUEUED))),
+                rejected=Count("pk", filter=paid & Q(status=status.REJECTED)),
+            )
+        )
+        notices = authorized_queryset(PaymentNotice, user=actor, action="read").filter(
+            book=_book(actor), status=PaymentNotice.Status.NEW, created_at__gte=first, created_at__lt=last
+        )
+        return PeriodInvoices(**found, to_review=notices.count())
+
+    @service_method(read_only=True, since="0.6.0")
+    def period_file(self, *, actor: Any, start: date, end: date) -> PeriodFile:
+        """The ZIP of the NFS-e issued in the days ``start`` to ``end``: the file of ``month_report``, for a period (#231).
+
+        The same XMLs and the same spreadsheet of the month, for the finance that closes a period; up to
+        31 days, as a month.
+        Autorização: leitura do livro e do caixa de cada nota, a de ``month_report``.
+        Erros: NotFound sem livro legível; InvalidInput para período invertido ou de mais de 31 dias.
+        Efeitos: nenhum.
+        """
+        first, last = _period_window(actor, start, end)
+        if (end - start).days >= 31:
+            raise InvalidInput({"end": [gettext("O arquivo leva até 31 dias.")]})
+        lines, content = _fiscal_lines(_fiscal_rows(_visible(actor), first, last), first.tzinfo, with_file=True)
+        return PeriodFile(
+            f"nfse-{start.isoformat()}-a-{end.isoformat()}.zip",
+            len(lines),
             base64.b64encode(content).decode("ascii"),
         )

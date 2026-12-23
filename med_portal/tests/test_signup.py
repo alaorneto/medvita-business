@@ -54,7 +54,7 @@ def test_closed_by_default_and_then_only_the_recognized_adult_patient_enters(rea
         (link,) = PortalLink.objects.filter(patient_id=ready.adult.sysid)
     assert (link.status, link.channel, link.recipient, link.invitation_id) == ("active", "signup", "patient", None)
     home = ready.home(mine).content.decode()
-    assert "Maria Aparecida da Silva" in home
+    assert "Olá, Maria" in home
     (info,) = ready.links(ready.adult)
     ready.revoke(info)  # The clinic revokes: the core's access of the signup goes too.
     assert ready.home(mine).status_code in (403, 404)

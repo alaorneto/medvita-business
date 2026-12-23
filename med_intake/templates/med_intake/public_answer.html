@@ -1,5 +1,7 @@
-{% extends "account/base_entrance.html" %}{% load i18n %}{% block head_title %}{% translate "Pré-consulta" %}{% endblock %}
-{% block content %}<h1>{% translate "Pré-consulta" %}</h1>
-{% if clinic %}<p class="mt-1.5 text-sm/6 text-body">{{ clinic }}{% if date %} · {% blocktranslate %}consulta de {{ date }} às {{ time }}{% endblocktranslate %}{% endif %}</p>{% endif %}
+{% extends "account/base_entrance.html" %}{% load i18n static %}{% block head_title %}{% if late %}{% translate "Prazo encerrado" %}{% elif step == "done" %}{% translate "Respostas enviadas" %}{% elif step == "review" %}{% translate "Confira antes de enviar" %}{% else %}{% translate "Pré-consulta" %}{% endif %}{% endblock %}
+{% block extrahead %}{{ block.super }}<link rel="stylesheet" href="{% static 'med_intake/med_intake.css' %}">{% endblock %}
+{% block content %}{% if clinic %}<p class="text-sm/6 text-body">{{ clinic }}</p>{% endif %}<h1>{% if late %}{% translate "O prazo para responder terminou" %}{% else %}{% if step == "done" %}{% translate "Respostas enviadas. Obrigado." %}{% elif step == "review" %}{% translate "Confira antes de enviar" %}{% else %}{% translate "Pré-consulta" %}{% endif %}{% endif %}</h1>
+{% if date and step != "done" %}<p class="mt-1.5 text-sm/6 text-body">{% blocktranslate %}Consulta de {{ date }} às {{ time }}{% endblocktranslate %}{% if step == "review" %}. {% translate "Depois de enviadas, as respostas não mudam." %}{% endif %}</p>{% endif %}
 {% include "med_intake/_answer_steps.html" %}
+{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}
 {% endblock %}

@@ -1,4 +1,4 @@
-"""How the patient portal plugs into the core and Medvita Core: the admission, the patients' resolver, the setup step and the patient's panel."""
+"""How the patient portal plugs into the core and Medvita Core: the admission, the patients' resolver, the slots of the portal's home and the patient's panel."""
 
 from __future__ import annotations
 
@@ -10,15 +10,11 @@ from django.utils.translation import gettext, gettext_lazy
 from skeleton.system.slots import Slot
 
 APP_LABEL = "med_portal"
+HOME_TASKS = "med_portal.home_tasks"
+HOME_LINKS = "med_portal.home_links"
 # The states of a link in the base's five tones; "expired" is an invitation past its validity.
 LINK_STATUS = "med_portal.link"
 DOCUMENT_STATUS = "med_portal.document"
-
-
-def setup_done(*, actor: Any) -> bool:
-    from .service_api import PortalService
-
-    return PortalService().is_set_up(actor=actor)
 
 
 def patient_panel(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any] | None:
@@ -111,27 +107,91 @@ def _key(link: Any) -> str:
     return "patient" if link.guardian_id is None else str(link.guardian_id)
 
 
-def terms_panel(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
-    """Panel "Termos para aceitar" of the portal's home (#132): the terms a patient of the person has not accepted."""
+def plan_delivery(*, actor: Any, patient_id: UUID, request: Any = None) -> Any:
+    """Whether the patient receives in the portal, where the nutrition add-on hands the meal plan over (#227).
+
+    ``None`` (nothing is said) for who does not read the portal or the patient. A companion counts only
+    with the documents among what the patient let them see.
+    """
+    from skeleton.service_api import NotFound
+    from skeleton.system.slots import Notice
+
     from .service_api import PortalService
 
-    rows = PortalService().terms_to_accept(actor=actor)
-    return {"terms": rows} if rows else None
+    try:
+        links = PortalService().links_for_patient(actor=actor, patient_id=patient_id)
+    except NotFound:
+        return None
+    active = [link for link in links if link.status == "active"]
+    recipients = {link.recipient for link in active if link.recipient != "companion" or "documents" in link.scopes}
+    if "patient" in recipients:
+        return Notice(
+            "success",
+            gettext("O paciente tem acesso ao portal"),
+            gettext("O plano entregue pelo portal chega a ele por lá."),
+        )
+    if "guardian" in recipients:
+        return Notice(
+            "success",
+            gettext("O representante legal tem acesso ao portal"),
+            gettext("O plano entregue pelo portal chega a ele, no lugar do paciente."),
+        )
+    patient_page = {"href_name": "med_portal:patient_access", "href_args": ("patient_id",)}
+    if recipients:
+        return Notice(
+            "info",
+            gettext("Só um acompanhante vê os documentos no portal"),
+            gettext("O paciente não tem acesso próprio. Convide na página dele ou entregue o plano no papel."),
+            **patient_page,
+        )
+    invited = [link for link in links if link.status == "invited" and link.recipient != "companion"]
+    if any(not link.expired for link in invited):
+        return Notice(
+            "warning",
+            gettext("O convite do portal ainda não foi aceito"),
+            gettext("Até o aceite, o paciente não vê o plano por lá. Se ele precisa agora, entregue no papel."),
+            **patient_page,
+        )
+    if invited:
+        return Notice(
+            "warning",
+            gettext("O convite do portal venceu sem ser aceito"),
+            gettext("Mande outro convite na página do paciente ou entregue o plano no papel."),
+            **patient_page,
+        )
+    return Notice(
+        "warning",
+        gettext("O paciente ainda não tem acesso ao portal"),
+        gettext("Convide na página do paciente ou entregue o plano no papel."),
+        **patient_page,
+    )
+
+
+def booking_portal(*, actor: Any) -> Any:
+    """What the online booking checklist of the agenda says of the portal (medvita-core#463)."""
+    from applications.med_scheduling.service_api import BookingPortalStatus
+    from skeleton.service_api import Unavailable
+    from skeleton.service_api.access import AccessService
+    from skeleton.service_api.external import ExternalAccessService
+
+    from .service_api import PortalService
+
+    try:
+        url = ExternalAccessService().portal_url(actor=actor)
+    except Unavailable:
+        url = ""
+    configures = "apps.manage" in AccessService().capabilities(actor=actor)
+    return BookingPortalStatus(
+        is_open=PortalService().is_in_use(actor=actor),
+        url=url,
+        configure_url_name="med_portal:settings_portal" if configures else "",
+    )
 
 
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
     return (
-        SlotContribution(
-            slot="med_portal.home_panels",
-            name="med_portal.terms",
-            owner_app=APP_LABEL,
-            label=gettext_lazy("Termos para aceitar"),
-            order=10,
-            context=terms_panel,
-            template="med_portal/portal_terms_panel.html",
-        ),
         SlotContribution(
             slot="med_patients.summary",
             name="med_portal.access_panel",
@@ -141,41 +201,83 @@ def contributions() -> tuple[Any, ...]:
             context=patient_panel,
             template="med_portal/_patient_panel.html",
         ),
+        # A slot of the Nutri add-on, by its name only: without it, nothing is drawn.
+        SlotContribution(
+            slot="med_nutrition.plan_delivery",
+            name="med_portal.plan_delivery",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Portal do paciente"),
+            context=plan_delivery,
+        ),
     )
 
 
-# The panels of the portal's home (#47): each app adds what the person has to do or see there (a form to
-# answer, a document, a payment), by the slot's name only, with no dependency on this app nor this one on it.
-HOME_PANELS = "med_portal.home_panels"
-HOME_SLOT = Slot(
-    name=HOME_PANELS,
-    owner_app=APP_LABEL,
-    kind="panel",
-    subject=("organization_id",),
-    label=gettext_lazy("Painéis do portal"),
-    description=gettext_lazy(
-        "Quadros na página inicial do portal do paciente, depois dos pacientes: o que a pessoa tem a fazer ou ver."
+# What the other apps put on the portal's home, by the slot's name only, with no dependency on this app
+# nor this one on them (docs/service-api.md has the contract of each).
+HOME_SLOTS = (
+    # What is left to do (#227): rows of the core's action list, which the page merges in one list.
+    Slot(
+        name=HOME_TASKS,
+        owner_app=APP_LABEL,
+        kind="panel",
+        subject=("organization_id",),
+        label=gettext_lazy("O que falta fazer"),
+        description=gettext_lazy(
+            "Linhas da lista do que a pessoa tem a fazer no portal: pagar, responder, entrar na sala."
+        ),
+        audience="external",
+        limit=12,
     ),
-    audience="external",
-    limit=8,
+    # A page of the app in the portal (#227): a card with a title and a sentence.
+    Slot(
+        name=HOME_LINKS,
+        owner_app=APP_LABEL,
+        kind="highlight",
+        subject=("organization_id",),
+        label=gettext_lazy("Outros serviços do portal"),
+        description=gettext_lazy("Cartões que levam às páginas de outros aplicativos no portal do paciente."),
+        audience="external",
+        limit=12,
+    ),
+    # A box of the app's own (#47), for what is neither a task nor a page.
+    Slot(
+        name="med_portal.home_panels",
+        owner_app=APP_LABEL,
+        kind="panel",
+        subject=("organization_id",),
+        label=gettext_lazy("Painéis do portal"),
+        description=gettext_lazy("Quadros na página inicial do portal do paciente, depois do que falta fazer."),
+        audience="external",
+        limit=8,
+    ),
 )
 
 
 def register_all() -> None:
-    """Called in ``ready()``: the admission, the resolver, the notices, the states, the setup step and the panels."""
-    from applications.med_patients.service_api import SetupStep, register_portal_patients, register_setup_step
-    from skeleton.service_api.external import register_external_admission, register_external_signup
+    """Called in ``ready()``: the admission, the resolver, the notices, the states, the public page and the slots."""
+    from applications.med_patients.service_api import register_portal_patients
+    from applications.med_scheduling.service_api import BookingPortal, register_booking_portal
+    from skeleton.service_api.external import (
+        register_external_admission,
+        register_external_signup,
+        register_portal_card,
+    )
+    from skeleton.service_api.public_links import register_public_link
     from skeleton.system.slots import contribute, declare_slot
     from skeleton.web.vocabulary import register_status
 
+    from . import jobs
+    from .change import change
     from .forms import SignupForm
     from .notices import register_notices
     from .phone import register_phone_channel
-    from .service_api import admit, portal_patient_ids, recognize_signup
+    from .service_api import CHANGE_SCOPE, admit, portal_patient_ids, recognize_signup
 
     register_external_admission(APP_LABEL, admit)
     register_portal_patients("med_portal.links", portal_patient_ids)
     register_notices()
+    jobs.register()
+    register_booking_portal(BookingPortal(f"{APP_LABEL}.portal", booking_portal))
     register_phone_channel()
     register_external_signup(APP_LABEL, form=SignupForm, recognizer=recognize_signup)
     register_status(
@@ -189,9 +291,9 @@ def register_all() -> None:
     )
     # #198: a document of the portal whose PDF the professional signed.
     register_status(DOCUMENT_STATUS, {"signed": (gettext_lazy("Assinado"), "success")})
-    register_setup_step(
-        SetupStep("med_portal.portal", gettext("Portal do paciente"), "med_portal:setup", setup_done, 49)
-    )
+    register_public_link(f"{APP_LABEL}.{CHANGE_SCOPE}", change)
+    register_portal_card(APP_LABEL, description=gettext_lazy("Consultas, documentos e recibos"), icon="calendar")
     for contribution in contributions():
         contribute(contribution)
-    declare_slot(HOME_SLOT)
+    for slot in HOME_SLOTS:
+        declare_slot(slot)

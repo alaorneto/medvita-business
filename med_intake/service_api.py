@@ -35,10 +35,16 @@ from .models import AppointmentTypeForm, IntakeAnswer, IntakeCenter, IntakeForm,
 APP_LABEL = "med_intake"
 CENTER_TABLE = "med_intake.intakecenter"
 MAX_DAYS_BEFORE = 30
+MAX_PENDING = 200  # What PatientService.summaries reads in one call.
+WRITABLE_PROBES = 3
+MAX_ANSWERS = 20
 _KEY = re.compile(r"^[A-Za-z0-9:._-]{1,200}$")
 
 __all__ = [
+    "AnswerHeader",
     "CenterInfo",
+    "ClinicalSection",
+    "PatientAnswers",
     "ReviewField",
     "PendingReview",
     "RegistrationReview",
@@ -191,6 +197,7 @@ class PortalIntake:
     professional_name: str
     deadline: datetime
     started: bool
+    appointment_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,6 +303,10 @@ class PendingReview:
     patient_name: str
     form_name: str
     answered_at: datetime
+    # 0.6.0: the start of the appointment, and who the patient is in a list.
+    appointment_at: datetime | None = None
+    patient_code: str = ""
+    patient_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,6 +325,12 @@ class RegistrationReview:
     revision: int
     coverage_token: str
     fields: tuple[ReviewField, ...]
+    # 0.6.0: the patient's bar and the appointment of the answer.
+    patient_id: UUID | None = None
+    patient_code: str = ""
+    patient_age: int | None = None
+    form_name: str = ""
+    appointment_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -321,6 +338,15 @@ class ClinicalItem:
     key: str
     description: str
     duplicate: bool
+    kind: str = ""  # 0.6.0: "allergy" or "medication".
+
+
+@dataclass(frozen=True, slots=True)
+class ClinicalSection:
+    """A section of an answered form: each question that was answered, with the answer as text."""
+
+    title: str
+    rows: tuple[tuple[str, str], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,6 +357,34 @@ class ClinicalReview:
     text: str
     items: tuple[ClinicalItem, ...]
     imported: bool
+    # 0.6.0: the same answers as ``text``, by section, and the appointment they were asked for.
+    sections: tuple[ClinicalSection, ...] = ()
+    appointment_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerHeader:
+    """An answered form without its content: what a list of earlier answers shows."""
+
+    request_id: UUID
+    title: str
+    answered_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class PatientAnswers:
+    """The patient's tab: one answer read in full and the other ones only by name and date.
+
+    ``draft_id`` is the actor's own open encounter of the patient, where the answer may be taken;
+    ``writable`` says whether the actor writes in the chart.
+    """
+
+    chart_id: UUID
+    current: ClinicalReview | None
+    others: tuple[AnswerHeader, ...]
+    draft_id: UUID | None
+    writable: bool
+    latest_shown: bool = True
 
 
 def _answered(actor, request_id, *, lock=False):
@@ -389,7 +443,19 @@ def _registration(actor, row):
         value = data[code]
         fields.append(ReviewField(code, q["label"], current, value, bool(value and value != current)))
     token = f"{card.sysid}:{card.revision}" if card else ""
-    return RegistrationReview(row.pk, patient.display_name, patient.revision, token, tuple(fields)), card
+    header = PatientService().header(actor=actor, patient_id=row.patient_id)
+    return RegistrationReview(
+        row.pk,
+        patient.display_name,
+        patient.revision,
+        token,
+        tuple(fields),
+        row.patient_id,
+        header.code,
+        header.age,
+        row.version.name,
+        row.deadline,
+    ), card
 
 
 def _draft(actor, encounter_id):
@@ -399,6 +465,24 @@ def _draft(actor, encounter_id):
     if encounter.header.signed or encounter.header.author_id != actor.pk or not encounter.writable:
         raise NotFound()
     return encounter
+
+
+def _is_clinical(question) -> bool:
+    return not question["destination"].startswith(("patient.", "coverage."))
+
+
+def _asks_clinical(row) -> bool:
+    return any(_is_clinical(question) for _, question in spec.questions(row.version.definition))
+
+
+def _own_draft(actor, patient_id) -> Any:
+    """The actor's open encounter of the patient, the one changed last; never an addendum or a document."""
+    from applications.med_records.service_api import RecordsService
+
+    for item in RecordsService().my_drafts(actor=actor, limit=100):
+        if item.patient_id == patient_id and item.kind == "encounter" and item.subtype != "addendum":
+            return item
+    return None
 
 
 def _clinical(actor, row, chart_id, encounter_id):
@@ -416,16 +500,17 @@ def _clinical(actor, row, chart_id, encounter_id):
         target_id=answer.pk,
     )
     sections = []
+    parts = []
     items = []
     raw = {}
     for section in row.version.definition["sections"]:
-        lines = []
+        rows = []
         for q in section["questions"]:
             dest = q["destination"]
             value = answer.answers.get(q["key"])
-            if dest.startswith(("patient.", "coverage.")) or value in (None, "", []):
+            if not _is_clinical(q) or value in (None, "", []):
                 continue
-            lines.append(f"{q['label']}: {answer_text(q, value)}")
+            rows.append((q["label"], answer_text(q, value)))
             if dest.startswith("records."):
                 allergy = dest == "records.allergies"
                 existing = (
@@ -437,13 +522,32 @@ def _clinical(actor, row, chart_id, encounter_id):
                     key = f"{q['key']}-{n}"
                     raw[key] = (allergy, item)
                     name = item["substance" if allergy else "name"].casefold()
-                    items.append(ClinicalItem(key, answer_text(q, [item]), name in existing))
+                    kind = "allergy" if allergy else "medication"
+                    items.append(ClinicalItem(key, answer_text(q, [item]), name in existing, kind))
                     existing.add(name)
-        if lines:
-            sections.append("\n".join([section["title"], *lines]))
+        if rows:
+            sections.append("\n".join([section["title"], *(f"{label}: {text}" for label, text in rows)]))
+            parts.append(ClinicalSection(section["title"], tuple(rows)))
     return ClinicalReview(
-        row.pk, row.version.name, row.answered_at, "\n\n".join(sections), tuple(items), str(encounter_id) in row.imports
+        row.pk,
+        row.version.name,
+        row.answered_at,
+        "\n\n".join(sections),
+        tuple(items),
+        str(encounter_id) in row.imports,
+        tuple(parts),
+        row.deadline,
     ), raw
+
+
+def _add_item(actor, row, chart_id, key, item) -> None:
+    """One informed allergy or medication into the lists of the chart; the same key never adds it twice."""
+    from applications.med_records.service_api import RecordsService
+
+    allergy, values = item
+    records = RecordsService()
+    add = records.add_allergy if allergy else records.add_medication
+    add(actor=actor, chart_id=chart_id, idempotency_key=f"intake-{row.pk}-{key}", **values)
 
 
 def _key(value: object) -> str:
@@ -1144,35 +1248,52 @@ class IntakeService(ServiceAPI):
 
     @service_method(read_only=True, since="0.1.0")
     def pending(self, *, actor: Any, patient_id: UUID | None = None) -> tuple[PendingReview, ...]:
-        """List registrations awaiting review.
+        """Registrations awaiting review, the nearest appointment first and the past ones at the end; at most 200.
+
+        Each row has the appointment's start and the patient's code (0.6.0). The names are read in one
+        batch; whether the actor changes the registration is asked of a few patients, and each review
+        page asks it again of its own.
         Autorização: leitura da central e alteração no cadastro.
         Erros: NotFound sem central.
         Efeitos: nenhum.
         """
         _center(actor)
-        from applications.med_patients.service_api import PatientService
+        from django.utils import timezone
+
+        from applications.med_patients.service_api import PatientService, clinic_local
 
         rows = (
             _rows(IntakeRequest, actor)
             .filter(registry_pending=True)
             .select_related("version")
-            .only("patient_id", "answered_at", "version__name")
+            .only("patient_id", "answered_at", "deadline", "version__name")
         )
         if patient_id is not None:
             rows = rows.filter(patient_id=as_uuid(patient_id, field="patient_id"))
-        result = []
-        patients = {}
+        today = clinic_local(timezone.now(), actor=actor).replace(hour=0, minute=0, second=0, microsecond=0)
+        coming = list(rows.filter(deadline__gte=today).order_by("deadline", "answered_at")[:MAX_PENDING])
+        past = rows.filter(deadline__lt=today).order_by("-deadline", "answered_at")
+        found = coming + list(past[: MAX_PENDING - len(coming)])
+        if not found:
+            return ()
         service = PatientService()
-        for row in rows.order_by("answered_at"):
-            if row.patient_id not in patients:
-                try:
-                    header = service.header(actor=actor, patient_id=row.patient_id)
-                    patients[row.patient_id] = header.display_name if header.writable else None
-                except NotFound:
-                    patients[row.patient_id] = None
-            if name := patients[row.patient_id]:
-                result.append(PendingReview(row.pk, name, row.version.name, row.answered_at))
-        return tuple(result)
+        ids = tuple(dict.fromkeys(row.patient_id for row in found))
+        patients = {item.sysid: item for item in service.summaries(actor=actor, patient_ids=ids)}
+        if not any(service.header(actor=actor, patient_id=pk).writable for pk in list(patients)[:WRITABLE_PROBES]):
+            return ()
+        return tuple(
+            PendingReview(
+                row.pk,
+                patients[row.patient_id].display_name,
+                row.version.name,
+                row.answered_at,
+                row.deadline,
+                patients[row.patient_id].code,
+                row.patient_id,
+            )
+            for row in found
+            if row.patient_id in patients
+        )
 
     @service_method(read_only=True, since="0.1.0")
     def registration(self, *, actor: Any, request_id: UUID) -> RegistrationReview:
@@ -1269,6 +1390,87 @@ class IntakeService(ServiceAPI):
         )
         return tuple(review for row in rows if (review := _clinical(actor, row, chart_id, encounter_id)[0]).text)
 
+    @service_method(read_only=True, since="0.6.0")
+    def patient_answers(
+        self,
+        *,
+        actor: Any,
+        patient_id: UUID,
+        request_id: UUID | None = None,
+        encounter_id: UUID | None = None,
+    ) -> PatientAnswers:
+        """The patient's tab: the latest answered form in full, or ``request_id``, and the others by name and date.
+
+        Only the answer that comes in full is recorded as read. A form that asks nothing clinical is
+        not listed; at most 20 answers. ``encounter_id`` is the draft the answer would go to; without it,
+        the actor's own open encounter of the patient, when there is one.
+        Autorização: leitura da central e do arquivo clínico.
+        Erros: NotFound sem prontuário legível, com ``request_id`` que não é uma resposta do paciente ou
+        com ``encounter_id`` que não é um rascunho do próprio ator, do paciente.
+        Efeitos: registra a leitura no prontuário.
+        """
+        from applications.med_records.service_api import RecordsService
+
+        patient = as_uuid(patient_id, field="patient_id")
+        wanted = as_uuid(request_id, field="request_id") if request_id is not None else None
+        _center(actor)
+        charts = RecordsService().charts_for_patient(actor=actor, patient_id=patient)
+        if not charts:
+            raise NotFound()
+        draft_id = chart_id = None
+        if encounter_id is not None:
+            header = _draft(actor, encounter_id).header
+            if header.patient_id != patient:
+                raise NotFound()
+            draft_id, chart_id = header.sysid, header.chart_id
+        elif own := _own_draft(actor, patient):
+            draft_id, chart_id = own.sysid, own.chart_id
+        chart = next((item for item in charts if item.sysid == chart_id), charts[0])
+        found = (
+            _rows(IntakeRequest, actor)
+            .filter(patient_id=patient, answered_at__isnull=False)
+            .select_related("version")
+            .order_by("-answered_at", "pk")[:MAX_ANSWERS]
+        )
+        rows = [row for row in found if _asks_clinical(row)]
+        current = next((row for row in rows if wanted in (None, row.pk)), None)
+        if current is None and wanted is not None:
+            raise NotFound()
+        return PatientAnswers(
+            chart.sysid,
+            _clinical(actor, current, chart.sysid, draft_id)[0] if current is not None else None,
+            tuple(AnswerHeader(row.pk, row.version.name, row.answered_at) for row in rows if row is not current),
+            draft_id,
+            chart.writable,
+            bool(rows) and current is rows[0],
+        )
+
+    @service_method(read_only=False, since="0.6.0")
+    def include_item(self, *, actor: Any, patient_id: UUID, request_id: UUID, key: str) -> None:
+        """Add one informed allergy or medication to the lists of the chart, without an encounter.
+
+        The same item is added once, here or by ``import_answer``.
+        Autorização: leitura da central e alteração no arquivo clínico.
+        Erros: NotFound para resposta de outro paciente ou prontuário ilegível; Forbidden para quem só
+        lê o arquivo; InvalidInput para item que a resposta não tem.
+        Efeitos: leitura registrada e o item na lista de alergias ou de medicamentos.
+        """
+        from applications.med_records.service_api import RecordsService
+
+        row = _answered(actor, request_id, lock=True)
+        if row.patient_id != as_uuid(patient_id, field="patient_id"):
+            raise NotFound()
+        charts = RecordsService().charts_for_patient(actor=actor, patient_id=row.patient_id)
+        if not charts:
+            raise NotFound()
+        if not charts[0].writable:
+            raise Forbidden()
+        review, items = _clinical(actor, row, charts[0].sysid, None)
+        if key not in items:
+            raise InvalidInput({"key": [gettext("Confira as respostas selecionadas.")]})
+        if not next(item for item in review.items if item.key == key).duplicate:
+            _add_item(actor, row, charts[0].sysid, key, items[key])
+
     @service_method(read_only=False, since="0.1.0")
     def import_answer(
         self, *, actor: Any, encounter_id: UUID, request_id: UUID, selected: tuple[str, ...] = ()
@@ -1302,9 +1504,7 @@ class IntakeService(ServiceAPI):
             expected_revision=head.revision,
         )
         for key in dict.fromkeys(selected):
-            allergy, values = items[key]
-            add = records.add_allergy if allergy else records.add_medication
-            add(actor=actor, chart_id=head.chart_id, idempotency_key=f"intake-{row.pk}-{key}", **values)
+            _add_item(actor, row, head.chart_id, key, items[key])
         row.imports[str(head.sysid)] = {"by": str(actor.pk), "items": list(selected)}
         row.status = IntakeRequest.Status.RECORD_REVIEWED
         row.save()
@@ -1331,6 +1531,7 @@ class IntakeService(ServiceAPI):
                 appointment.professional_name,
                 row.deadline,
                 bool(row.draft),
+                row.appointment_id,
             )
             for row, appointment, patients in rows
         )

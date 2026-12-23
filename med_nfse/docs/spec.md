@@ -18,7 +18,7 @@ A NFS-e nacional de cada pagamento do consultório (CNPJ), do pagamento no caixa
 
 - **Livro.** O passo "NFS-e" do assistente de configuração cria o livro e dá leitura e alteração aos grupos escolhidos; vem marcado o do perfil Financeiro, que o manifesto alcança pela tabela do livro.
 - **Ler uma nota.** Pede o livro e, além dele, ler o caixa do pagamento.
-- **Alterar.** Cadastrar o emitente pede alteração no livro (a tela fica em Configurações › NFS-e, do administrador). Conferir pagamentos pede alteração no livro; enviar, descartar, substituir ou pedir de novo o cancelamento pede também escrever o caixa da nota.
+- **Alterar.** Cadastrar o emitente pede alteração no livro (a tela fica em Configurações › Financeiro e notas › Notas fiscais, do administrador). Conferir pagamentos pede alteração no livro; enviar, descartar, substituir ou pedir de novo o cancelamento pede também escrever o caixa da nota.
 
 **Cadastro do emitente (#11).**
 
@@ -44,13 +44,21 @@ A NFS-e nacional de cada pagamento do consultório (CNPJ), do pagamento no caixa
 
 - **Tomador.** Com CPF ou CNPJ válido, a nota leva o tomador; sem documento válido, sai sem ele.
 - **Caixa de outro.** Um pagamento de caixa que o ator não lê fica para quem o lê.
-- **Painel.** O painel "NFS-e" na página da conta (`med_finance.charge_panels`) mostra a situação da nota de cada pagamento.
+- **Painel.** O painel "NFS-e" na página da conta (`med_finance.charge_side_panels`) mostra a situação da nota de cada pagamento, e a página do recibo de pagamento (`med_finance.receipt_panels`), a da nota dele.
+
+**Telas (#231).** "Notas e recibos", no Financeiro, reúne a NFS-e e o Receita Saúde em abas:
+
+- **A enviar.** A primeira lista traz as notas prontas e as recusadas, cada recusada com o motivo e "Corrigir". "Enviar todas" conta as notas com tomador e abre a confirmação, com a quantidade, o total e o que falta em cada nota que fica de fora.
+- **Conferência antes do envio.** Lê só os dados guardados: o cadastro do emitente (CNPJ, município, código do serviço e A1), o documento e o nome de quem pagou e a descrição. O emissor não é chamado. A DPS não leva o endereço do tomador, por isso ele não é conferido.
+- **Envio em lote.** Cada nota vai para a fila com a revisão que a pessoa leu, em uma tarefa própria: atualizar a página ou clicar de novo não envia duas vezes, e a recusa de uma não para as outras. A página acompanha o envio e diz quais não foram, por quê e como corrigir.
+- **Corrigir.** Numa nota em revisão ou recusada, corrige quem pagou e a descrição e envia na mesma tela, com o motivo da recusa no alto. O cadastro do paciente não muda. A nota emitida nunca é editada: é substituída ou cancelada pelo estorno.
+- **Emitidas.** Por mês, com a busca por quem pagou ou pelo número, enviada por POST: o texto da busca não vai para o endereço.
 
 **Emissão (#13, ADR 1).**
 
 - **DPS.** Montada no leiaute nacional v1.02, já na forma canônica, e assinada em XMLDSig RSA-SHA1 pelo A1 da clínica (`SignatureService.sign_digests`, só do sistema). O número é reservado uma vez; a DPS assinada fica guardada e é a mesma em toda nova tentativa.
 - **Envio.** Um job envia a DPS ao emissor nacional com o A1 como certificado de cliente (`tls_identity`). Falha de rede ou do emissor é tentada de novo pelo núcleo; uma DPS já recebida (`E0014`) é recuperada pelo `Id`.
-- **Recusa.** Fica com o código do emissor; município fora do emissor nacional (`E0039`) vira `municipality_not_adhered`, com a explicação na tela. Corrigido o cadastro, "Enviar de novo" monta e assina outra DPS com o mesmo número.
+- **Recusa.** Fica com o código do emissor; município fora do emissor nacional (`E0039`) vira `municipality_not_adhered`, com a explicação na tela. Corrigida a nota ("Corrigir") ou o cadastro, o novo envio monta e assina outra DPS com o mesmo número.
 - **DANFSe.** A página da nota autorizada mostra os campos da NT 008 e o link da consulta pública, para imprimir ou salvar em PDF.
 
 **IBS e CBS (#15).** O grupo `IBSCBS` sai pela competência da nota: a partir de 01/10/2026 para quem não é do Simples, de 01/01/2027 para o Simples. O emitente informa só a classificação; o emissor calcula os valores.
@@ -76,6 +84,8 @@ Cada nota do pagamento ainda aberta segue o estorno: a emitida e a substituta a 
 
 **Relatório (#16).** Por mês da emissão, no fuso do consultório: a contagem e o total das notas emitidas e das canceladas, e um ZIP com o XML autorizado de cada nota e o `totais.csv`. O arquivo se chama `nfse-<CNPJ>-<ano>-<mês>.zip`, nunca com o nome de uma pessoa.
 
+**O mês para a contabilidade (#231).** Resultado, no Financeiro, diz quantas notas do período faltam enviar ou foram recusadas e quantos pagamentos estão sem nota, com o link para resolver. O mesmo ZIP do relatório entra nos arquivos do período, com o nome só do período. Só quem lê o livro e o caixa de cada nota vê a conferência e o arquivo.
+
 **Retenção e titular.** A guarda de retenção veta anonimizar o paciente que tem NFS-e emitida, cancelada ou substituída ainda no prazo fiscal: 5 anos contados do primeiro dia do ano seguinte ao do pagamento (CTN, art. 173). O relatório do titular lista o número e a situação de cada nota.
 
 **Situações.**
@@ -98,6 +108,7 @@ Nada é apagado fisicamente.
 - Uma segunda nota para o mesmo pagamento é recusada pelo banco; a substituta é do mesmo pagamento e liga-se à que substitui, uma a caminho por nota.
 - **Quem lê.** Quem não lê o livro, ou é de outra organização, não lê nenhuma nota; quem lê o livro só vê as notas dos caixas que lê.
 - **Conferência.** Pagamento do CNPJ do cadastro vira nota; de caixa que emite pelo profissional, de outro CNPJ ou antes do início, fica sem nota com o motivo.
+- **Lote.** Uma confirmação envia todas as prontas; a repetida não envia de novo, e a recusa de uma não para as outras.
 - **Emissão.** A DPS segue o XSD oficial v1.02 e a assinatura confere com o certificado; a nota emitida guarda a chave e o número; uma resposta perdida é recuperada sem segunda nota.
 - **Recusa.** Município fora do emissor nacional é explicado; a nota pode ser enviada de novo ou descartada.
 - **Estorno.** Em revisão, descarta; emitida, cancela no emissor; enviando, cancela assim que sai; cancelamento recusado pode ser pedido de novo.

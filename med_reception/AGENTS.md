@@ -25,7 +25,7 @@ A recepção sem fila no balcão:
 
 1. O painel nunca mostra o nome completo nem dado clínico; a máscara é do serviço, nunca do template.
 2. O dispositivo guarda o id do link do núcleo, nunca o token. O endereço aparece uma vez, na resposta do cadastro.
-3. O totem e o QR code respondem "chegada registrada" ou "procure a recepção", sem dizer se o CPF existe. O núcleo limita as falhas por link (`failure_limit`).
+3. O totem e o QR code respondem que a chegada está registrada ou que não encontraram a consulta de hoje, com o mesmo texto e a mesma situação para qualquer recusa, sem dizer se o CPF existe. A primeira etapa do totem só conta os números e nunca consulta o cadastro. O CPF nunca vai para um endereço, e o totem volta ao começo sozinho. O núcleo limita as falhas por link (`failure_limit`).
 4. Uma consulta tem uma chamada (rechamar repete a mesma) e um check-in.
 5. Nada é excluído: o dispositivo é revogado.
 

@@ -1,4 +1,6 @@
 {% extends "account/base_entrance.html" %}{% load i18n %}{% block head_title %}{% translate "Teleconsulta" %}{% endblock %}
-{% block content %}<h1>{% if reason == "document" %}{% translate "Documento indisponível" %}{% else %}{% translate "Teleconsulta indisponível" %}{% endif %}</h1>
-<p class="mt-4 text-body" role="status">{% if reason == "provider" %}{% translate "A sala de vídeo está fora do ar no momento. Fale com a clínica." %}{% elif reason == "document" %}{% translate "Este link não entrega mais o documento. Peça à clínica um novo envio." %}{% else %}{% translate "Esta teleconsulta não está mais disponível. Fale com a clínica." %}{% endif %}</p>
-{% endblock %}
+{% block content %}<span class="mb-4 grid size-12 place-items-center rounded-base bg-warning-soft text-fg-warning">{% include "skeleton/web/components/icon.html" with name="warning" %}</span>
+<h1>{% if reason == "document" %}{% translate "Este link não abre mais o documento" %}{% elif reason == "provider" %}{% translate "A sala de vídeo está fora do ar" %}{% else %}{% translate "Este link não abre mais a teleconsulta" %}{% endif %}</h1>
+<p class="mt-1.5 text-sm/6 text-body" role="status">{% if reason == "provider" %}{% translate "O problema não é no seu celular. Tente de novo em alguns minutos ou ligue para a clínica." %}{% elif reason == "document" %}{% translate "Peça à clínica um novo envio do documento: um link novo cancela o antigo." %}{% else %}{% translate "A consulta pode ter mudado de horário ou a clínica enviou um link novo. Veja a última mensagem que você recebeu ou peça outro link à clínica." %}{% endif %}</p>
+{% if reason == "provider" and retry_url %}<p class="mt-6"><a class="btn btn-primary w-full" href="{{ retry_url }}" rel="noreferrer">{% translate "Tentar de novo" %}</a></p>{% endif %}
+{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}{% endblock %}

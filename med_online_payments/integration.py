@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -13,6 +14,7 @@ LINK_STATUS = "med_online_payments.link"
 BANK_LINE_STATUS = "med_online_payments.bank_line"
 TERMINAL_STATUS = "med_online_payments.terminal"
 PREPAYMENT_STATUS = "med_online_payments.prepayment"
+CONNECTION_STATUS = "med_online_payments.connection"
 
 
 def setup_done(*, actor: Any) -> bool:
@@ -82,6 +84,8 @@ def charge_panel(*, actor: Any, charge_id: UUID, request: Any = None) -> dict[st
         ],
         "live": live,
         "can_create": bool(can_create),
+        # The last link ended without a payment: the same button makes it again.
+        "redo": bool(links) and (links[0].expired or links[0].status in ("cancelled", "failed")),
         "writable": account.writable,
         "balance": charge.balance,
         "charge_id": charge_id,
@@ -98,27 +102,152 @@ def charge_panel(*, actor: Any, charge_id: UUID, request: Any = None) -> dict[st
     }
 
 
+def reconciles(*, actor: Any, organization_id: Any = None) -> bool:
+    """Whether "Conciliação" is for the person: who writes the account and reads the clinic's ledger."""
+    from skeleton.service_api import request_memo
+    from skeleton.tenancy.context import current_context
+
+    from .service_api import OnlinePaymentsService
+
+    # The tab of the finance names the organization; only the one of the request has an answer.
+    if organization_id is not None and organization_id != current_context().organization_id:
+        return False
+    return request_memo(
+        "med_online_payments.reconciles", actor.pk, lambda: OnlinePaymentsService().can_reconcile(actor=actor)
+    )
+
+
+def live_link(*, actor: Any, charge_id: UUID) -> Any:
+    """The open link of a charge, for the reminder of the finance (``register_payment_link``, medvita-core#465)."""
+    from applications.med_finance import service_api as finance
+
+    from .service_api import OnlinePaymentsService
+
+    link = OnlinePaymentsService().live_link(actor=actor, charge_id=charge_id)
+    return finance.PaymentLink(url=link.url, expires_at=link.expires_at) if link is not None else None
+
+
+def dunning_notices(*, actor: Any, charge_ids: tuple[UUID, ...]) -> tuple[Any, ...]:
+    """The steps of the dunning scale already sent, for the history of "Cobrar" (``register_charge_notices``)."""
+    from applications.med_finance import service_api as finance
+
+    from .service_api import OnlinePaymentsService
+
+    return tuple(
+        finance.SentNotice(
+            charge_id=item.charge_id,
+            sent_at=item.sent_at,
+            channel=item.channel,
+            label=gettext("Aviso automático %(step)d") % {"step": item.step},
+        )
+        for item in OnlinePaymentsService().dunning_sent(actor=actor, charge_ids=charge_ids)
+    )
+
+
+# ------------------------------------------------------------------------------------ the month (medvita-core#466)
+
+
+def _period(actor: Any, start: date, end: date) -> tuple[Any, ...]:
+    """The bank lines of the period by account, once per request: the checks and the files both read them."""
+    from skeleton.service_api import request_memo
+
+    from .service_api import OnlinePaymentsService
+
+    return request_memo(
+        "med_online_payments.bank_period",
+        (actor.pk, start, end),
+        lambda: OnlinePaymentsService().bank_period(actor=actor, start=start, end=end),
+    )
+
+
+def month_checks(*, actor: Any, start: date, end: date) -> tuple[Any, ...]:
+    """ "Falta conferir antes de enviar": the bank lines of each account still without a pair; counts only."""
+    from django.urls import reverse
+    from django.utils.translation import ngettext
+
+    from applications.med_finance.service_api import MonthCheck
+    from skeleton.tenancy.context import current_context
+
+    page = reverse("med_online_payments:reconciliation", args=(current_context().organization_id,))
+    checks = []
+    for item in _period(actor, start, end):
+        if not item.open:
+            continue
+        text = ngettext("%(count)d linha do banco sem par", "%(count)d linhas do banco sem par", item.open)
+        detail = item.account_name
+        if item.imported_until is not None:
+            detail = gettext("%(account)s · extrato importado até %(day)s") % {
+                "account": item.account_name,
+                "day": item.imported_until.strftime("%d/%m/%Y"),
+            }
+        checks.append(
+            MonthCheck(
+                label=text % {"count": item.open},
+                url=f"{page}?conta={item.ledger_account_id}",
+                detail=detail,
+                action=gettext("Conciliar"),
+            )
+        )
+    return tuple(checks)
+
+
+def month_files(*, actor: Any, start: date, end: date) -> tuple[Any, ...]:
+    """The reconciliation of the period for the accountant, when a bank statement was imported for it."""
+    from django.utils.translation import ngettext
+
+    from applications.med_finance.service_api import MonthFile
+
+    count = sum(item.lines for item in _period(actor, start, end))
+    if not count:
+        return ()
+
+    def read() -> bytes:
+        from .exports import reconciliation_csv
+        from .service_api import OnlinePaymentsService
+
+        return reconciliation_csv(OnlinePaymentsService().bank_period_lines(actor=actor, start=start, end=end))
+
+    return (
+        MonthFile(
+            f"conciliacao-{start.isoformat()}-a-{end.isoformat()}.csv",
+            gettext("Conciliação bancária"),
+            read,
+            detail=ngettext("%(count)d linha do banco", "%(count)d linhas do banco", count) % {"count": count},
+        ),
+    )
+
+
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
     return (
+        # "Conciliação", between "Contas a pagar" and "Recibos de pagamento" (medvita-core#465).
+        SlotContribution(
+            slot="med_finance.tabs",
+            name="med_online_payments.reconciliation",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Conciliação"),
+            order=10,
+            visible=reconciles,
+            url_name="med_online_payments:reconciliation",
+        ),
         SlotContribution(
             slot="med_finance.charge_panels",
             name="med_online_payments.link",
             owner_app=APP_LABEL,
-            label=gettext("Pagamento online"),
+            label=gettext_lazy("Pagamento online"),
             order=40,
             context=charge_panel,
             template="med_online_payments/_charge_panel.html",
         ),
         SlotContribution(
-            slot="med_portal.home_panels",
+            slot="med_portal.home_tasks",
             name="med_online_payments.prepayments",
             owner_app=APP_LABEL,
             label=gettext_lazy("Pagamento antecipado"),
             order=5,
-            context=portal_panel,
-            template="med_online_payments/portal_panel.html",
+            context=portal_tasks,
+            template="skeleton/web/components/action-list.html",
         ),
     )
 
@@ -233,17 +362,74 @@ def register_prepayments() -> None:
     )
 
 
-def portal_panel(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
-    """Panel "Pagamento antecipado" of the portal's home (#49): the appointments waiting for the payment."""
-    from .service_api import OnlinePaymentsService
+def portal_tasks(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
+    """The prepayments on the portal's home (#49, #227): what to pay, until when, and the provider's page.
 
-    rows = OnlinePaymentsService().portal_prepayments(actor=actor)
-    return {"prepayments": rows} if rows else None
+    ``lead`` is what the home says on top of the appointment. While the provider's page is being made
+    the row has no action, and the sentence says so.
+    """
+    from zoneinfo import ZoneInfo
+
+    from applications.med_patients.service_api import clinic_timezone
+
+    from .service_api import OnlinePaymentsService
+    from .templatetags.med_online_payments_format import reais
+
+    found = OnlinePaymentsService().portal_prepayments(actor=actor)
+    if not found:
+        return None
+    zone = ZoneInfo(clinic_timezone(actor=actor).name)
+    rows: list[dict[str, Any]] = []
+    for item in found:
+        until, day = _deadline_text(item.deadline, zone), item.starts_at.astimezone(zone).strftime("%d/%m")
+        words = {"amount": reais(item.amount), "until": until, "day": day}
+        row: dict[str, Any] = {
+            "title": gettext("Pagar a consulta de %(day)s") % words,
+            "detail": gettext("%(amount)s · pague até %(until)s, para não perder o horário") % words,
+            "icon": "billing",
+            "tone": "warning",
+            "appointment_id": item.appointment_id,
+            "patient_id": item.patient_id,
+            "lead": {
+                "holds": True,
+                "eyebrow": gettext("Falta pagar para confirmar"),
+                "detail": gettext(
+                    "%(amount)s, até %(until)s. Sem o pagamento, o horário volta para a agenda. "
+                    "O pagamento abre no Mercado Pago."
+                )
+                % words,
+                "notice": gettext("Horário reservado. Pague até %(until)s, para confirmar.") % words,
+            },
+        }
+        if item.url:
+            row["action"] = {"label": gettext("Pagar agora"), "url": item.url, "subject": row["title"]}
+        else:
+            row["lead"]["detail"] = (
+                gettext(
+                    "%(amount)s, até %(until)s. Estamos preparando a página do pagamento: "
+                    "atualize esta página em alguns segundos."
+                )
+                % words
+            )
+        rows.append(row)
+    return {"rows": rows}
+
+
+def _deadline_text(deadline: Any, zone: Any) -> str:
+    """ "hoje, às 18:00" or "22/12, às 18:00", on the clinic's clock."""
+    from django.utils import timezone
+
+    local = deadline.astimezone(zone)
+    today = timezone.now().astimezone(zone).date()
+    day = gettext("hoje") if local.date() == today else local.strftime("%d/%m")
+    return gettext("%(day)s, às %(hour)s") % {"day": day, "hour": local.strftime("%H:%M")}
 
 
 def register_all() -> None:
     """Called in ``ready()``: the jobs, the webhook, the setup step and the charge's panel."""
+    from applications.med_finance import service_api as finance
     from applications.med_patients.service_api import SetupStep, register_setup_step
+    from skeleton.system.navigation_visibility import register_navigation_visibility
     from skeleton.system.slots import contribute
     from skeleton.web.vocabulary import register_status
 
@@ -294,8 +480,26 @@ def register_all() -> None:
     )
     register_setup_step(
         SetupStep(
-            "med_online_payments.account", gettext("Pagamento online"), "med_online_payments:setup", setup_done, 47
+            "med_online_payments.account",
+            gettext("Pagamento online"),
+            "med_online_payments:setup",
+            setup_done,
+            47,
+            description=gettext_lazy("O paciente paga por Pix ou cartão, pelo link ou no portal, e o caixa registra."),
         )
     )
+    register_status(
+        CONNECTION_STATUS,
+        {
+            "untested": (gettext_lazy("Falta ligar a conta"), "warning"),
+            "connected": (gettext_lazy("Conta ligada"), "success"),
+            "refused": (gettext_lazy("Chaves recusadas"), "danger"),
+        },
+    )
+    register_navigation_visibility("med_online_payments:reconciliation", reconciles)
     for contribution in contributions():
         contribute(contribution)
+    finance.register_payment_link("med_online_payments.link", live_link)
+    finance.register_charge_notices("med_online_payments.dunning", dunning_notices)
+    finance.register_month_checks("med_online_payments.month", month_checks)
+    finance.register_month_files("med_online_payments.month", month_files)

@@ -127,7 +127,7 @@ def test_the_page_saves_and_applies_a_favorite(ready):
     assert favorite.name == "Gastrite" and [item.medication for item in favorite.items] == ["Omeprazol", "Dipirona"]
     fresh = ready.start("rx2")
     page = client.get(reverse("med_prescription:edit", args=(organization, fresh.header.sysid)))
-    assert "Gastrite (2 itens)" in page.content.decode()
+    assert f'value="apply_favorite:{favorite.sysid}"' in page.content.decode()
     applied = client.post(
         reverse("med_prescription:edit", args=(organization, fresh.header.sysid)),
         {
@@ -149,4 +149,4 @@ def test_the_page_saves_and_applies_a_favorite(ready):
     )
     assert retired.status_code == 302
     after = client.get(reverse("med_prescription:favorites", args=(organization,))).content.decode()
-    assert "Favorito “Gastrite” arquivado." in after and 'class="section-heading">Gastrite' not in after
+    assert "Favorito “Gastrite” arquivado." in after and "Nenhuma receita favorita." in after

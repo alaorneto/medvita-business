@@ -1,0 +1,8 @@
+{% load i18n skeleton_format med_equipment_format %}<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Ordens de serviço" %}</caption>
+<thead><tr><th scope="col">{% translate "Ordem" %}</th><th scope="col">{% translate "Abertura" %}</th><th scope="col">{% translate "Resultado" %}</th><th scope="col" class="col-number">{% translate "Custo" %}</th></tr></thead>
+<tbody>{% for row in detail.orders %}<tr>
+<td data-label="{% translate "Ordem" %}"><a class="cell-primary" href="{% url 'med_equipment:order' organization_id row.sysid %}" translate="no">{{ row.code }}</a><span class="cell-secondary">{{ order_kinds|lookup:row.kind }}</span></td>
+<td data-label="{% translate "Abertura" %}">{{ row.opened_at|moment:"date" }}</td>
+<td data-label="{% translate "Resultado" %}">{% if row.status == "open" %}{{ "open"|status_badge:order_domain }}{% else %}{{ row.result|status_badge:order_domain }}{% endif %}</td>
+<td class="col-number" data-label="{% translate "Custo" %}">{% if row.status == "closed" %}{{ row.parts_cost|add:row.service_cost|reais }}{% else %}—{% endif %}</td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhuma ordem de serviço.") hint=_("Abra uma ordem para o conserto ou para um plano.") icon="tasks"|concept_icon %}{% endfor %}</tbody></table></div>

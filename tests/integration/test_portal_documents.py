@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 from django.test import Client
 
+from applications.med_patients.service_api import NoticeResult, PatientService
 from applications.med_portal.tests import scenario
 from applications.med_records.service_api import RecordsService
 from skeleton.testing.documents import pdf_engine_double
@@ -59,8 +60,8 @@ def portal(clinic):
 def test_the_person_lists_and_downloads_only_the_documents_of_the_linked_patient(portal):
     ready, client, base = portal
     mine = issue(ready.clinic, ready.adult, "mine")
-    waiting = issue(ready.clinic, ready.adult, "waiting", pdf=False)
     theirs = issue(ready.clinic, ready.child, "theirs")
+    waiting = issue(ready.clinic, ready.adult, "waiting", pdf=False)
     home = ready.home(client).content.decode()
     assert 'href="' + base + '"' in home
     page = client.get(base).content.decode()
@@ -77,6 +78,26 @@ def test_the_person_lists_and_downloads_only_the_documents_of_the_linked_patient
     member = Client()
     member.force_login(ready.side.reception)
     assert member.get(base).status_code in (403, 404)
+
+
+def test_the_portal_has_the_pdf_made_and_tells_the_patient_once(portal, settings, monkeypatch):
+    """#227: issued without a PDF, the document is not lost; the notice goes when there is something to open."""
+    ready, client, base = portal
+    settings.SKELETON_PUBLIC_URL = "https://app.example.test"
+    sent = []
+    monkeypatch.setattr(PatientService, "send_notice", lambda self, **told: sent.append(told) or NoticeResult(True))
+    document = issue(ready.clinic, ready.adult, "alone", pdf=False)
+    assert sent == [] and "PDF ainda não gerado pela clínica." in client.get(base).content.decode()
+    with pdf_engine_double():
+        run_pending_jobs()
+    page = client.get(base).content.decode()
+    assert document.header.code in page and "Baixar" in page and "PDF ainda não gerado" not in page
+    (notice,) = sent
+    assert notice["idempotency_key"] == f"med_portal:document:{document.header.sysid}"
+    assert notice["text"].endswith("/apps/med_portal/documentos/")
+    assert "Receita" not in notice["text"] and document.header.code not in notice["text"]
+    issue(ready.clinic, ready.child, "child")  # Nobody enters the portal for the child.
+    assert len(sent) == 1
 
 
 def test_a_revoked_link_closes_the_documents_page(portal):

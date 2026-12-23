@@ -21,6 +21,8 @@ A autorização de cada método está na docstring dele e no resumo de [spec.md]
 | `change_status(*, actor, equipment_id, status, occurred_on, reason, retired_reason, expected_revision) -> EquipmentInfo` | Uma transição do ciclo de vida |
 | `list(*, actor, status, kind, location, plan_state) -> tuple[EquipmentInfo, ...]` | A lista filtrada |
 | `kinds(*, actor) -> tuple[str, ...]` | Os tipos do livro, para o filtro |
+| `board(*, actor, state, kind, query, bookings) -> EquipmentBoard` | Os equipamentos por urgência, os parados e vencidos primeiro, com há quanto tempo, a ordem aberta e as consultas marcadas que usam cada um (0.6.0) |
+| `bookings(*, actor, equipment_id, limit) -> EquipmentBookings` | As próximas consultas que usam o equipamento, das agendas que o ator lê, sem o paciente (0.6.0) |
 | `detail(*, actor, equipment_id) -> EquipmentDetail` | A ficha com os planos, a linha do tempo, as ordens, os custos e a depreciação |
 | `add_plan(*, actor, equipment_id, data, idempotency_key) -> PlanInfo` | Um plano novo |
 | `update_plan(*, actor, plan_id, data, expected_revision) -> PlanInfo` | Altera o plano |
@@ -49,7 +51,8 @@ Os DTOs são congelados, e as datas e horas estão em UTC:
 - `PlanInput`, `PlanInfo` e `DuePlan`;
 - `EventInfo` e `OrderInfo`;
 - `CostInfo` e `DepreciationInfo`;
-- `UseSummary` e `ExportFile`.
+- `UseSummary` e `ExportFile`;
+- `EquipmentBoard` (linhas `BoardRow`) e `EquipmentBookings` (linhas `BookingInfo`).
 
 O dinheiro é sempre em centavos inteiros. Nenhum DTO tem dado de paciente.
 
@@ -78,4 +81,5 @@ O dinheiro é sempre em centavos inteiros. Nenhum DTO tem dado de paciente.
 
 ## Histórico de versões
 
+- 0.6.0: a lista por urgência e as consultas marcadas que usam o equipamento (#232).
 - 0.4.0: primeira versão (epic #150).

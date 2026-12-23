@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -38,7 +38,22 @@ APP_LABEL = "med_portal"
 PORTAL_TABLE = "med_portal.portal"
 LIVE = (PortalLink.Status.INVITED, PortalLink.Status.ACTIVE)
 
-__all__ = ["LinkInfo", "PendingTerm", "PortalInfo", "PortalPatient", "PortalService", "TermAcceptance", "TermInfo"]
+# The public page where the patient moves or cancels an appointment (#227), and how long its link lives.
+LINK_TABLE = "med_portal.portallink"
+CHANGE_SCOPE = "change"
+CHANGE_MINUTES = 30
+CHANGEABLE = ("scheduled", "confirmed")
+
+__all__ = [
+    "ChangeLink",
+    "LinkInfo",
+    "PendingTerm",
+    "PortalInfo",
+    "PortalPatient",
+    "PortalService",
+    "TermAcceptance",
+    "TermInfo",
+]
 # The longest text of a term the clinic writes (a page of a consent form, with room to spare).
 TERM_BODY_LIMIT = 20000
 
@@ -86,7 +101,9 @@ class PortalPatient:
     """What the portal shows of a patient of the person: never contacts or documents.
 
     ``scopes`` are the Medvita Core's ``PORTAL_SCOPES`` the person has for the patient (#193): all
-    of them for the patient and the legal representative; a companion's choice otherwise.
+    of them for the patient and the legal representative; a companion's choice otherwise. ``is_self``
+    says the person is the patient, and ``relationship`` is the registry's code of the legal
+    representative ("mother", "father"...), only when asked for (#227).
     """
 
     sysid: UUID
@@ -94,6 +111,16 @@ class PortalPatient:
     display_name: str
     birth_date: date | None
     scopes: tuple[str, ...] = ()
+    is_self: bool = False
+    relationship: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ChangeLink:
+    """The address of the page that moves or cancels an appointment (#227); it exists only in this answer."""
+
+    url: str
+    expires_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -570,6 +597,18 @@ class PortalService(ServiceAPI):
         """
         return Portal.objects.exists()
 
+    @service_method(read_only=True, since="0.6.0")
+    def is_in_use(self, *, actor: Any) -> bool:
+        """Whether patients enter the portal: it is set up and somebody was already invited or signed up (#227).
+
+        The core has no read of its own switch of the portal (Pessoas externas), but it refuses an
+        invitation while it is off: a link is the proof that it was on.
+        Autorização: nenhuma além do contexto (só diz se existe).
+        Erros: nenhum além do contrato.
+        Efeitos: nenhum.
+        """
+        return Portal.objects.exists() and PortalLink.objects.exists()
+
     # ---------------------------------------------------------------- links
 
     @service_method(read_only=True, since="0.4.0")
@@ -915,9 +954,11 @@ class PortalService(ServiceAPI):
     # ---------------------------------------------------------------- inside the portal
 
     @service_method(read_only=True, since="0.4.0", allow_external=True)
-    def my_patients(self, *, actor: Any) -> tuple[PortalPatient, ...]:
+    def my_patients(self, *, actor: Any, with_relationship: bool = False) -> tuple[PortalPatient, ...]:
         """The patients the person of the portal acts for: the ones of their active links.
 
+        ``with_relationship`` (since 0.6.0) also reads what the legal representative is to each patient
+        in the registry, one read per represented patient.
         Autorização: só no portal, pela ligação desta app (``register_portal_patients``).
         Erros: Forbidden fora do portal; NotFound sem acesso externo ativo.
         Efeitos: nenhum.
@@ -927,9 +968,25 @@ class PortalService(ServiceAPI):
 
         access = ExternalAccessService().me(actor=actor)
         scopes: dict[UUID, set[str]] = {}
+        mine: set[UUID] = set()
+        guardians: dict[UUID, UUID] = {}
         for row in PortalLink.objects.filter(access_id=access.sysid, status=PortalLink.Status.ACTIVE):
             seen = set(row.scopes) if row.recipient == PortalLink.Recipient.COMPANION else set(PORTAL_SCOPES)
             scopes.setdefault(row.patient_id, set()).update(seen)
+            if row.recipient == PortalLink.Recipient.PATIENT:
+                mine.add(row.patient_id)
+            elif row.recipient == PortalLink.Recipient.GUARDIAN and row.guardian_id:
+                guardians[row.patient_id] = row.guardian_id
+        relationships: dict[UUID, str] = {}
+        if with_relationship:
+            for patient_id in set(guardians) - mine:
+                try:
+                    found = PatientService().portal_guardians(actor=actor, patient_id=patient_id)
+                except NotFound:
+                    continue
+                relationships[patient_id] = next(
+                    (item.relationship for item in found if item.sysid == guardians[patient_id]), ""
+                )
         return tuple(
             PortalPatient(
                 row.sysid,
@@ -937,9 +994,56 @@ class PortalService(ServiceAPI):
                 row.display_name,
                 row.birth_date,
                 tuple(item for item in PORTAL_SCOPES if item in scopes.get(row.sysid, ())),
+                row.sysid in mine,
+                relationships.get(row.sysid, ""),
             )
             for row in PatientService().portal_patients(actor=actor)
         )
+
+    @service_method(read_only=False, since="0.6.0", allow_external=True)
+    def change_link(self, *, actor: Any, appointment_id: UUID) -> ChangeLink:
+        """The person's way to the page that moves or cancels a future appointment (#227), for 30 minutes.
+
+        The agenda moves and cancels for the patient only from a public link the app checked
+        (``SchedulingService.reschedule_by_patient`` and ``cancel_by_patient``); this one hangs from the
+        person's own active link, which the page checks again.
+        Autorização: só no portal, pelo vínculo do paciente com o escopo ``act`` (agir por ele).
+        Erros: Forbidden fora do portal; NotFound para consulta de paciente por quem a pessoa não age;
+        Conflict("not_changeable") para consulta que já começou, encerrada ou cancelada.
+        Efeitos: emite um link público de uma resposta, válido por 30 minutos.
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+        from skeleton.service_api.external import ExternalAccessService
+        from skeleton.service_api.public_links import PublicLinkService
+
+        pk = as_uuid(appointment_id, field="appointment_id")
+        patients = {item.sysid for item in _acting(actor)}
+        rows = SchedulingService().portal_appointments(actor=actor) if patients else ()
+        found = next((row for row in rows if row.sysid == pk and row.patient_id in patients), None)
+        if found is None:
+            raise NotFound()
+        now = timezone.now()
+        if found.status not in CHANGEABLE or found.starts_at <= now:
+            raise Conflict("not_changeable")
+        access = ExternalAccessService().me(actor=actor)
+        link = (
+            PortalLink.objects.filter(
+                access_id=access.sysid, patient_id=found.patient_id, status=PortalLink.Status.ACTIVE
+            )
+            .exclude(recipient=PortalLink.Recipient.COMPANION)
+            .first()
+        )
+        if link is None:
+            raise NotFound()
+        issued = PublicLinkService().issue(
+            actor=actor,
+            scope=CHANGE_SCOPE,
+            table_key=LINK_TABLE,
+            record_id=link.pk,
+            expires_at=min(now + timedelta(minutes=CHANGE_MINUTES), found.starts_at),
+            max_uses=1,
+        )
+        return ChangeLink(issued.url or issued.path, issued.expires_at)
 
     @service_method(read_only=True, since="0.4.0", allow_external=True)
     def portal_companions(self, *, actor: Any) -> tuple[LinkInfo, ...]:

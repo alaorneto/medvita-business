@@ -1,0 +1,5 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format skeleton_deferred %}{% block title %}{% translate "Fechar o repasse" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'med_payout:home' organization_id %}">{% translate "Repasse" %}</a></li><li><span aria-current="page">{% translate "Fechar o repasse" %}</span></li></ol></nav><h1>{% blocktranslate with start=dates.start|date:"d/m" end=dates.end|date:"d/m/Y" %}Fechar o repasse de {{ start }} a {{ end }}{% endblocktranslate %}</h1><p class="page-description">{% translate "Confira os valores antes de fechar." %}</p></div></div>
+{% translate "Calculando a parte de cada profissional…" as loading %}{% translate "Ver os valores" as open_title %}{% deferred_region "med_payout:close_preview" organization_id=organization_id start=region.0 end=region.1 due=region.2 label=loading title=open_title timeout=60 %}
+{% endblock %}

@@ -388,7 +388,7 @@ def client_for(user):
 def test_the_settings_page_adds_a_rule_and_refuses_a_bad_template(ready):
     org = ready.clinic.org_a.pk
     admin = client_for(ready.side.admin)
-    page = admin.get(reverse("med_messages:settings", args=(org,)))
+    page = admin.get(reverse("med_messages:settings", args=(org,)), follow=True)
     assert page.status_code == 200
     html = page.content.decode()
     assert "Agenda da Dra. Ana" in html and "Lembrete padrão" in html
@@ -409,4 +409,12 @@ def test_the_settings_page_adds_a_rule_and_refuses_a_bad_template(ready):
         },
     )
     assert refused.status_code == 400 and "Use só os marcadores" in refused.content.decode()
-    assert client_for(ready.side.reception).get(reverse("med_messages:settings", args=(org,))).status_code in (403, 404)
+    reception = client_for(ready.side.reception)
+    for route in (
+        "settings_reminders",
+        "settings_rule_add",
+        "settings_templates",
+        "settings_whatsapp",
+        "settings_start",
+    ):
+        assert reception.get(reverse(f"med_messages:{route}", args=(org,))).status_code in (403, 404), route

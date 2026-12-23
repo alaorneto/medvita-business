@@ -1,10 +1,9 @@
-{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Painel de chamada" %} · {{ site_name }}{% endblock %}
-{% block extrahead %}<meta http-equiv="refresh" content="{{ refresh }}">{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n static tz %}{% block title %}{% translate "Painel de chamadas" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<meta http-equiv="refresh" content="{{ refresh }}"><link rel="stylesheet" href="{% static 'med_reception/med_reception.css' %}">{% endblock %}
 {% block app_header %}{% endblock %}{% block app_footer %}{% endblock %}
-{% block main %}<main id="conteudo" tabindex="-1" class="min-h-dvh w-full px-6 py-8 focus:outline-none">
-<h1 class="sr-only">{% blocktranslate %}Painel de chamada · {{ name }}{% endblocktranslate %}</h1>
-{% if current %}<section aria-live="polite" class="card p-10 text-center"><p class="text-2xl text-body">{% translate "Chamando" %}</p><p class="mt-4 text-8xl font-semibold text-heading">{{ current.label }}</p><p class="mt-6 text-4xl text-heading">{{ current.room_name }}</p></section>
-{% else %}<section aria-live="polite" class="card p-10 text-center"><p class="text-3xl text-body">{% translate "Aguarde ser chamado." %}</p></section>{% endif %}
-{% if previous %}<section class="mt-8" aria-labelledby="previous-title"><h2 id="previous-title" class="text-2xl text-heading">{% translate "Chamadas anteriores" %}</h2>
-<ol class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{% for row in previous %}<li class="card p-6 text-center"><p class="text-4xl font-semibold text-heading">{{ row.label }}</p><p class="mt-2 text-xl text-body">{{ row.room_name }} · {{ row.called_at|time:"H:i" }}</p></li>{% endfor %}</ol></section>{% endif %}
-</main>{% endblock %}
+{% block main %}{% timezone zone %}<main id="conteudo" tabindex="-1" class="panel-page focus:outline-none">
+<div class="panel-head"><h1>{% translate "Painel de chamadas" %}<span class="sr-only"> · {{ name }}</span></h1>{% include "skeleton/web/components/live-status.html" with at=now %}</div>
+<section aria-live="polite" class="card panel-call">{% if current %}<p class="panel-call-title">{% translate "Chamando agora" %}</p><p class="panel-call-label">{{ current.label }}</p><p class="panel-call-room">{{ current.room_name }}</p>{% else %}<p class="panel-call-title">{% translate "Aguarde ser chamado." %}</p>{% endif %}</section>
+{% if previous %}<section aria-labelledby="previous-title"><h2 id="previous-title" class="sr-only">{% translate "Chamadas anteriores" %}</h2>
+<ol class="panel-previous">{% for row in previous %}<li class="card"><p class="panel-previous-label">{{ row.label }}</p><p class="panel-previous-room">{{ row.room_name }} · {{ row.called_at|time:"H:i" }}</p></li>{% endfor %}</ol></section>{% endif %}
+</main>{% endtimezone %}{% endblock %}

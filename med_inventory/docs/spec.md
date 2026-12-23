@@ -46,6 +46,14 @@ Os outros aplicativos leem e baixam o estoque pelo serviço (#37).
   - O lote é o informado ou o que vence antes.
 - **Exclusão:** nada é excluído. O item e o local saem por `is_active`, e o local com saldo não fecha.
 
+## Telas (#232)
+
+- **Estoque** (Gestão ou, para quem recebe no balcão, Balcão): os vencidos e os abaixo do mínimo primeiro, cada um com a entrada ou o ajuste já preenchido; a busca vai por `POST`.
+- **Movimentos do item:** o saldo depois de cada movimento, num local ou em todos.
+- **Itens e locais:** as abas Itens, Locais e Mínimos (`?part=`).
+- **Fechar o inventário:** "Revisar contagem" grava e mostra o ajuste de cada linha. A confirmação leva o `digest` da prévia: se a contagem ou o saldo mudou, nada é fechado e as diferenças novas aparecem.
+- **Início:** a linha "Precisa de você" aparece a quem registra, só com contagens.
+
 ## Checklist de app nova
 
 | Item | Aqui |

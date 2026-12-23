@@ -36,6 +36,7 @@ def answer(*, actor: Any, request_id: UUID, post: bool, form: Mapping[str, str])
     """A step of the answer, without the birth date: the template, its context and the HTTP status."""
     from django.db import transaction
 
+    from applications.med_scheduling.service_api import SchedulingService
     from skeleton.tenancy.context import current_context
 
     if not current_context().external:
@@ -47,7 +48,13 @@ def answer(*, actor: Any, request_id: UUID, post: bool, form: Mapping[str, str])
             raise NotFound()
         row, appointment, _patients = found
         local = appointment.starts_at.astimezone(_zone(actor))
-        when = {"date": date_format(local, "d/m/Y"), "time": date_format(local, "H:i")}
+        when = {
+            "date": date_format(local, "d/m/Y"),
+            "time": date_format(local, "H:i"),
+            "appointment_code": appointment.code,
+            # Every practice: the agenda does not say in the portal which one the appointment is of.
+            "clinics": SchedulingService().clinic_contacts(actor=actor),
+        }
         if post and form.get("step") == "submit":
             sent = IntakeService().submit_in_portal(actor=actor, request_id=pk)
             if sent.answered:

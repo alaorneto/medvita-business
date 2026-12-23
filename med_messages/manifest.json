@@ -5,12 +5,12 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.41.0,<0.42.0"
+    "skeleton": ">=0.43.0,<0.44.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.31.1,<0.32.0",
-    "io.medvita.scheduling": ">=0.31.1,<0.32.0"
+    "io.medvita.patients": ">=0.33.1,<0.34.0",
+    "io.medvita.scheduling": ">=0.33.1,<0.34.0"
   },
   "description": "Mensagens aos pacientes (lembrete, confirmação, lista de espera, pesquisa e retorno) pelo canal e pelo consentimento de contato do cadastro do Medvita Core, e campanhas a quem consentiu com marketing.",
   "files": [],
@@ -27,7 +27,7 @@
       "med_messages"
     ],
     "leaves": [
-      "0011_record_infrastructure"
+      "0013_record_infrastructure"
     ]
   },
   "name": "Mensagens",
@@ -62,6 +62,13 @@
             "actions": [
               "read"
             ]
+          },
+          {
+            "table_key": "med_messages.conversationforward",
+            "actions": [
+              "read",
+              "update"
+            ]
           }
         ]
       },
@@ -72,6 +79,13 @@
             "table_key": "med_messages.messagecenter",
             "actions": [
               "read"
+            ]
+          },
+          {
+            "table_key": "med_messages.conversationforward",
+            "actions": [
+              "read",
+              "update"
             ]
           }
         ]
@@ -96,31 +110,12 @@
           "id": "settings",
           "kind": "custom",
           "label": "Mensagens",
-          "order": 30,
+          "order": 10,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.messages",
           "url_name": "med_messages:settings"
-        },
-        {
-          "id": "survey",
-          "kind": "custom",
-          "label": "Pesquisa de satisfação",
-          "order": 40,
-          "organization_admin_only": true,
-          "scope": "organization",
-          "section_id": "settings",
-          "url_name": "med_messages:survey_report"
-        },
-        {
-          "id": "usage",
-          "kind": "custom",
-          "label": "Uso das mensagens",
-          "order": 50,
-          "organization_admin_only": true,
-          "scope": "organization",
-          "section_id": "settings",
-          "url_name": "med_messages:usage"
         }
       ],
       "sections": [
@@ -144,17 +139,21 @@
     "navigation": [
       {
         "action": "read",
-        "label": "Conversas",
-        "subject": "Relacionamento",
+        "icon": "email",
+        "label": "Mensagens",
+        "subject": "Atendimento",
+        "order": 135,
         "table_key": "med_messages.inbox",
         "url_name": "med_messages:inbox"
       },
       {
-        "action": "update",
-        "label": "Campanhas",
-        "subject": "Relacionamento",
-        "table_key": "med_messages.messagecenter",
-        "url_name": "med_messages:campaigns"
+        "action": "read",
+        "icon": "email",
+        "label": "Mensagens",
+        "subject": "Meu trabalho",
+        "order": 210,
+        "table_key": "med_messages.conversationforward",
+        "url_name": "med_messages:forwarded"
       }
     ],
     "outbound_hosts": [
@@ -164,7 +163,12 @@
     "public_links": [
       {
         "scope": "answer",
-        "label": "Confirmar ou cancelar a consulta"
+        "label": "Confirmar, remarcar ou cancelar a consulta",
+        "query": [
+          "acao",
+          "de",
+          "quando"
+        ]
       },
       {
         "scope": "offer",

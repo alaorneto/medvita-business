@@ -2,7 +2,7 @@
 
 The Pagamento online lists the schedules that ask it. Its consumer of ``appointment_booked`` creates
 the charge of the appointment by its origin and a payment link open until the deadline; the portal's
-home shows the link (the slot ``med_portal.home_panels``). Mercado Pago's confirmation registers the
+home shows the link (the slot ``med_portal.home_tasks``). Mercado Pago's confirmation registers the
 payment and confirms the appointment for the patient; past the deadline, the appointment, the charge
 and the link are cancelled. The provider is always the core's ``outbound_double``.
 """
@@ -66,7 +66,9 @@ def prepaid(booking, settings):  # noqa: F811 - the fixture imported above
 def book_and_link(prepaid):
     """The patient books in the portal; the consumer and the link's job run against the double."""
     client = prepaid.enter()
-    assert prepaid.book(client, prepaid.ready.adult, 8).status_code == 302
+    booked = prepaid.book(client, prepaid.ready.adult, 8)
+    assert booked.status_code == 302
+    prepaid.after = booked.url
     with outbound_double() as outbound:
         outbound.respond("POST", payments.PREFERENCES, status=201, json={"id": "123-abc", "init_point": payments.PAGE})
         run_pending_jobs()
@@ -89,7 +91,13 @@ def test_the_booking_is_confirmed_only_once_paid(prepaid):
     assert row.deadline <= appointment.starts_at and row.deadline <= row.created_at + timedelta(hours=24)
     assert row.deadline > timezone.now()
     home = client.get(prepaid.url()).content.decode()
-    assert "Pagamento antecipado" in home and payments.PAGE.replace("&", "&amp;") in home and "R$" in home
+    page = payments.PAGE.replace("&", "&amp;")
+    assert "Falta pagar para confirmar" in home and "Pagar agora" in home and "R$ 250,00" in home
+    # What to pay is on top, once, and the time is not moved while it waits for the payment.
+    assert home.count(page) == 1 and "O que falta fazer" not in home
+    assert "Cancelar" in home and "Remarcar" not in home
+    # Right after the booking the page says the hour is reserved and until when to pay (#227).
+    assert "Horário reservado. Pague até " in client.get(prepaid.after).content.decode()
     with prepaid.clinic.as_user(prepaid.clinic.a.reception) as actor:
         charge = FinanceService().charge(actor=actor, charge_id=row.charge_id).charge
     assert (charge.appointment_id, charge.origin_app, charge.total) == (appointment.sysid, "med_online_payments", 25000)
@@ -100,7 +108,22 @@ def test_the_booking_is_confirmed_only_once_paid(prepaid):
         row.refresh_from_db()
     (appointment,) = prepaid.booked()
     assert (row.status, appointment.status) == ("paid", "confirmed")
-    assert "Pagamento antecipado" not in client.get(prepaid.url()).content.decode()
+    home = client.get(prepaid.url()).content.decode()
+    assert "Falta pagar" not in home and "Sua próxima consulta" in home and "Remarcar" in home
+
+
+def test_while_the_payment_page_is_made_the_home_says_so(prepaid):
+    client = prepaid.enter()
+    booked = prepaid.book(client, prepaid.ready.adult, 8)
+    text = client.get(booked.url).content.decode()
+    # The consumer did not run yet: the hour is reserved, never "confirmed".
+    assert "Horário reservado:" in text and "Pagar agora" not in text
+    with outbound_double() as outbound:
+        outbound.respond("POST", payments.PREFERENCES, status=503, json={})
+        run_pending_jobs()  # The provider is out: the job tries again later.
+    text = client.get(booked.url).content.decode()
+    assert "Falta pagar para confirmar" in text and "Estamos preparando a página do pagamento" in text
+    assert "Pagar agora" not in text
 
 
 def test_past_the_deadline_unpaid_the_appointment_and_the_charge_are_cancelled(prepaid):

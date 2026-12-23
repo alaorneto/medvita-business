@@ -1,0 +1,15 @@
+{% load i18n skeleton_format med_equipment_format %}<section class="card mb-6" aria-labelledby="card-heading"><h2 id="card-heading" class="mb-4">{% translate "Ficha" %}</h2><dl class="form-grid value-grid">
+<div class="field field-span-4"><dt>{% translate "Fabricante e modelo" %}</dt><dd>{{ item.manufacturer|default:"—" }} {{ item.model }}</dd></div>
+<div class="field field-span-4"><dt>{% translate "Número de série" %}</dt><dd><span translate="no">{{ item.serial_number|default:"—" }}</span></dd></div>
+<div class="field field-span-4"><dt>{% translate "Registro na Anvisa" %}</dt><dd><span translate="no">{{ item.anvisa_registration|default:"—" }}</span></dd></div>
+<div class="field field-span-4"><dt>{% translate "Classe de risco" %}</dt><dd>{{ item.risk_class|default:"—" }}</dd></div>
+<div class="field field-span-4"><dt>{% translate "Local" %}</dt><dd>{{ item.location|default:"—" }}</dd></div>
+<div class="field field-span-4"><dt>{% translate "Responsável" %}</dt><dd>{{ professional_names|lookup:item.responsible_id|default:"—" }}</dd></div>
+<div class="field field-span-4"><dt>{% translate "Fornecedor" %}</dt><dd>{{ supplier_names|lookup:item.supplier_id|default:"—" }}</dd></div>
+<div class="field field-span-4"><dt>{% translate "Aquisição" %}</dt><dd>{{ item.acquired_on|date:"d/m/Y"|default:"—" }}{% if item.acquisition_value is not None %} · {{ item.acquisition_value|reais }}{% endif %}</dd></div>
+<div class="field field-span-4"><dt>{% translate "Fim da garantia" %}</dt><dd>{{ item.warranty_until|date:"d/m/Y"|default:"—" }}</dd></div>
+<div class="field field-span-4"><dt>{% translate "Valor contábil" %}</dt><dd>{% if detail.depreciation %}{{ detail.depreciation.book_value|reais }} <span class="cell-secondary">{% blocktranslate with monthly=detail.depreciation.monthly|reais months=detail.depreciation.months %}{{ monthly }} por mês, {{ months }} meses{% endblocktranslate %}</span>{% else %}—{% endif %}</dd></div>
+<div class="field field-span-4"><dt>{% translate "Custo total" %}</dt><dd>{{ detail.total_cost|reais }}</dd></div>
+<div class="field field-span-4"><dt>{% translate "Usos" %}</dt><dd>{{ item.usage_count }} <span class="cell-secondary">{% blocktranslate with count=uses.uses %}{{ count }} nos últimos 30 dias{% endblocktranslate %}</span></dd></div>
+{% if item.notes %}<div class="field field-span-12"><dt>{% translate "Observações" %}</dt><dd>{{ item.notes|linebreaksbr }}</dd></div>{% endif %}</dl></section>
+<section class="card mb-6" aria-labelledby="recent-heading"><h2 id="recent-heading" class="mb-4">{% translate "Histórico recente" %}</h2>{% include "med_equipment/_timeline.html" with events=detail.timeline|slice:":3" %}</section>

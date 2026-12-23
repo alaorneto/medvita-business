@@ -4,7 +4,7 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
 
 ## Contract
 
-**Dependências.** Pacientes (o cadastro, os responsáveis, `register_portal_patients` e `portal_patients`, as finalidades e o consentimento no portal, o aviso no canal preferido, o passo do assistente e o painel da página do paciente), Agenda (a marcação online), Financeiro (os recibos) e Prontuário (os documentos emitidos), pelo `service_api` e pelos eventos. O acesso externo, o convite e o portal são do núcleo (`ExternalAccessService`, `docs/portal.md` do Skeleton).
+**Dependências.** Pacientes (o cadastro, os responsáveis, `register_portal_patients` e `portal_patients`, as finalidades e o consentimento no portal, o aviso no canal preferido, a área de configuração e o painel da página do paciente), Agenda (a marcação online), Financeiro (os recibos) e Prontuário (os documentos emitidos), pelo `service_api` e pelos eventos. O acesso externo, o convite e o portal são do núcleo (`ExternalAccessService`, `docs/portal.md` do Skeleton).
 
 **Tabelas.**
 
@@ -16,7 +16,7 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
 
 **Acesso.**
 
-- **Portal.** O passo "Portal do paciente" do assistente cria o portal e dá leitura e alteração aos grupos escolhidos. Vem marcado o grupo do perfil Recepção, que o manifesto alcança pela tabela do portal. Ligar o portal da organização fica com quem gerencia pessoas externas (Administração › Pessoas externas).
+- **Portal.** Configurações › Mensagens e portal › Portal cria o portal e dá leitura e alteração aos grupos escolhidos. Vem marcado o grupo do perfil Recepção, que o manifesto alcança pela tabela do portal. Ligar o portal da organização fica com quem gerencia pessoas externas (Administração › Pessoas externas); a página leva até lá. Não é passo do assistente da clínica (#227): "Agora não" sai sem gravar, e a clínica atende sem o portal.
 - **Ver as ligações.** Pede a leitura do portal e a do cadastro do paciente.
 - **Convidar e revogar.** Pedem alteração no portal e no cadastro do paciente.
 - **No portal.** A pessoa admitida vê só os pacientes das ligações ativas do acesso dela. O resolver da app (`register_portal_patients`) os entrega ao Medvita Core, e nenhuma concessão em contêiner é usada.
@@ -58,37 +58,56 @@ O portal da clínica para o paciente: ele, ou o representante legal, entra por c
 1. O paciente maior de idade (pela data de nascimento do cadastro) pode autorizar, na clínica, um responsável que não é o representante legal a acompanhá-lo no portal: o cônjuge, um filho, um cuidador.
 2. No painel da página do paciente, quem altera marca o que o acompanhante vê (agenda, documentos, recibos) e convida. A ligação grava os escopos, quem registrou a autorização e quando; sem escopo, ou para paciente menor ou sem data de nascimento, o convite é recusado.
 3. O resolver entrega ao Medvita Core o par (paciente, escopos), e cada leitura do portal pede o seu escopo (`PatientService.portal_patients(scope=...)`). O acompanhante nunca age pelo paciente (escopo `act`): não marca consulta, não responde pré-consulta, não aceita termo, não pede renovação de receita.
-4. Na página inicial, o paciente acompanhado aparece com "Você acompanha este paciente". O paciente, ou o representante, vê os acompanhantes em "Acompanhantes" (`acompanhantes/`), com o que cada um vê, e retira o acesso; a clínica também revoga pelo painel. Mudar os escopos é revogar e convidar de novo: a autorização é sempre a registrada.
+4. Na página inicial, o paciente acompanhado aparece com "Você acompanha este paciente.", sem os botões de remarcar, cancelar, marcar ou entrar na teleconsulta. O paciente, ou o representante, vê os acompanhantes em "Acompanhantes" (`acompanhantes/`), com o que cada um vê, e retira o acesso; a clínica também revoga pelo painel. Mudar os escopos é revogar e convidar de novo: a autorização é sempre a registrada.
 
-**Página do portal.** `/portal/<organização>/apps/med_portal/` lista os pacientes da pessoa: nome, código e data de nascimento, por `PortalService.my_patients` (`allow_external`).
+**Página inicial (#227).** `/portal/<organização>/apps/med_portal/` abre no que a pessoa precisa agora:
 
-**Painéis da página inicial (#47).** Depois dos pacientes, a página desenha o encaixe `med_portal.home_panels` (contrato em [service-api.md](service-api.md#encaixe-oferecido)). Cada app mostra ali o que a pessoa tem a fazer, sem dependência entre as apps. A Pré-consulta lista os formulários pendentes, e a resposta é na página dela (`/portal/<organização>/apps/med_intake/<pedido>/`).
+1. **A próxima consulta** de quem ela pode ver a agenda: o dia, a hora, o profissional e o local, no relógio da clínica. Com pagamento pendente, o quadro diz o valor, o prazo e o que acontece sem ele, com "Pagar agora". Na hora da teleconsulta, "Entrar na sala" vai para o topo. Sem consulta, a página diz isso e oferece "Marcar consulta".
+2. **O que falta fazer:** o pagamento, a pré-consulta e os termos, cada um com o seu botão. Vem das apps ativas pelo encaixe `med_portal.home_tasks` ([contrato](service-api.md#encaixes-oferecidos)); o Portal não conhece nenhuma delas.
+3. **As outras consultas,** cada uma com a página própria (`consultas/<consulta>/`), e **os documentos dos últimos 14 dias.** O Portal não sabe o que a pessoa já leu, por isso "recentes", e não "novos".
+4. **Outros serviços:** só os cartões que levam a uma página que existe.
 
-**Pagamento antecipado (#49).** É do Pagamento online: numa agenda que o pede, a consulta marcada aqui só é confirmada depois do pagamento pelo link, que o painel "Pagamento antecipado" da página inicial mostra (`med_online_payments/docs/spec.md`). O Portal não sabe de pagamento.
+O nome do paciente só aparece quando a pessoa vê mais de um, ou não é ela mesma.
 
-**Recibos (#48).** "Recibos" (`recibos/`) lista os recibos dos pacientes da pessoa, do mais recente ao mais antigo, até 50, por `FinanceService.portal_receipts`. Cada um abre a segunda via (`recibos/<recibo>/`), relida a cada pedido por `portal_receipt`, para imprimir ou salvar em PDF pelo navegador; o anulado vem marcado. Recibo de outro paciente responde como inexistente.
+**Remarcar e cancelar (#227).** Os botões do quadro pedem ao Portal um link público curto da própria pessoa (`change_link`): 30 minutos, nunca depois do começo da consulta, e uma resposta só. A página do link:
+
+- diz o que acontece antes de confirmar: o horário fica livre para outra pessoa, e o que já foi pago é com a clínica;
+- confere de novo a ligação, que não pode ser de acompanhante, e a consulta do paciente;
+- recusa a resposta quando a consulta mudou depois que a página abriu, ou quando o horário escolhido foi ocupado;
+- grava pela Agenda, com as regras dela: `cancel_by_patient` e `reschedule_by_patient`, e só os horários publicados.
+
+"Remarcar" não aparece para agenda ou tipo que a clínica não publica, nem enquanto a consulta espera o pagamento antecipado, cujo prazo é do horário marcado.
+
+**Marcar (#46, #227).** Dois passos: o que marcar e o horário. O segundo mostra uma semana por vez, e o botão diz para quem, o dia e a hora ("Marcar para Pedro: 22/12, às 09:00"). Quem representa mais de um paciente escolhe para quem é, com o que ela é de cada um e a idade. Depois de marcar, a página inicial diz que o horário está reservado e, com pagamento antecipado, até quando pagar.
+
+**Pagamento antecipado (#49).** É do Pagamento online: numa agenda que o pede, a consulta marcada aqui só é confirmada depois do pagamento (`med_online_payments/docs/spec.md`). O Portal não sabe de pagamento.
+
+**Recibos (#48).** "Recibos" (`recibos/`) lista os recibos dos pacientes da pessoa, do mais recente ao mais antigo, até 50, por `FinanceService.portal_receipts`. Cada um abre a segunda via (`recibos/<recibo>/`), relida a cada pedido por `portal_receipt`, com "Salvar ou imprimir" e a explicação para o celular; a lista mostra primeiro o valor e a data, e a situação só quando o recibo foi anulado. Recibo de outro paciente responde como inexistente.
 
 **Documentos (#198).** "Documentos" (`documentos/`) lista os documentos emitidos dos pacientes cuja ligação tem o escopo `documentos`, do mais recente ao mais antigo, até 50, por `RecordsService.portal_documents`:
 
-- cada um mostra o título, o tipo, o código, o paciente, o dia (no relógio da clínica) e o profissional, nunca o texto;
+- cada um mostra primeiro o título e o dia (no relógio da clínica), depois o profissional, o paciente e o código, nunca o texto;
 - "Baixar PDF" (`documentos/<documento>/<pdf>/`) pede ao Medvita Core o endereço do download do portal (`portal_document_url`, que grava a impressão na trilha do prontuário com a origem `portal`) e redireciona para ele; o PDF assinado vem marcado "Assinado" e tem a preferência;
 - o núcleo pergunta de novo ao Prontuário a cada download: rascunho, documento substituído, de outro paciente ou de uma ligação revogada responde 404, e o endereço só leva `sysid`s;
-- sem PDF gerado pela clínica, o documento aparece com "PDF ainda não gerado pela clínica.".
+- enquanto não há PDF, o documento aparece com "PDF ainda não gerado pela clínica.": a página não mostra o texto, então é o PDF que o paciente lê.
 
 O Receita Saúde não tem PDF aqui: o recibo é emitido e guardado no sistema da Receita Federal, onde o paciente o consulta.
 
-**Aviso de novidade (#194).** Um recibo emitido no caixa (`med_finance.receipt_issued`) ou um documento emitido no prontuário (`med_records.document_issued`) vira um aviso ao paciente, no canal preferido do cadastro, por `PatientService.send_notice` (finalidade `med_patients.contact`, que confere o contato e o consentimento a cada aviso):
+**Aviso de novidade (#194).** Um recibo emitido no caixa (`med_finance.receipt_issued`) ou um documento do prontuário com o PDF pronto vira um aviso ao paciente, no canal preferido do cadastro, por `PatientService.send_notice` (finalidade `med_patients.contact`, que confere o contato e o consentimento a cada aviso):
 
 - só para o paciente com uma ligação ativa (dele, do representante ou de um acompanhante);
-- o texto diz só que há um recibo ou um documento novo no portal e o endereço do portal (`ExternalAccessService.portal_url`), nunca o tipo do documento, o valor ou um nome;
+- o texto diz só que há um recibo ou um documento novo no portal e o endereço da página que o lista (Documentos ou Recibos, por `ExternalAccessService.portal_url`), nunca o tipo do documento, o valor ou um nome;
 - um aviso por recibo ou documento (a chave é o registro); a falha do provedor não é tentada de novo: o portal já mostra a novidade;
+- **o documento é avisado quando há o que abrir (#227).** Na emissão (`med_records.document_issued`), um job pede o PDF como quem emitiu, se ninguém o pediu; o pedido fica na trilha do prontuário em nome dele. Todo pedido de PDF (`med_records.document_pdf_requested`) leva a outro job, que espera o PDF ficar pronto por até 6 tentativas, cerca de 15 minutos. Se só há PDF com falha, ninguém é avisado, e um novo pedido da clínica recomeça a espera. Sem acesso ativo ao portal, nada disso roda;
 - a pré-consulta não ganha aviso daqui: o pedido já vai ao paciente com o link dele.
 
-**Termos e consentimentos (#132).
+**Contato da clínica (#227).** Toda página do portal, e a do link que remarca ou cancela, termina com "Falar com a clínica" (o telefone, para ligar) e "Como chegar" (o endereço num mapa), do cadastro da Agenda. Sem telefone nem endereço, o pé não aparece. Com mais de uma unidade, a página do link mostra a da consulta, e as do portal mostram todas, porque a Agenda não diz ao portal a unidade de cada consulta. A segunda via do recibo é impressa sem ele.
 
-1. Em Configuração › Termos do portal, quem altera o portal escreve um termo para uma finalidade de consentimento do cadastro (uma por finalidade), com título e texto. O termo nasce na versão 1.
-2. Mudar o texto publica uma versão nova, e o portal pede o aceite de novo. O mesmo texto não muda a versão. Desativar o termo faz o portal parar de pedi-lo, e os aceites ficam.
-3. No portal, o painel "Termos para aceitar" da página inicial lista, para cada paciente da pessoa, os termos ativos ainda não aceitos na versão atual. A página do termo mostra o texto e pede "Li o termo e aceito".
+**Termos e consentimentos (#132).**
+
+1. Em Configurações › Mensagens e portal › Termos, com "Novo termo", quem altera o portal escreve um termo para uma finalidade de consentimento do cadastro (uma por finalidade), com título e texto. O termo nasce na versão 1.
+2. Mudar o texto publica uma versão nova, e o portal pede o aceite de novo; a página avisa antes ("Quem já aceitou precisará aceitar a versão nova."). O mesmo texto não muda a versão. Desativar o termo faz o portal parar de pedi-lo, e os aceites ficam.
+3. No portal, "O que falta fazer" da página inicial lista, para cada paciente da pessoa, os termos ativos ainda não aceitos na versão atual. A página do termo mostra o texto, diz por quem é o aceite e pede "Li o termo e aceito" ao lado do botão.
 4. O aceite grava a evidência e o consentimento no cadastro:
    - **a evidência:** a versão, o paciente, o acesso externo e a conta de quem aceitou (o paciente ou o representante legal), a hora e o resumo SHA-256 do texto;
    - **o consentimento:** `PatientService.grant_consent_in_portal`, com `collected_via="portal"`, o número da versão e, na nota, o registro da evidência. A versão nova revoga o consentimento da versão anterior.
@@ -98,7 +117,7 @@ O Receita Saúde não tem PDF aqui: o recibo é emitido e guardado no sistema da
 
 ## Acceptance
 
-- A app ativa sobre Pacientes, e o assistente cria o portal.
+- A app ativa sobre Pacientes, e a aba Portal da configuração cria o portal, sem ser passo do assistente.
 - Quem altera o cadastro e o portal convida o paciente e o representante legal pelo e-mail do cadastro; o responsável que não é representante legal e o cadastro sem e-mail são recusados.
 - Entrar pelo convite dá acesso ao portal, e o paciente vê só o próprio cadastro.
 - O representante legal de dois pacientes vê os dois; outra pessoa não vê nenhum.
@@ -110,5 +129,7 @@ O Receita Saúde não tem PDF aqui: o recibo é emitido e guardado no sistema da
 - O recibo ou o documento novo do paciente com acesso vira um aviso no canal preferido, só com o endereço do portal; sem acesso ou com o acesso revogado, nada vai.
 - Com a inscrição aberta, só o paciente adulto do e-mail verificado e da data de nascimento do cadastro entra sozinho; qualquer outro vê a resposta neutra.
 - O acompanhante é convidado só com escopos e para paciente maior de idade; vê só o que foi escolhido, não marca nem aceita termo, e o paciente o retira no portal.
-- A página inicial mostra os painéis das apps ativas, e a pré-consulta pendente do paciente ligado aparece nela.
+- A página inicial abre na próxima consulta e no que falta fazer, com as linhas e os cartões das apps ativas; a pré-consulta pendente do paciente ligado aparece nela.
+- Quem age pelo paciente remarca ou cancela pelo portal, com as regras da Agenda; o acompanhante, outra pessoa e a página aberta antes de uma mudança são recusados.
+- Uma app de outro repositório oferece a página dela na página inicial só pelo encaixe.
 - O aceite de um termo grava a versão, a hora, o acesso e o resumo do texto, e cria o consentimento no cadastro; termo alterado pede novo aceite, e o aceite de uma página antiga é recusado.

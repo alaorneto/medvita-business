@@ -54,13 +54,13 @@ Os erros de campo vêm em `InvalidInput` com o nome do campo da tela: `name`, `d
   - `clinic_timezone` (a data e a hora da consulta na página do portal);
   - eventos `med_scheduling.appointment_cancelled` e `appointment_rescheduled` (consumidores `med_intake.cancel_on_cancelled` e `med_intake.deadline_on_rescheduled`);
   - o próprio `med_intake.form_answered` (consumidor `med_intake.revoke_on_answered`: revoga o link do pedido respondido no portal, onde a página não enfileira job);
-  - encaixes `med_scheduling.appointment_actions` ("Enviar pré-consulta", `med_intake.send`) e `med_scheduling.appointment_panels` ("Pré-consulta", `med_intake.requests`).
+  - encaixes `med_scheduling.appointment_actions` ("Enviar pré-consulta", `med_intake.send`), `med_scheduling.appointment_panels` ("Pré-consulta", `med_intake.requests`) e `med_scheduling.turn_highlights` ("Pré-consulta", `med_intake.turn_answered`, ordem 30: quando a resposta chegou, só para quem lê o prontuário e nunca uma resposta).
 - **Núcleo:**
   - `AccessService` (`capabilities` e `grant_record_access` no `setup`);
   - `PublicLinkService` (escopo `answer`, `register_public_link("med_intake.answer")`), `EventService` e `JobService` (o job `med_intake.revoke_link`, que desativa o link depois de uma resposta ou de um bloqueio: a página não desativa o próprio link enquanto o núcleo conta o uso dele);
-  - `register_status("med_intake.request")`;
+  - `register_status("med_intake.request")`, `"med_intake.form"` e `"med_intake.item"`;
   - `runtime.portal_urls` (a página da resposta no portal, `/portal/<organização>/apps/med_intake/<pedido>/`).
-- **Encaixe do Portal do paciente:** `med_portal.home_panels` ("Pré-consultas pendentes", `med_intake.pending`), pelo nome, sem depender do Portal.
+- **Encaixe do Portal do paciente:** `med_portal.home_tasks` ("Responder a pré-consulta", `med_intake.pending`), pelo nome, sem depender do Portal.
 - **Registries de `med_patients`:** `register_setup_step("med_intake.center", order 70)`, `register_timeline_provider("med_intake.requests")` e `register_patient_data_provider("med_intake.requests")`.
 
 **Evento publicado:** `med_intake.form_answered` (tabela `med_intake.intakerequest`, campos `appointment` e `patient`, os `sysid`).
@@ -69,6 +69,9 @@ Os erros de campo vêm em `InvalidInput` com o nome do campo da tela: `name`, `d
 
 - 0.1.0: primeira versão (epic #170).
 - 0.4.0: a pré-consulta no portal do paciente (#47): `portal_requests`, `submit_in_portal`, `PortalIntake` e `PortalSubmission`, a página da resposta no portal e o consumidor `med_intake.revoke_on_answered`.
+- 0.6.0:
+  - `PortalIntake.appointment_id`, e a pendência em "O que falta fazer" da página inicial do portal (#227);
+  - `patient_answers` (`PatientAnswers`, `AnswerHeader`) e `include_item`; `ClinicalReview.sections` (`ClinicalSection`) e `appointment_at`, `ClinicalItem.kind`; em `PendingReview`, a consulta, o código e o paciente; em `RegistrationReview`, o paciente, a idade, o formulário e a consulta, todos no fim e com padrão; `pending` passa a ordenar pela consulta; o destaque `med_intake.turn_answered` (#229).
 
 ## Revisão das respostas
 
@@ -76,10 +79,12 @@ Todos os métodos recebem `actor` por nome. As consultas exigem leitura da centr
 
 | Método | Resultado e autorização |
 |---|---|
-| `pending(patient_id=None)` | Pedidos com dados de cadastro pendentes para quem pode alterar o paciente. |
+| `pending(patient_id=None)` | Pedidos com dados de cadastro pendentes para quem pode alterar o cadastro, a consulta mais próxima primeiro e as passadas no fim, até 200. |
 | `registration(request_id)` | `RegistrationReview` com campos de cadastro, revisão do paciente e identificador de versão do convênio. |
 | `review_registration(request_id, expected_revision, coverage_token, selected)` | Aplica os códigos escolhidos pelo serviço de Pacientes. Tupla vazia dispensa. Recusa revisão antiga, restrição e anonimização. |
 | `clinical_answers(patient_id, encounter_id=None)` | Respostas clínicas de quem lê o prontuário, com `record_read` por resposta. Se informado, o atendimento precisa ser rascunho próprio do paciente. |
+| `patient_answers(patient_id, request_id=None, encounter_id=None)` | `PatientAnswers` de quem lê o prontuário: uma resposta completa (a mais recente ou a pedida), com `record_read` só dela, as outras só pelo nome e pela data, e o rascunho próprio do paciente, se houver. |
+| `include_item(patient_id, request_id, key)` | Leva uma alergia ou um medicamento informado para a lista do prontuário, uma vez, de quem altera o arquivo clínico. |
 | `import_answer(encounter_id, request_id, selected=())` | Grava a seção `med_intake.answers` uma vez por rascunho e resposta. A tupla indica as chaves dos itens aceitos nas listas clínicas. |
 
 A guarda da resposta e das revisões usa `med_intake.answers` em `register_retention_guard`. A automação consome marcação e remarcação e usa os jobs `med_intake.scan` (ator) e `med_intake.deliver` (sistema). O registro público de serviços permite descobrir Mensagens quando ativa. A declaração `IntakeService.link_messages` oferece o tipo `med_intake.invitation`.

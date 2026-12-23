@@ -619,6 +619,21 @@ class TelehealthService(ServiceAPI):
             return False
         return _is_professional(actor, row)
 
+    @service_method(read_only=True, since="0.6.0")
+    def attends(self, *, actor: Any, appointment_id: UUID) -> bool:
+        """Whether the actor is the professional of the appointment's schedule, whatever the hour (#230).
+
+        Who attends enters the room, when it is open, and writes the encounter; everyone else only follows it.
+        Autorização: leitura da teleconsulta e da consulta.
+        Erros: nenhum: sem sala ou sem leitura, ``False``.
+        Efeitos: nenhum.
+        """
+        try:
+            row = _room(actor, appointment_id)
+        except (NotFound, Forbidden):
+            return False
+        return _is_professional(actor, row)
+
     @service_method(read_only=False, since="0.4.0")
     def enter(self, *, actor: Any, appointment_id: UUID) -> IssuedRoomLink:
         """The professional's entry into the room: a link of a few minutes that signs the credential and redirects.
@@ -875,17 +890,25 @@ class TelehealthService(ServiceAPI):
     def portal_rooms(self, *, actor: Any) -> tuple[PortalRoom, ...]:
         """The teleconsultations not ended of the patients the person acts for, with whether the room takes them now.
 
-        Autorização: só no portal, pelos pacientes da pessoa (``portal_appointments`` da agenda).
+        A companion follows the agenda but never answers for the patient, whose term is accepted at the
+        door of the room: their patients' rooms are not listed (#227).
+        Autorização: só no portal, pelos pacientes por quem a pessoa age (escopo ``act``).
         Erros: Forbidden fora do portal.
         Efeitos: nenhum.
         """
+        from applications.med_patients.service_api import PatientService
         from applications.med_scheduling.service_api import SchedulingService
 
         now = timezone.now()
+        acting = {item.sysid for item in PatientService().portal_patients(actor=actor, scope="act")}
+        if not acting:
+            return ()
         appointments = {
             item.sysid: item
             for item in SchedulingService().portal_appointments(actor=actor)
-            if item.modality == "telehealth" and item.status in ("scheduled", "confirmed", "arrived", "in_progress")
+            if item.patient_id in acting
+            and item.modality == "telehealth"
+            and item.status in ("scheduled", "confirmed", "arrived", "in_progress")
         }
         rows = Room.objects.filter(appointment_id__in=appointments, status=Room.Status.OPEN).order_by("starts_at")
         found = []
