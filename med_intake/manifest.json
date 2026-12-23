@@ -123,5 +123,5 @@
     "portal_urls": "applications.med_intake.portal_urls",
     "urls": "applications.med_intake.urls"
   },
-  "version": "0.5.2"
+  "version": "0.6.0"
 }

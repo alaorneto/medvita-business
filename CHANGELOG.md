@@ -2,6 +2,34 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.6.0](https://github.com/alaorneto/medvita-business/compare/v0.5.2...v0.6.0) — 2026-12-23
+
+### ⚠ Mudanças incompatíveis
+
+- **suite:** give each profile of the clinic its own screens in the Business apps (PR [#265](https://github.com/alaorneto/medvita-business/pull/265)) — `!` em 1f78b87: move to Skeleton v0.42.0 and Medvita Core v0.31.0; BREAKING CHANGE em 1f78b87: the apps need Skeleton 0.42 and Medvita Core 0.31.; `!` em 5faa500: move to Skeleton v0.43.0; BREAKING CHANGE em 5faa500: Upgrade Skeleton to 0.43.x together with these apps.; `!` em bafc259: move to the Medvita Core v0.33.1; BREAKING CHANGE em bafc259: the suite needs the Medvita Core 0.33.1 or later in the 0.33 line.; `!` em título do PR: give each profile of the clinic its own screens in the Business apps; label `breaking-change`; As apps passam a exigir o Skeleton 0.43 e o Medvita Core 0.33.1 e deixam de instalar com as versões anteriores; as telas e os menus mudam por perfil, e a API de serviços só ganha métodos e parâmetros opcionais.
+
+### Funcionalidades
+
+- Exportar o prontuário do paciente em FHIR ([#41](https://github.com/alaorneto/medvita-business/issues/41)) — PR [#259](https://github.com/alaorneto/medvita-business/pull/259)
+
+### Melhorias
+
+- Abrir o portal do paciente na próxima consulta e no que falta fazer ([#227](https://github.com/alaorneto/medvita-business/issues/227)) — PR [#265](https://github.com/alaorneto/medvita-business/pull/265)
+- Responder mensagens e deixar o paciente confirmar, remarcar e cancelar pelo link ([#228](https://github.com/alaorneto/medvita-business/issues/228)) — PR [#265](https://github.com/alaorneto/medvita-business/pull/265)
+- Preparar a consulta e receber o paciente no balcão e no totem ([#229](https://github.com/alaorneto/medvita-business/issues/229)) — PR [#265](https://github.com/alaorneto/medvita-business/pull/265)
+- Receitar, assinar e atender a distância a partir do atendimento ([#230](https://github.com/alaorneto/medvita-business/issues/230)) — PR [#265](https://github.com/alaorneto/medvita-business/pull/265)
+- Emitir notas, recibos e cobranças em lote, com conferência antes ([#231](https://github.com/alaorneto/medvita-business/issues/231)) — PR [#265](https://github.com/alaorneto/medvita-business/pull/265)
+- Fechar o repasse e acompanhar indicadores, estoque e equipamentos ([#232](https://github.com/alaorneto/medvita-business/issues/232)) — PR [#265](https://github.com/alaorneto/medvita-business/pull/265)
+
+### Correções
+
+- Manter a data gravada ao editar formulários com campo de data ([#263](https://github.com/alaorneto/medvita-business/issues/263)) — PR [#265](https://github.com/alaorneto/medvita-business/pull/265)
+
+### Manutenção
+
+- Impedir que o ensaio da publicação falhe por gerar dois índices no mesmo segundo ([#260](https://github.com/alaorneto/medvita-business/issues/260)) — PR [#261](https://github.com/alaorneto/medvita-business/pull/261)
+- Subir as apps para o núcleo e o Medvita Core da revisão por perfil ([#226](https://github.com/alaorneto/medvita-business/issues/226)) — PR [#265](https://github.com/alaorneto/medvita-business/pull/265)
+
 ## [0.5.2](https://github.com/alaorneto/medvita-business/compare/v0.5.1...v0.5.2) — 2026-12-22
 
 ### Correções
