@@ -2,6 +2,12 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.7.0](https://github.com/alaorneto/medvita-business/compare/v0.6.0...v0.7.0) — 2026-12-23
+
+### Melhorias
+
+- Levar o Assistente e a Interoperabilidade para a seção Medvita da configuração ([#262](https://github.com/alaorneto/medvita-business/issues/262)) — PR [#264](https://github.com/alaorneto/medvita-business/pull/264)
+
 ## [0.6.0](https://github.com/alaorneto/medvita-business/compare/v0.5.2...v0.6.0) — 2026-12-23
 
 ### ⚠ Mudanças incompatíveis
