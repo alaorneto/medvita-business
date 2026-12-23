@@ -70,20 +70,22 @@
           "id": "settings",
           "kind": "custom",
           "label": "Interoperabilidade",
-          "order": 22,
+          "order": 50,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.records",
           "url_name": "med_interop:settings"
         },
         {
           "id": "labs",
           "kind": "custom",
           "label": "Laboratórios",
-          "order": 23,
+          "order": 60,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.records",
           "url_name": "med_interop:labs"
         }
       ],

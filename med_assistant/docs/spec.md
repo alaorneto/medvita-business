@@ -19,7 +19,7 @@ O assistente de IA no atendimento, opcional (#50), no grupo **Atendimento** do t
 - o diretor técnico e o registro dele no conselho;
 - o texto da transferência internacional (Resolução ANPD 19, art. 17).
 
-O aceite guarda a versão, quem e quando. Em **Configurações › Assistente**, ele é visto e feito de novo. Um termo de versão nova vale só depois de aceito; até lá, nada é gravado nem resumido.
+O aceite guarda a versão, quem e quando. Em **Configurações › Medvita › Prontuário › Assistente**, ele é visto e feito de novo. Um termo de versão nova vale só depois de aceito; até lá, nada é gravado nem resumido.
 
 **A gravação (#52).**
 

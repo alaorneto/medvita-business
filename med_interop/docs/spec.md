@@ -22,7 +22,7 @@ O envio à RNDS de cada dose de vacina aplicada na clínica: o RIA-R, um `Bundle
 - **Livro.** O passo "Interoperabilidade" do assistente de configuração cria o livro e dá leitura e alteração aos grupos escolhidos; vêm marcados os dos perfis Médico e Profissional de saúde, que o manifesto alcança pela tabela do livro. A recepção e o financeiro não o alcançam.
 - **Ler uma dose.** Pede o livro e ler o arquivo do prontuário da dose; cada dose mostrada vai para a trilha de leitura do prontuário.
 - **Registrar, enviar de novo ou corrigir.** Pede alteração no livro e escrever o arquivo do prontuário (aberto no primeiro uso).
-- **Configuração da RNDS.** Pede alteração no livro e a administração da organização (`access.manage`). A tela fica em Configurações › Interoperabilidade, só do administrador.
+- **Configuração da RNDS.** Pede alteração no livro e a administração da organização (`access.manage`). A tela fica em Configurações › Medvita › Prontuário › Interoperabilidade, só do administrador.
 
 **Configuração.**
 
@@ -59,7 +59,7 @@ O envio à RNDS de cada dose de vacina aplicada na clínica: o RIA-R, um `Bundle
 
 **Resultados de exame recebidos (#42, ADR 3).**
 
-- **Laboratórios.** Em Configurações › Laboratórios, a administração (alteração no livro e `access.manage`) cadastra cada laboratório: a app gera o identificador e o segredo e mostra o segredo uma vez. Gerar novo segredo invalida o anterior na hora; desligar recusa os envios.
+- **Laboratórios.** Em Configurações › Medvita › Prontuário › Laboratórios, a administração (alteração no livro e `access.manage`) cadastra cada laboratório: a app gera o identificador e o segredo e mostra o segredo uma vez. Gerar novo segredo invalida o anterior na hora; desligar recusa os envios.
 - **Entrada.** O laboratório chama o webhook de entrada do núcleo (abaixo). O job guarda o resultado e casa o paciente pelo CPF e pela data de nascimento e o pedido pelo código. Nada vai ao prontuário sem uma pessoa.
 - **Fila "Resultados recebidos".** Aba da Interoperabilidade. Um resultado casado aparece a quem lê o prontuário do pedido (ou um prontuário do paciente); um de paciente não reconhecido, só a quem escreve o livro, que o vincula ao paciente pelo código do cadastro. Fica "Revisar" o que não é certo: paciente não reconhecido, pedido desconhecido ou de outro paciente.
 - **Conferir e lançar.** A página mostra o que o laboratório enviou, o PDF e, para cada valor, o marcador do arquivo com o mesmo LOINC e a mesma unidade; um LOINC desconhecido, uma unidade diferente ou mais de um marcador ficam sem escolha, e a pessoa escolhe outro marcador da mesma unidade ou deixa o valor de fora. Lançar pede escrever o livro e o prontuário e grava, como a pessoa: o PDF anexado ao prontuário, o rascunho de resultados (com o pedido, quando é deste prontuário), cada resultado e a confirmação, que publica `lab_results_confirmed`. Repetir depois de uma interrupção termina o mesmo conjunto.
@@ -68,7 +68,7 @@ O envio à RNDS de cada dose de vacina aplicada na clínica: o RIA-R, um `Bundle
 
 **Interface para o desenvolvedor do laboratório.**
 
-- **Endereço:** `POST https://<instalação>/hooks/<id da organização>/med_interop/lab_results/`, mostrado na tela Configurações › Laboratórios. Só HTTPS. Sem sessão, sem cookie.
+- **Endereço:** `POST https://<instalação>/hooks/<id da organização>/med_interop/lab_results/`, mostrado na tela Configurações › Medvita › Prontuário › Laboratórios. Só HTTPS. Sem sessão, sem cookie.
 - **Corpo:** `Content-Type: application/json`, um `Bundle` FHIR R4 (4.0.1), de qualquer tipo, com:
   - um `Patient` com `birthDate` e o CPF em `identifier` (`system` `http://www.saude.gov.br/fhir/r4/StructureDefinition/BRIndividuo-1.0` ou `http://rnds.saude.gov.br/fhir/r4/NamingSystem/cpf`, ou `type.text` `"CPF"`; com ou sem pontuação);
   - um `DiagnosticReport` com `status` `final`, `amended` ou `corrected`, a coleta em `effectiveDateTime` (ou `effectivePeriod.start`), `result` apontando as `Observation`s (por `fullUrl` ou `Observation/<id>`) e, opcionalmente, o PDF em `presentedForm` (`contentType` `application/pdf`, `data` em base64);

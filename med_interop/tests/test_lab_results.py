@@ -432,6 +432,13 @@ def test_the_labs_page_shows_the_secret_once_for_the_administration(ready):
     page = admin.get(url)
     assert page.status_code == 200 and ready.source.source.key in page.content.decode()
     assert ready.source.secret not in page.content.decode()
+    # Two tabs of Configurações › Medvita › Prontuário, in this order, with the current one marked (#262).
+    assert "Medvita · Prontuário" in page.content.decode()
+    tabs = page.context["settings_current"]["tabs"]
+    assert [str(tab["label"]) for tab in tabs][-2:] == ["Interoperabilidade", "Laboratórios"]
+    assert [str(tab["label"]) for tab in tabs if tab["current"]] == ["Laboratórios"]
+    other = admin.get(reverse("med_interop:settings", args=(organization,)))
+    assert f'<a href="{url}">' in other.content.decode() and "Medvita · Prontuário" in other.content.decode()
     made = admin.post(url, {"name": "Laboratório Norte", "token": "6f1c1c1e-6a8e-4e57-9d55-8c1f1d1e1a10"})
     assert made.status_code == 200 and "não aparece de novo" in made.content.decode()
     assert "no-store" in made["Cache-Control"]

@@ -1,0 +1,1 @@
+{% load skeleton_format %}{# The tab of this screen in its area (medvita-core#475): ``tab`` is the core's; ``own_name`` for who has no area. #}<a href="{{ request.path }}" aria-current="page">{% include "skeleton/web/components/icon.html" with name=tab.icon|concept_icon|default:"settings" class="size-4" app_icon_markup=tab.icon_svg only %}{{ tab.label|default:own_name }}</a>

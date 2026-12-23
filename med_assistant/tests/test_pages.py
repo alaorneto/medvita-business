@@ -127,6 +127,10 @@ def test_the_settings_show_the_acceptance_and_take_it_again(scenario):
     assert client.get(reverse("med_assistant:settings", args=(org,)))["Location"].endswith("/settings/terms/")
     page = client.get(reverse("med_assistant:settings_terms", args=(org,))).content.decode()
     assert "Dr. Carlos Diretor" in page and "Médio" in page and "Transferência internacional" in page
+    # A tab of Configurações › Medvita › Prontuário, never a loose screen of "Apps" (#262).
+    assert "Medvita · Prontuário" in page
+    row = page.split('<nav class="link-tabs" aria-label="Prontuário">')[1].split("</nav>")[0]
+    assert "Prontuário" in row and row.count('aria-current="page"') == 1 and row.rstrip().endswith("Assistente</a>")
     with scenario.clinic.as_user(scenario.side.admin) as admin:
         current = AssistantService().assistant(actor=admin)
     answer = client.post(
