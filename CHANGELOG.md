@@ -2,6 +2,12 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.8.0](https://github.com/alaorneto/medvita-business/compare/v0.7.0...v0.8.0) — 2026-12-23
+
+### Funcionalidades
+
+- Registrar os recibos do Receita Saúde pela resposta do Carnê-Leão Web ([#266](https://github.com/alaorneto/medvita-business/issues/266)) — PR [#267](https://github.com/alaorneto/medvita-business/pull/267)
+
 ## [0.7.0](https://github.com/alaorneto/medvita-business/compare/v0.6.0...v0.7.0) — 2026-12-23
 
 ### Melhorias
