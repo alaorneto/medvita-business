@@ -26,7 +26,8 @@ O recibo do Receita Saúde de cada consulta paga por pessoa física, do pagament
 - modo: "Com revisão" (o recibo espera aprovação) ou "Automático" (vai direto para o lote);
 - data de início;
 - descrição padrão;
-- ocupação do Carnê-Leão, sugerida pelo conselho.
+- ocupação do Carnê-Leão, sugerida pelo conselho;
+- registro profissional, só para quem tem mais de um registro ativo (#266).
 
 Sem configuração ligada, nenhum pagamento do profissional gera recibo.
 
@@ -58,10 +59,12 @@ Sem configuração ligada, nenhum pagamento do profissional gera recibo.
 - **O mês para a contabilidade.** Resultado, no Financeiro, diz quantos recibos do período faltam emitir ou cancelar e quantos pagamentos estão sem conferir. O CSV do relatório entra nos arquivos do período, com a mesma autorização.
 - **Configuração.** Em Configurações › Financeiro e notas › Recibos de saúde, um profissional por linha.
 
-**Emissão (#80, #81, ADR 2).**
+**Emissão (#80, #81, #266, ADR 2 e 3).**
 
-- **Lote.** "Gerar o lote" baixa o CSV oficial do Carnê-Leão Web com os recibos pendentes do profissional no ano (até 1.000), e eles passam a "enviado" com a chave do lote. O arquivo leva o nome do lote, nunca o de uma pessoa.
-- **Número.** Importado o arquivo no e-CAC, o número de cada recibo é registrado e o recibo passa a "emitido", com quem registrou e quando. O mesmo vale para o recibo emitido um a um no app oficial (modo assistido).
+- **Lote.** "Gerar o lote" baixa o CSV oficial do Carnê-Leão Web com os recibos pendentes do profissional no ano (até 1.000), e eles passam a "enviado" com a chave do lote. O arquivo leva o nome do lote, nunca o de uma pessoa. A descrição vai sem acentos, ponto e vírgula nem aspas.
+- **Resposta.** O Carnê-Leão Web baixa a lista de recibos gerados no fim da importação. "Importar resposta" lê esse CSV, mostra o recibo de cada linha e, confirmado, preenche os números e passa os recibos a "emitido", o que aparece também na conta e no recibo do pagamento. O que não corresponde a um recibo fica de fora, com o motivo. Um recibo que não veio na lista continua à espera do número.
+- **Estornado depois do lote.** Recebe o número e continua em "cancelamento pendente".
+- **Número.** Sem a lista, o número de cada recibo é registrado à mão e o recibo passa a "emitido", com quem registrou e quando. O mesmo vale para o recibo emitido um a um no app oficial (modo assistido).
 - **Lote não importado.** Volta a "pendente" com "Desfazer o lote".
 - **Credencial.** Nenhuma credencial do profissional é guardada.
 
@@ -127,6 +130,11 @@ Nada é apagado fisicamente.
   - O evento entregue duas vezes gera um só aviso.
 - **Configuração.** Só o profissional ou quem escreve um caixa altera a configuração; a alteração usa revisão (CAS).
 - **Lote.** Sai no formato do manual, e os recibos passam a "enviado".
+- **Resposta.**
+  - A lista do lote inteiro emite todos os recibos de uma vez, e a mesma lista de novo não muda nada.
+  - Outro dia, valor ou pessoa, um número repetido ou dois recibos possíveis deixam a linha de fora.
+  - Um recibo que mudou depois da conferência, ou um número já usado, recusa a lista inteira.
+  - Um PDF, o próprio lote ou um arquivo sem números é recusado com o motivo.
 - **Número.** Registrar o número muda para "emitido" com CAS; revisão desatualizada é recusada.
 - **Estorno.** Estorno de pendente descarta o recibo; estorno de emitido leva a "cancelamento pendente".
 - **Relatório.** Os totais do mês batem com os recibos.

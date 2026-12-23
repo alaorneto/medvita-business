@@ -8,7 +8,7 @@ from django import forms
 from django.utils.translation import gettext_lazy
 
 from .models import IssuerSettings
-from .services import OCCUPATIONS
+from .services import OCCUPATIONS, REGISTRATION_LENGTH
 
 
 class SetupForm(forms.Form):
@@ -48,10 +48,22 @@ class BatchForm(forms.Form):
         self.fields["professional"].choices = [(str(item.sysid), item.display_name) for item in professionals]
 
 
+class ReturnForm(forms.Form):
+    """The list of receipts the Carnê-Leão Web downloads after the import (#266): read, never kept."""
+
+    file = forms.FileField(
+        label=gettext_lazy("Lista de recibos gerados"),
+        help_text=gettext_lazy(
+            "O CSV que o Carnê-Leão Web baixa no fim da importação. Também está em Escrituração, Histórico da Escrituração."
+        ),
+        widget=forms.ClearableFileInput(attrs={"accept": ".csv,.txt,text/csv,text/plain"}),
+    )
+
+
 class IssuerForm(forms.Form):
     sections = (
         (gettext_lazy("Emissão"), ("enabled", "mode", ("starts_on", 4))),
-        (gettext_lazy("Descrição"), (("occupation", 4), ("default_description", 8))),
+        (gettext_lazy("Carnê-Leão Web"), (("occupation", 6), ("registration", 6), "default_description")),
     )
     enabled = forms.BooleanField(label=gettext_lazy("Emitir o recibo do Receita Saúde"), required=False)
     mode = forms.ChoiceField(
@@ -64,6 +76,13 @@ class IssuerForm(forms.Form):
         label=gettext_lazy("Pagamentos a partir de"), widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
     )
     occupation = forms.ChoiceField(label=gettext_lazy("Ocupação no Carnê-Leão"), choices=sorted(OCCUPATIONS.items()))
+    registration = forms.CharField(
+        label=gettext_lazy("Registro profissional"),
+        required=False,
+        max_length=REGISTRATION_LENGTH,
+        help_text=gettext_lazy("Só para quem tem mais de um registro ativo. Escreva como está no Carnê-Leão Web."),
+        widget=forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false"}),
+    )
     default_description = forms.CharField(
         label=gettext_lazy("Descrição padrão do serviço"),
         required=False,

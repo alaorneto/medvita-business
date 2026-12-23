@@ -10,7 +10,7 @@
 | `book(*, actor) -> BookInfo` | O livro e se o ator o altera |
 | `is_set_up(*, actor) -> bool` | Se o livro existe (passo do assistente) |
 | `issuer_settings(*, actor) -> tuple[IssuerSettingsInfo, ...]` | A configuração de cada profissional |
-| `configure(*, actor, professional_id, enabled, mode, starts_on, default_description, occupation, expected_revision) -> IssuerSettingsInfo` | Cria ou altera a configuração de um profissional |
+| `configure(*, actor, professional_id, enabled, mode, starts_on, default_description, occupation, registration, expected_revision) -> IssuerSettingsInfo` | Cria ou altera a configuração de um profissional; `registration` (0.8.0) omitido fica como está |
 | `notices_to_review(*, actor) -> int` | Quantos pagamentos esperam a conferência |
 | `review_payments(*, actor, limit) -> ReviewResult` | Conferência: cria os recibos ou registra o motivo |
 | `receipts(*, actor, statuses, professional_id, start, end, limit) -> tuple[ReceiptInfo, ...]` | Os recibos legíveis, filtrados |
@@ -24,6 +24,8 @@
 | `export_batch(*, actor, professional_id, year) -> BatchFile` | O CSV do Carnê-Leão Web; os recibos do lote passam a enviado |
 | `open_batches(*, actor) -> tuple[BatchInfo, ...]` | Os lotes com recibos ainda sem número, que podem ser desfeitos (0.6.0) |
 | `undo_batch(*, actor, professional_id, batch_key) -> int` | Os recibos ainda enviados do lote voltam a pendente |
+| `read_return(*, actor, data) -> ReturnReading` | Lê a lista de recibos gerados, sem gravar: o recibo de cada linha, as linhas de fora e os que faltam (0.8.0) |
+| `register_return(*, actor, entries) -> int` | Grava os números da lista, todos ou nenhum; os recibos passam a emitido (0.8.0) |
 | `monthly_report(*, actor, professional_id, year, month) -> MonthlyReport` | Contagem por situação e totais do mês |
 | `month_summary(*, actor, year, month, professional_id) -> MonthSummary` | O mês por profissional, com a soma de todos (0.6.0) |
 | `period_receipts(*, actor, start, end) -> PeriodReceipts` | Quantos recibos do período há, por emitir e por cancelar, e os pagamentos sem conferir (0.6.0) |
@@ -31,7 +33,7 @@
 
 ## DTOs
 
-`BookInfo`, `IssuerSettingsInfo`, `ReceiptInfo`, `ReviewResult`, `BatchFile` e `MonthlyReport`, congelados, com datas em UTC. `ReceiptInfo` traz nomes e CPFs para as páginas de quem lê o recibo; nenhum deles sai em evento, log, erro, URL ou nome de arquivo.
+`BookInfo`, `IssuerSettingsInfo`, `ReceiptInfo`, `ReviewResult`, `BatchFile`, `ReturnReading` (com `ReturnMatch` e `ReturnProblem`), `ReturnEntry` e `MonthlyReport`, congelados, com datas em UTC. `ReceiptInfo` traz nomes e CPFs para as páginas de quem lê o recibo; nenhum deles sai em evento, log, erro, URL ou nome de arquivo.
 
 ## Pontos de extensão oferecidos
 
@@ -62,5 +64,6 @@ A app não publica eventos nem oferece registries.
 
 ## Histórico de versões
 
+- 0.8.0: a lista de recibos gerados pelo Carnê-Leão Web (`read_return`, `register_return`) e o registro profissional na configuração (#266).
 - 0.6.0: a lista de todos os profissionais, os lotes em aberto, o resumo do mês e as abas de "Notas e recibos" (#231); a conferência e o arquivo do período em Resultado.
 - 0.1.0: primeira versão (epic #75).

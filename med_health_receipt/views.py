@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID
 
 from django.contrib import messages
+from django.core import signing
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
@@ -27,7 +28,8 @@ from . import forms
 from .exports import receipts_csv
 from .integration import ISSUER_DOMAIN, RECEIPT_DOMAIN
 from .models import IssuerSettings
-from .service_api import PAGE_SIZE, HealthReceiptService
+from .returns import MAX_BYTES
+from .service_api import PAGE_SIZE, HealthReceiptService, ReturnEntry
 from .templatetags.med_health_receipt_format import reais
 
 OPEN_STATUSES = ("in_review", "pending", "sent", "rejected", "cancel_pending")
@@ -49,6 +51,7 @@ def conflict_text(error: Conflict) -> str:
         "nothing_to_send": gettext("Não há recibo pendente deste profissional no ano escolhido."),
         "settings_exist": gettext("Este profissional já tem configuração. Atualize a página e tente de novo."),
         "already_set_up": gettext("O Receita Saúde já foi configurado nesta organização."),
+        "number_used": gettext("Um dos números já está em outro recibo. Nada foi gravado."),
     }
     return texts.get(error.code, gettext("A operação conflita com o estado atual."))
 
@@ -390,6 +393,100 @@ def batch_undo(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     return redirect("med_health_receipt:home", organization_id)
 
 
+# How long the check of a list stays open; after that the file is sent again.
+RETURN_MAX_AGE = 60 * 60
+
+
+def _return_salt(request: HttpRequest, organization_id: UUID) -> str:
+    return f"med_health_receipt.return:{organization_id}:{request.user.pk}"
+
+
+def _return_reasons() -> dict[str, str]:
+    return {
+        "no_receipt": gettext("Nenhum recibo à espera do número com estes dados."),
+        "ambiguous": gettext("Mais de um recibo com estes dados. Registre o número no próprio recibo."),
+        "no_number": gettext("A linha não tem o número do recibo, ou tem mais de um."),
+        "repeated_number": gettext("O mesmo número aparece em mais de uma linha."),
+    }
+
+
+@clinic_page()
+def batch_return(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """ "Importar resposta" (#266): read the list the Carnê-Leão Web gave back, show it, and register it at once.
+
+    Between the check and the confirmation only the receipts' ids, revisions and numbers travel, signed.
+    """
+    if request.method not in ("GET", "POST"):
+        return HttpResponse(status=405)
+    service = _service()
+    try:
+        book = service.book(actor=request.user)
+    except NotFound:
+        raise Http404 from None
+    if not book.writable:
+        raise Http404
+    salt = _return_salt(request, organization_id)
+    if request.method == "POST" and "entries" in request.POST:
+        return _register_return(request, organization_id, salt)
+    form = forms.ReturnForm(*((request.POST, request.FILES) if request.method == "POST" else ()))
+    reading, entries = None, ""
+    if request.method == "POST" and form.is_valid():
+        try:
+            reading = service.read_return(actor=request.user, data=form.cleaned_data["file"].read(MAX_BYTES + 1))
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as error:
+            form.add_error("file", _errors(error))
+        else:
+            values = [(str(item.receipt.sysid), item.receipt.revision, item.protocol) for item in reading.matches]
+            entries = signing.dumps(values, salt=salt, compress=True) if values else ""
+    names = {item.sysid: item.display_name for item in _professionals(request)} if reading is not None else {}
+    reasons = _return_reasons()
+    return render(
+        request,
+        "med_health_receipt/batch_return.html",
+        {
+            "organization_id": organization_id,
+            "form": form,
+            "reading": reading,
+            "rows": [(item, names.get(item.receipt.professional_id, "")) for item in reading.matches]
+            if reading is not None
+            else [],
+            "problems": [(item.line, reasons[item.reason]) for item in reading.problems] if reading is not None else [],
+            "entries": entries,
+            "status_domain": RECEIPT_DOMAIN,
+        },
+        status=400 if form.errors else 200,
+    )
+
+
+def _register_return(request: HttpRequest, organization_id: UUID, salt: str) -> HttpResponse:
+    """The confirmation of the check: every receipt of it gets its number, or none does."""
+    try:
+        values = signing.loads(request.POST["entries"], salt=salt, max_age=RETURN_MAX_AGE)
+        with transaction.atomic():
+            count = _service().register_return(
+                actor=request.user,
+                entries=tuple(ReturnEntry(UUID(key), number, revision) for key, revision, number in values),
+            )
+    except signing.BadSignature:
+        messages.error(request, gettext("A conferência expirou. Envie o arquivo de novo."))
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except InvalidInput as error:
+        messages.error(request, _errors(error))
+    except Conflict as error:
+        text = gettext("Um dos recibos mudou depois da conferência. Envie o arquivo de novo.")
+        messages.error(request, conflict_text(error) if error.code == "number_used" else text)
+    else:
+        text = ngettext(
+            "%(count)d recibo com o número registrado.", "%(count)d recibos com o número registrado.", count
+        )
+        messages.success(request, text % {"count": count})
+        return redirect(f"{reverse('med_health_receipt:home', args=(organization_id,))}?tab=issued")
+    return redirect("med_health_receipt:batch_return", organization_id)
+
+
 def _report_request(request: HttpRequest) -> tuple[UUID | None, int, int, list[Any]]:
     """The professional (``None`` for all of them) and the month of the report, today's when it is not a month."""
     today = timezone.localdate()
@@ -561,6 +658,7 @@ def settings_professional(request: HttpRequest, organization_id: UUID, professio
             "starts_on": current.starts_on,
             "default_description": current.default_description,
             "occupation": current.occupation,
+            "registration": current.registration,
         }
         if current
         else {"starts_on": timezone.localdate(), "mode": IssuerSettings.Mode.REVIEW}
@@ -581,6 +679,7 @@ def settings_professional(request: HttpRequest, organization_id: UUID, professio
                         starts_on=values["starts_on"],
                         default_description=values["default_description"],
                         occupation=values["occupation"],
+                        registration=values["registration"],
                         expected_revision=current.revision if current else None,
                     )
             except NotFound:

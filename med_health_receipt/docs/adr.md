@@ -45,7 +45,7 @@ Pesquisa de 08/12/2026, nas fontes oficiais citadas.
 - **Canal.** O canal da app é o **arquivo de lote oficial**.
   - A app gera o CSV dos recibos pendentes de um profissional num ano (`export_batch`).
   - O profissional, ou um representante com procuração, o importa no Carnê-Leão Web com o próprio login gov.br.
-  - O número de cada recibo é registrado na app (`register_issuance`).
+  - O número de cada recibo é registrado na app (`register_issuance`), ou o do lote inteiro pela lista que o site devolve (ADR 3).
   - Um lote que não foi importado volta a pendente (`undo_batch`).
   - A emissão um a um no app oficial, com o número registrado depois, é o modo assistido (#80).
 - **Senha gov.br.** A app nunca guarda, recebe nem pede a senha gov.br, nem nenhuma credencial do profissional. Qualquer canal que exija isso está recusado.
@@ -55,7 +55,7 @@ Pesquisa de 08/12/2026, nas fontes oficiais citadas.
   - `issued` → `cancel_pending` → `cancelled`.
   - Um backend automático futuro faz os mesmos passos num job do núcleo, com idempotência pelo `sysid` do recibo.
 - **Campos obrigatórios.** CPF do profissional, do pagador e do beneficiário (o do pagador quando é o mesmo), valor, data do pagamento e ocupação. A descrição é opcional, até 255 caracteres.
-  - O registro no conselho fica vazio no arquivo: o manual o dispensa quando o profissional tem um só, e a agenda não traz o número no formato que o arquivo pede.
+  - O registro no conselho fica vazio no arquivo: o manual o dispensa quando o profissional tem um só, e a agenda não traz o número no formato que o arquivo pede. Quem tem mais de um registro ativo o informa na configuração (ADR 3).
 
 ## Consequences
 
@@ -71,3 +71,42 @@ Fontes:
 - Manual do Receita Saúde v2.1: <https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/manuais/orientacao-tributaria/receita-saude-2.1.pdf>
 - Notícia do lote, de 03/11/2025: <https://www.gov.br/receitafederal/pt-br/assuntos/noticias/2025/novembro/disponibilizada-nova-funcionalidade-para-emissao-em-lote-de-recibos-do-receita-saude>
 - Procuração no e-CAC: <https://www.gov.br/pt-br/servicos/cadastrar-ou-cancelar-procuracao-para-acesso-ao-e-cac>
+
+## 3. A lista de recibos gerados é lida pelos dados fiscais, e não pela posição das colunas (#266)
+
+## Context
+
+Pesquisa de 23/12/2026.
+
+**Documentado pela Receita Federal:**
+
+- Depois da importação, o Carnê-Leão Web baixa até três arquivos: os erros em PDF, as linhas com erro em CSV e a lista dos recibos gerados em CSV. A lista também fica em Escrituração › Histórico da Escrituração.
+- A lista traz a numeração de cada recibo (manual do Receita Saúde v2.1, pergunta 24, passo 7).
+- As linhas com erro que não forem corrigidas são desprezadas, e a importação fica parcial.
+- Desfazer a escrituração cancela os recibos dela.
+- O número tem a forma `315.231.25.00001` (figuras 13 a 15 do manual).
+- O arquivo de lote tem 16 colunas separadas por `;`, e a pergunta 24 traz um exemplo de linha. O registro profissional só pode ficar vazio para quem tem um único registro ativo.
+
+**Não documentado:** as colunas, a ordem, o separador, o cabeçalho e a codificação da lista; e a codificação do arquivo de lote. Não achamos exemplo público da lista.
+
+## Decision
+
+- **Número.** É a célula com a forma `000.000.00.00000`, ou com os mesmos 12 ou 13 dígitos sem pontos, como uma planilha os deixa. Uma linha com nenhum ou com dois números fica de fora.
+- **Recibo.** A linha é do recibo com o mesmo dia, o mesmo valor e os mesmos CPFs, entre os que esperam o número e que a pessoa pode registrar. Se dois recibos diferentes servem, a linha fica de fora.
+- **Recibos iguais.** Mesmo dia, valor e pessoas são o mesmo para a Receita: cada um recebe um dos números, pela descrição quando a lista a repete, ou na ordem do lote.
+- **Conferência.** A página mostra o que foi reconhecido e o que ficou de fora, e só grava depois da confirmação, tudo ou nada. Entre as duas viajam só os identificadores, as revisões e os números, assinados e válidos por uma hora.
+- **Arquivo.** É lido e não é guardado. Um problema leva o número da linha e um código, nunca o conteúdo.
+- **Lote.** A descrição vai sem acentos, ponto e vírgula nem aspas, porque o manual não prevê aspas nem diz a codificação. O registro profissional é um campo opcional da configuração.
+
+## Consequences
+
+- A lista funciona com qualquer ordem de colunas, e a app recusa o que não reconhece, em vez de adivinhar.
+- Se a lista real não trouxer o dia, o valor ou um CPF, nenhuma linha é reconhecida e o registro manual continua valendo. **Falta conferir com um arquivo real.**
+- O recibo sai sem acentos na descrição. Confirmada a codificação, eles podem voltar.
+- Uma mudança na forma do número pede uma nova versão da app.
+
+Fontes:
+
+- Manual do Carnê-Leão, seção Escrituração: <https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/pagamento/carne-leao/manual>
+- Formato do arquivo de escrituração: <https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/pagamento/carne-leao/manual/formato-arquivo>
+- Manual do Receita Saúde v2.1: <https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/manuais/orientacao-tributaria/receita-saude-2.1.pdf>
