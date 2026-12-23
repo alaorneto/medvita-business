@@ -1,0 +1,10 @@
+{% extends "med_patients/settings_base.html" %}{% load i18n %}{% comment %}
+A page of Configurações › Agenda (#229): the settings menu on the side, the way back over the title and the tabs of
+the area. A page fills ``heading``, ``description``, ``actions`` and ``body``; ``settings_section`` marks the tab.
+{% endcomment %}
+{% block content %}
+{% include "skeleton/web/components/breadcrumbs.html" %}
+<div class="page-header"><div class="min-w-0"><h1>{% block heading %}{% endblock %}</h1>{% block description %}{% endblock %}</div>{% block actions %}{% endblock %}</div>
+{% translate "Configuração da recepção" as own_label %}{% include "med_patients/_settings_tabs.html" with own_tabs="med_reception/_settings_nav.html" %}
+{% block body %}{% endblock %}
+{% endblock %}

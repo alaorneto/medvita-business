@@ -38,7 +38,7 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
 | `med_health_receipt` | `io.medvita.health_receipt` | Receita Saúde | Financeiro, Agenda médica, Pacientes |
 | `med_messages` | `io.medvita.messages` | Mensagens | Pacientes, Agenda médica |
 | `med_signature` | `io.medvita.signature` | Assinatura digital | Pacientes, Prontuário |
-| `med_prescription` | `io.medvita.prescription` | Prescrição | Pacientes, Prontuário; Assinatura digital (opcional: assina pelo painel do documento) |
+| `med_prescription` | `io.medvita.prescription` | Prescrição | Pacientes, Prontuário, Agenda médica (o contato da clínica nas páginas do paciente); Assinatura digital (opcional: assina pelo painel do documento) |
 | `med_online_payments` | `io.medvita.online_payments` | Pagamento online | Financeiro, Pacientes; Mensagens (opcional, régua de cobrança #130) |
 | `med_portal` | `io.medvita.portal` | Portal do paciente | Pacientes, Agenda médica, Prontuário, Financeiro, Pagamento online (opcional), Prescrição (opcional), Pré-consulta (opcional) |
 | `med_intake` | `io.medvita.intake` | Pré-consulta | Pacientes, Agenda médica, Prontuário, Mensagens (opcional) |
@@ -74,8 +74,10 @@ No sistema de design **v6** (`DESIGN.md` do Medvita Core, pranchas `E0` e `E2`, 
 
 | Grupo no trilho | Apps do Business (quando contratadas e ativas) |
 |---|---|
-| **Atendimento** | Telemedicina (`med_telehealth`), Pré-consulta (`med_intake`), Recepção (`med_reception`) e Assistente (`med_assistant`), além de apps clínicas que criam registros de atendimento |
-| **Relacionamento** | Mensagens (`med_messages`) e Portal do paciente (`med_portal`). Enquanto o Portal não existir ou não estiver contratado, um grupo de um item se junta ao assunto mais próximo — Mensagens entra em **Atendimento** |
-| **Gestão** | Receita Saúde (`med_health_receipt`), Equipamentos (`med_equipment`), Repasse e rateio (`med_payout`), Convênios (`med_insurance`), Pacotes (`med_packages`), Estoque (`med_inventory`), Indicadores (`med_insights`), além de apps fiscais e financeiras |
+| **Atendimento** | Mensagens (`med_messages`, de quem atende o balcão), Pré-consulta (`med_intake`), Assistente (`med_assistant`) e Interoperabilidade (`med_interop`), além de apps clínicas que criam registros de atendimento |
+| **Balcão** | Pacotes (`med_packages`) e Estoque (`med_inventory`), de quem trabalha na recepção |
+| **Meu trabalho** | Mensagens (`med_messages`), do profissional: só as conversas encaminhadas a ele (#228); Meu repasse (`med_payout`, #232) |
+| **Financeiro** | Notas e recibos (`med_nfse` e `med_health_receipt`, #231), Pacotes (`med_packages`) e Repasse (`med_payout`), além de apps fiscais e financeiras |
+| **Gestão** | Indicadores (`med_insights`), Estoque (`med_inventory`), Equipamentos (`med_equipment`) e Convênios (`med_insurance`) |
 
-Apps sem entrada própria no trilho (como Assinatura digital, Prescrição e Pagamento online) se plugam nas telas do Core por painéis de extensão, ações e eventos — sempre sem marcador "Business" nem selo de suíte (`docs/extension-points.md`). Planos, suítes e add-ons ficam em **Configurações › Plano e aplicativos**.
+Apps sem entrada própria no trilho (como Assinatura digital, Prescrição, Telemedicina e Pagamento online) se plugam nas telas do Core por abas, painéis de extensão, ações e eventos: as teleconsultas são uma aba da Agenda e as renovações de receita, uma aba do Prontuário (#230) — sempre sem marcador "Business" nem selo de suíte (`docs/extension-points.md`). Planos, suítes e add-ons ficam em **Configurações › Plano e aplicativos**.

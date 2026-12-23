@@ -129,6 +129,9 @@ class Prescription(OrganizationRecord):
         "med_records.ClinicalDocument", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
     issued_at = models.DateTimeField(null=True, blank=True)
+    # The encounter it was written in (#230), set when it starts: only its sysid, so that discarding the encounter's
+    # draft in the Prontuário is never held by a prescription; the pages go back to it and the document names it.
+    encounter_id = models.UUIDField(null=True, blank=True)
     # The patient's link to the PDF (#104): a public link of the core, of which only its sysid is kept here
     # (the token exists only in the answer that issued it). A new link revokes the previous one.
     link_id = models.UUIDField(null=True, blank=True)
@@ -136,7 +139,7 @@ class Prescription(OrganizationRecord):
     # When and by which channel the link went to the patient; empty when it was only handed over.
     sent_at = models.DateTimeField(null=True, blank=True)
     sent_channel = models.CharField(max_length=16, blank=True)
-    immutable_fields = ("pad_id", "chart_id", "patient_id", "author")
+    immutable_fields = ("pad_id", "chart_id", "patient_id", "author", "encounter_id")
 
     class Meta(OrganizationRecord.Meta):
         indexes = [models.Index(fields=("organization", "chart", "created_at"), name="med_rx_chart")]

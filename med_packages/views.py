@@ -21,7 +21,7 @@ from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.web.confirm import Confirmation, confirmation_step
 
 from . import forms
-from .integration import MEMBERSHIP_DOMAIN, PACKAGE_DOMAIN, QUOTE_DOMAIN, TAB_CODE
+from .integration import FINANCE_TAB, MEMBERSHIP_DOMAIN, PACKAGE_DOMAIN, QUOTE_DOMAIN, TAB_CODE, reads_a_desk
 from .models import Product
 from .service_api import PAGE_SIZE, PackagesService, ProductInput, QuoteItemInput
 from .templatetags.med_packages_format import reais
@@ -65,15 +65,17 @@ def _kinds(request: HttpRequest) -> list[Any]:
 
 
 def _tabs(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> list[dict[str, Any]]:
+    """The tabs of the patient: "Pacotes" is a view of "Financeiro", or a tab for who reads no cash desk."""
     from django.urls import NoReverseMatch
 
+    current = (FINANCE_TAB, TAB_CODE)  # Never both: the second shows only without the first.
     navigation = []
     for tab in PatientService().page_tabs(actor=request.user, patient_id=patient_id):
         try:
             url = reverse(tab.url_name, args=(organization_id, patient_id))
         except NoReverseMatch:
             continue
-        navigation.append({"label": tab.label, "icon": tab.icon, "url": url, "current": tab.code == TAB_CODE})
+        navigation.append({"label": tab.label, "icon": tab.icon, "url": url, "current": tab.code in current})
     return navigation
 
 
@@ -364,7 +366,7 @@ def toggle_product(request: HttpRequest, organization_id: UUID, product_id: UUID
 
 @clinic_page()
 def patient(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
-    """The "Pacotes" tab of the patient page (#64): three lists; selling opens a page of its own (#231)."""
+    """Paciente › Financeiro › Pacotes (#64, #231): three lists; selling opens a page of its own."""
     service = _service()
     try:
         summary = service.patient_summary(actor=request.user, patient_id=patient_id)
@@ -379,6 +381,7 @@ def patient(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> Ht
                 "label": gettext("Aderir a um plano"),
                 "url": reverse("med_packages:join", args=(organization_id, patient_id)),
                 "action_icon": "refresh",
+                "more": True,
             },
             {
                 "label": gettext("Novo orçamento"),
@@ -401,6 +404,7 @@ def patient(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> Ht
             "patient_header": header,
             "header_actions": actions,
             "tabs": _tabs(request, organization_id, patient_id),
+            "beside_charges": reads_a_desk(request.user),
             "summary": summary,
             "book": book,
             "today": clinic_today(actor=request.user),

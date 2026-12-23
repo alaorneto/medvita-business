@@ -5,13 +5,13 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.42.0,<0.43.0"
+    "skeleton": ">=0.43.0,<0.44.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.31.1,<0.32.0",
-    "io.medvita.patients": ">=0.31.1,<0.32.0",
-    "io.medvita.records": ">=0.31.1,<0.32.0"
+    "io.medvita.finance": ">=0.33.1,<0.34.0",
+    "io.medvita.patients": ">=0.33.1,<0.34.0",
+    "io.medvita.records": ">=0.33.1,<0.34.0"
   },
   "description": "Estoque de materiais, medicamentos e vacinas por local e lote, com entrada que gera a conta a pagar, baixa pelo atendimento, alertas de mínimo e de validade e inventário periódico.",
   "files": [],
@@ -97,9 +97,18 @@
       {
         "action": "read",
         "label": "Estoque",
+        "order": 520,
         "subject": "Gestão",
         "table_key": "med_inventory.stockbook",
         "url_name": "med_inventory:home"
+      },
+      {
+        "action": "read",
+        "label": "Estoque",
+        "order": 330,
+        "subject": "Balcão",
+        "table_key": "med_inventory.stockbook",
+        "url_name": "med_inventory:counter"
       }
     ],
     "service_api": {
@@ -110,5 +119,5 @@
     },
     "urls": "applications.med_inventory.urls"
   },
-  "version": "0.5.2"
+  "version": "0.6.0"
 }

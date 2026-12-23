@@ -5,13 +5,13 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.42.0,<0.43.0"
+    "skeleton": ">=0.43.0,<0.44.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.31.1,<0.32.0",
-    "io.medvita.patients": ">=0.31.1,<0.32.0",
-    "io.medvita.scheduling": ">=0.31.1,<0.32.0"
+    "io.medvita.finance": ">=0.33.1,<0.34.0",
+    "io.medvita.patients": ">=0.33.1,<0.34.0",
+    "io.medvita.scheduling": ">=0.33.1,<0.34.0"
   },
   "description": "Repasse da receita e rateio das despesas entre os profissionais, por regra e por período: fechamento selado, demonstrativo do profissional e conta a pagar do saldo.",
   "files": [],
@@ -102,15 +102,17 @@
     "navigation": [
       {
         "action": "read",
-        "label": "Repasse e rateio",
-        "subject": "Gestão",
+        "label": "Repasse",
+        "order": 440,
+        "subject": "Financeiro",
         "table_key": "med_payout.payoutbook",
         "url_name": "med_payout:home"
       },
       {
         "action": "read",
         "label": "Meu repasse",
-        "subject": "Gestão",
+        "order": 220,
+        "subject": "Meu trabalho",
         "table_key": "med_payout.statement",
         "url_name": "med_payout:mine"
       }
@@ -123,5 +125,5 @@
     },
     "urls": "applications.med_payout.urls"
   },
-  "version": "0.5.2"
+  "version": "0.6.0"
 }

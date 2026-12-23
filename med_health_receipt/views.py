@@ -6,8 +6,6 @@ Names and CPFs show only on the pages of who reads the receipts; filters go by G
 
 from __future__ import annotations
 
-import csv
-import io
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -26,8 +24,9 @@ from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.web.confirm import Confirmation, confirmation_step
 
 from . import forms
+from .exports import receipts_csv
 from .integration import ISSUER_DOMAIN, RECEIPT_DOMAIN
-from .models import HealthReceipt, IssuerSettings
+from .models import IssuerSettings
 from .service_api import PAGE_SIZE, HealthReceiptService
 from .templatetags.med_health_receipt_format import reais
 
@@ -440,7 +439,6 @@ def report_csv(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     professional_id, year, month, professionals = _report_request(request)
     service = _service()
     names = {item.sysid: item.display_name for item in professionals}
-    labels = dict(HealthReceipt.Status.choices)
     try:
         summary = service.month_summary(actor=request.user, year=year, month=month, professional_id=professional_id)
         chosen = [professional_id] if professional_id else [line.professional_id for line in summary.professionals]
@@ -451,32 +449,7 @@ def report_csv(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         ]
     except NotFound:
         raise Http404 from None
-    buffer = io.StringIO()
-    writer = csv.writer(buffer, delimiter=";")
-    writer.writerow(
-        [
-            gettext("Data"),
-            gettext("Pagador"),
-            gettext("CPF do pagador"),
-            gettext("Valor"),
-            gettext("Situação"),
-            gettext("Número"),
-            gettext("Profissional"),
-        ]
-    )
-    for row in rows:
-        writer.writerow(
-            [
-                timezone.localtime(row.paid_at).strftime("%d/%m/%Y"),
-                row.payer_name,
-                row.payer_cpf,
-                f"{row.amount // 100},{row.amount % 100:02d}",
-                labels[row.status],
-                row.protocol,
-                names.get(row.professional_id, ""),
-            ]
-        )
-    response = HttpResponse(buffer.getvalue().encode("utf-8"), content_type="text/csv; charset=utf-8")
+    response = HttpResponse(receipts_csv(rows, names), content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = f'attachment; filename="receita-saude-{year:04d}-{month:02d}.csv"'
     response["Cache-Control"] = "no-store"
     return response

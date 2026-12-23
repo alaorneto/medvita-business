@@ -5,13 +5,13 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.42.0,<0.43.0"
+    "skeleton": ">=0.43.0,<0.44.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.31.1,<0.32.0",
-    "io.medvita.records": ">=0.31.1,<0.32.0",
-    "io.medvita.scheduling": ">=0.31.1,<0.32.0"
+    "io.medvita.patients": ">=0.33.1,<0.34.0",
+    "io.medvita.records": ">=0.33.1,<0.34.0",
+    "io.medvita.scheduling": ">=0.33.1,<0.34.0"
   },
   "description": "Formulários de pré-consulta da clínica, respondidos pelo paciente antes da consulta e revisados pela equipe antes de entrar no cadastro e no prontuário.",
   "files": [],
@@ -78,10 +78,11 @@
           "id": "settings",
           "kind": "custom",
           "label": "Pré-consulta",
-          "order": 30,
+          "order": 20,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.records",
           "url_name": "med_intake:settings"
         }
       ],
@@ -101,6 +102,7 @@
       {
         "action": "read",
         "label": "Pré-consulta",
+        "order": 140,
         "subject": "Atendimento",
         "table_key": "med_intake.intakecenter",
         "url_name": "med_intake:pending"
@@ -121,5 +123,5 @@
     "portal_urls": "applications.med_intake.portal_urls",
     "urls": "applications.med_intake.urls"
   },
-  "version": "0.5.2"
+  "version": "0.6.0"
 }

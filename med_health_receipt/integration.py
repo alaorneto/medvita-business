@@ -7,6 +7,7 @@ never read another app's data.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -274,22 +275,122 @@ def payment_consequence(*, actor: Any, payment_id: UUID) -> Any:
     return None
 
 
-def _declared(slot: str) -> bool:
-    from skeleton.service_api.inspection import app_slots
+# ------------------------------------------------------------------------------------ the month (medvita-core#466)
 
-    owner = app_slots().get(slot.split(".", 1)[0])
-    return owner is not None and any(item.name == slot for item in owner.slots)
+
+def _period(actor: Any, start: date, end: date) -> Any:
+    """The counts of the period, once per request: the checks and the files of the month both read them."""
+    from skeleton.service_api import request_memo
+
+    from .service_api import HealthReceiptService
+
+    return request_memo(
+        "med_health_receipt.period",
+        (actor.pk, start, end),
+        lambda: HealthReceiptService().period_receipts(actor=actor, start=start, end=end),
+    )
+
+
+def month_checks(*, actor: Any, start: date, end: date) -> tuple[Any, ...]:
+    """ "Falta conferir antes de enviar": the receipts without their number or cancellation; counts only."""
+    from django.urls import reverse
+    from django.utils.translation import ngettext
+
+    from applications.med_finance.service_api import MonthCheck
+    from skeleton.tenancy.context import current_context
+
+    found = _period(actor, start, end)
+    url = reverse("med_health_receipt:home", args=(current_context().organization_id,))
+    checks = []
+    if found.to_issue or found.to_cancel:
+        parts = []
+        if found.to_issue:
+            text = ngettext(
+                "%(count)d recibo do Receita Saúde por emitir",
+                "%(count)d recibos do Receita Saúde por emitir",
+                found.to_issue,
+            )
+            parts.append(text % {"count": found.to_issue})
+        if found.to_cancel:
+            text = gettext("%(count)d por cancelar no app oficial")
+            if not parts:
+                text = ngettext(
+                    "%(count)d recibo do Receita Saúde por cancelar no app oficial",
+                    "%(count)d recibos do Receita Saúde por cancelar no app oficial",
+                    found.to_cancel,
+                )
+            parts.append(text % {"count": found.to_cancel})
+        checks.append(
+            MonthCheck(
+                label=gettext(" e ").join(parts),
+                url=url,
+                detail=gettext("Emita ou cancele no app oficial e registre aqui."),
+                action=gettext("Abrir os recibos"),
+            )
+        )
+    if found.to_review:
+        text = ngettext(
+            "%(count)d pagamento sem conferir no Receita Saúde",
+            "%(count)d pagamentos sem conferir no Receita Saúde",
+            found.to_review,
+        )
+        checks.append(
+            MonthCheck(
+                label=text % {"count": found.to_review},
+                url=url,
+                detail=gettext("Confira para criar os recibos que faltam."),
+                action=gettext("Conferir pagamentos"),
+            )
+        )
+    return tuple(checks)
+
+
+def month_files(*, actor: Any, start: date, end: date) -> tuple[Any, ...]:
+    """The receipts of the period for the accountant: the CSV the month report already gives, when there is one."""
+    from django.utils.translation import ngettext
+
+    from applications.med_finance.service_api import MonthFile
+
+    found = _period(actor, start, end)
+    if not found.receipts:
+        return ()
+
+    def read() -> bytes:
+        from applications.med_scheduling.service_api import SchedulingService
+        from skeleton.service_api import Forbidden, NotFound
+
+        from .exports import receipts_csv
+        from .service_api import HealthReceiptService
+
+        try:
+            people = SchedulingService().professionals(actor=actor, active_only=False)
+        except (NotFound, Forbidden):
+            people = ()
+        rows = HealthReceiptService().period_receipt_lines(actor=actor, start=start, end=end)
+        return receipts_csv(rows, {item.sysid: item.display_name for item in people})
+
+    # The number of lines of the file, which lists the discarded and cancelled receipts as well.
+    count = found.receipts + found.set_aside
+    detail = ngettext("%(count)d recibo", "%(count)d recibos", count) % {"count": count}
+    if found.set_aside:
+        text = ngettext("%(count)d cancelado ou descartado", "%(count)d cancelados ou descartados", found.set_aside)
+        detail = f"{detail}, {text % {'count': found.set_aside}}"
+    return (
+        MonthFile(
+            f"receita-saude-{start.isoformat()}-a-{end.isoformat()}.csv",
+            gettext("Receita Saúde"),
+            read,
+            detail=detail,
+        ),
+    )
 
 
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
-    # The receipt is only told of the charge: it goes to the side column where the finance has one
-    # (medvita-core#465), and to the panels of the page before that release.
-    side = "med_finance.charge_side_panels"
     return (
         SlotContribution(
-            slot=side if _declared(side) else "med_finance.charge_panels",
+            slot="med_finance.charge_side_panels",  # The receipt is only told of the charge.
             name="med_health_receipt.receipt",
             owner_app=APP_LABEL,
             label=gettext_lazy("Receita Saúde"),
@@ -387,15 +488,23 @@ def register_all() -> None:
     register_retention_guard("med_health_receipt.fiscal_keeping", keeps_patient)
     register_patient_data_provider("med_health_receipt.receipts", patient_data)
     register_setup_step(
-        SetupStep("med_health_receipt.book", gettext("Receita Saúde"), "med_health_receipt:setup", setup_done, 48)
+        SetupStep(
+            "med_health_receipt.book",
+            gettext("Receita Saúde"),
+            "med_health_receipt:setup",
+            setup_done,
+            48,
+            description=gettext_lazy("O recibo da Receita Federal de cada consulta paga a um profissional autônomo."),
+        )
     )
     declare_slots()
     register_navigation_visibility("med_health_receipt:home", in_menu)
     for contribution in contributions():
         contribute(contribution)
-    # From medvita-core#465 on, the reversal says what happens to the receipt before the person confirms.
-    if hasattr(finance, "register_payment_consequence"):
-        finance.register_payment_consequence("med_health_receipt.receipt", payment_consequence)
+    # The reversal says what happens to the receipt before the person confirms (medvita-core#465).
+    finance.register_payment_consequence("med_health_receipt.receipt", payment_consequence)
+    finance.register_month_checks("med_health_receipt.month", month_checks)
+    finance.register_month_files("med_health_receipt.month", month_files)
     # The receipt's situation in the five fixed tones of the base (v6, #144).
     register_status(
         RECEIPT_DOMAIN,

@@ -9,4 +9,5 @@
 <div class="form-field"><label class="checkbox"><input type="checkbox" name="agree" value="yes" required> {% blocktranslate with patient=term.patient_name %}Li o termo e aceito, por {{ patient }}.{% endblocktranslate %}</label></div>
 <p class="helptext">{% translate "O aceite fica registrado com a versão do texto, a data, a hora e o seu acesso ao portal." %}</p>
 <div class="form-actions"><a class="btn btn-secondary" href="{% url 'med_portal_portal:home' organization_id %}">{% translate "Agora não" %}</a><button type="submit" class="btn btn-primary">{% translate "Aceitar o termo" %}</button></div></form>
+{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}
 {% endblock %}

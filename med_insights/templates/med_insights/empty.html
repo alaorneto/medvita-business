@@ -1,6 +1,6 @@
 {% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Indicadores" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0"><h1>{% translate "Indicadores" %}</h1></div></div>
-{% include "skeleton/web/components/empty-state.html" with message=_("Os indicadores ainda não foram configurados nesta organização, ou você não os acompanha.") hint=_("A configuração diz quem vê os indicadores e cadastra as metas.") icon="insights"|concept_icon %}
-<p><a class="btn btn-secondary" href="{% url 'med_insights:setup' organization_id %}">{% translate "Configurar os indicadores" %}</a></p>
+{% if can_set_up %}{% url 'med_insights:setup' organization_id as setup_url %}{% include "skeleton/web/components/empty-state.html" with message=_("Os indicadores ainda não estão configurados") hint=_("Ou você não os acompanha. A configuração diz quem vê os indicadores e cadastra as metas.") icon="insights"|concept_icon action_url=setup_url action_label=_("Configurar indicadores") %}
+{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Você não acompanha os indicadores, ou eles ainda não foram configurados") hint=_("Peça a quem administra a clínica para configurar os indicadores ou dar o acesso a você.") icon="insights"|concept_icon %}{% endif %}
 {% endblock %}

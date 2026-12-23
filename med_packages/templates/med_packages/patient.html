@@ -1,7 +1,9 @@
-{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_packages_format %}{% block title %}{% translate "Pacotes" %} · {{ patient.code }} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_packages_format %}{% block title %}{% translate "Pacotes" %} · {{ patient.code }} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_patients/med_patients.css' %}">{% endblock %}
 {% block content %}
 {% comment %}The patient's packages, plans and quotes (#64, #231): lists only; selling, joining and quoting have their pages.{% endcomment %}
 {% include "med_patients/_patient_header.html" %}
+{% if beside_charges %}{% include "med_finance/_patient_views.html" %}{% endif %}
 <section class="mb-6" aria-labelledby="packages-heading"><h2 id="packages-heading" class="section-heading">{% translate "Pacotes" %}</h2>
 <div class="table-scroll table-stack"><table><caption class="sr-only">{% translate "Pacotes do paciente" %}</caption>
 <thead><tr><th scope="col">{% translate "Pacote" %}</th><th scope="col" class="col-number">{% translate "Sessões restantes" %}</th><th scope="col">{% translate "Vale até" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead>

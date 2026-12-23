@@ -7,6 +7,7 @@ never read another app's data.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -265,22 +266,97 @@ def payment_consequence(*, actor: Any, payment_id: UUID) -> Any:
     return None
 
 
-def _declared(slot: str) -> bool:
-    from skeleton.service_api.inspection import app_slots
+# ------------------------------------------------------------------------------------ the month (medvita-core#466)
 
-    owner = app_slots().get(slot.split(".", 1)[0])
-    return owner is not None and any(item.name == slot for item in owner.slots)
+
+def _period(actor: Any, start: date, end: date) -> Any:
+    """The counts of the period, once per request: the checks and the files of the month both read them."""
+    from skeleton.service_api import request_memo
+
+    from .service_api import NfseService
+
+    return request_memo(
+        "med_nfse.period",
+        (actor.pk, start, end),
+        lambda: NfseService().period_invoices(actor=actor, start=start, end=end),
+    )
+
+
+def month_checks(*, actor: Any, start: date, end: date) -> tuple[Any, ...]:
+    """ "Falta conferir antes de enviar": the notes still out of the accountant's file; counts only."""
+    from django.urls import reverse
+    from django.utils.translation import ngettext
+
+    from applications.med_finance.service_api import MonthCheck
+    from skeleton.tenancy.context import current_context
+
+    found = _period(actor, start, end)
+    parts = []
+    if found.to_send:
+        text = ngettext("%(count)d nota fiscal por enviar", "%(count)d notas fiscais por enviar", found.to_send)
+        parts.append(text % {"count": found.to_send})
+    if found.rejected:
+        text = ngettext("%(count)d recusada", "%(count)d recusadas", found.rejected)
+        if not parts:
+            text = ngettext("%(count)d nota fiscal recusada", "%(count)d notas fiscais recusadas", found.rejected)
+        parts.append(text % {"count": found.rejected})
+    url = reverse("med_nfse:home", args=(current_context().organization_id,))
+    checks = []
+    if parts:
+        checks.append(
+            MonthCheck(
+                label=gettext(" e ").join(parts),
+                url=url,
+                detail=gettext("Ainda não entram no arquivo das notas."),
+                action=gettext("Abrir as notas"),
+            )
+        )
+    if found.to_review:
+        text = ngettext("%(count)d pagamento sem nota", "%(count)d pagamentos sem nota", found.to_review)
+        checks.append(
+            MonthCheck(
+                label=text % {"count": found.to_review},
+                url=url,
+                detail=gettext("Confira para criar as notas que faltam."),
+                action=gettext("Conferir pagamentos"),
+            )
+        )
+    return tuple(checks)
+
+
+def month_files(*, actor: Any, start: date, end: date) -> tuple[Any, ...]:
+    """The NFS-e of the period for the accountant: the ZIP the month report already gives, when there is one."""
+    import base64
+
+    from django.utils.translation import ngettext
+
+    from applications.med_finance.service_api import MonthFile
+
+    from .service_api import NfseService
+
+    count = _period(actor, start, end).fiscal
+    if not count:
+        return ()
+
+    def read() -> bytes:
+        return base64.b64decode(NfseService().period_file(actor=actor, start=start, end=end).zip_base64)
+
+    return (
+        MonthFile(
+            f"nfse-{start.isoformat()}-a-{end.isoformat()}.zip",
+            gettext("Notas fiscais (NFS-e)"),
+            read,
+            detail=ngettext("%(count)d nota", "%(count)d notas", count) % {"count": count},
+        ),
+    )
 
 
 def contributions() -> tuple[Any, ...]:
     from skeleton.system.slots import SlotContribution
 
-    # The invoice is only told of the charge: it goes to the side column where the finance has one
-    # (medvita-core#465), and to the panels of the page before that release.
-    side = "med_finance.charge_side_panels"
     return (
         SlotContribution(
-            slot=side if _declared(side) else "med_finance.charge_panels",
+            slot="med_finance.charge_side_panels",  # The invoice is only told of the charge.
             name="med_nfse.invoice",
             owner_app=APP_LABEL,
             label=gettext_lazy("NFS-e"),
@@ -424,13 +500,23 @@ def register_all() -> None:
     )
     register_retention_guard("med_nfse.fiscal_keeping", keeps_patient)
     register_patient_data_provider("med_nfse.invoices", patient_data)
-    register_setup_step(SetupStep("med_nfse.book", gettext("NFS-e"), "med_nfse:setup", setup_done, 49))
+    register_setup_step(
+        SetupStep(
+            "med_nfse.book",
+            gettext("NFS-e"),
+            "med_nfse:setup",
+            setup_done,
+            49,
+            description=gettext_lazy("A nota fiscal de serviço de cada pagamento, para o consultório com CNPJ."),
+        )
+    )
     declare_slots()
     register_menu()
     for contribution in contributions():
         contribute(contribution)
     from applications.med_finance import service_api as finance
 
-    # From medvita-core#465 on, the reversal says what happens to the invoice before the person confirms.
-    if hasattr(finance, "register_payment_consequence"):
-        finance.register_payment_consequence("med_nfse.invoice", payment_consequence)
+    # The reversal says what happens to the invoice before the person confirms (medvita-core#465).
+    finance.register_payment_consequence("med_nfse.invoice", payment_consequence)
+    finance.register_month_checks("med_nfse.month", month_checks)
+    finance.register_month_files("med_nfse.month", month_files)

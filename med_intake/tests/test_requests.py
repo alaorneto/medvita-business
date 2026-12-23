@@ -98,6 +98,37 @@ def test_the_first_page_asks_the_birth_date_and_shows_only_the_clinic(asked):
     html = page.content.decode()
     assert page.status_code == 200 and "Sua data de nascimento" in html and "Consultório Central" in html
     assert NAME not in html and "Maria" not in html and "Dra. Ana" not in html and "Hábitos" not in html
+    # Nor the appointment, which comes only after the birth date (#229).
+    assert f"{asked.booked.starts_at.astimezone(scenario.SP):%d/%m/%Y}" not in html
+    assert "continuar depois por este mesmo link" in html and "Só números, com dia, mês e ano" in html
+    assert "Falar com a clínica" not in html  # The clinic has no phone yet.
+
+
+def test_the_clinic_phone_is_at_the_foot_of_every_page_of_the_link(asked):
+    ready = asked.ready
+    with ready.clinic.as_user(ready.a.side.admin) as admin:
+        practice = SchedulingService().practice(actor=admin)
+        SchedulingService().update_practice(
+            actor=admin, changes=(("phone", "1133334444"),), expected_revision=practice.revision
+        )
+    pages = [Client().get(asked.path), post(asked.path)]
+    with mock.patch("django.utils.timezone.now", return_value=asked.booked.starts_at + timedelta(minutes=1)):
+        pages.append(Client().get(asked.path))
+    for page in pages:
+        html = page.content.decode()
+        assert "Falar com a clínica" in html and "tel:1133334444" in html
+
+
+def test_after_the_birth_date_the_page_says_the_day_and_the_part(asked):
+    """Typed with a numeric keyboard, without the slashes; the way on is the first button, for Enter."""
+    page = Client().post(asked.path, {"birth_date": "31121980"})
+    html = page.content.decode()
+    when = asked.booked.starts_at.astimezone(scenario.SP)
+    assert page.status_code == 200 and f"Consulta de {when:%d/%m/%Y} às {when:%H:%M}" in html
+    assert 'class="flow-steps"' in html and "Revisão" in html and "Pode parar aqui e continuar depois" in html
+    keys = asked.ready.a.keys
+    page = post(asked.path, "section", section=keys["habits"], **{keys["smokes"]: "no"}).content.decode()
+    assert page.index(">Continuar</button>") < page.index('value="back"')
 
 
 def test_a_request_is_made_once_per_appointment_and_form(asked):
@@ -193,7 +224,10 @@ def test_the_patient_answers_step_by_step_and_the_answer_is_sealed(asked):
     review = answer_all(asked).content.decode()
     assert "Cigarros por dia" in review and "12" in review and "Dipirona — Urticária" in review
     done = post(asked.path, "submit")
-    assert done.status_code == 200 and "Respostas enviadas" in done.content.decode()
+    html = done.content.decode()
+    when = asked.booked.starts_at.astimezone(scenario.SP)
+    assert done.status_code == 200 and "Respostas enviadas. Obrigado." in html and "Pode fechar esta página" in html
+    assert f"em {when:%d/%m/%Y} às {when:%H:%M}" in html
     row = row_of(ready, asked.issued.request.sysid)
     assert (row.status, row.draft, row.link_id) == ("answered", {}, None)
     assert row.answered_at is not None
@@ -271,7 +305,8 @@ def test_the_page_closes_when_the_appointment_starts(asked):
     with mock.patch("django.utils.timezone.now", return_value=asked.booked.starts_at + timedelta(minutes=1)):
         page = post(asked.path)
     html = page.content.decode()
-    assert page.status_code == 410 and "O prazo desta pré-consulta terminou" in html and NAME not in html
+    assert page.status_code == 410 and "O prazo para responder terminou" in html and NAME not in html
+    assert "Consultório Central" in html and "diga durante o atendimento" in html
     assert answer_of(asked.ready, asked.issued.request.sysid) is None
 
 

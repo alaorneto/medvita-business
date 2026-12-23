@@ -316,7 +316,7 @@ def test_the_pages_of_the_inbox(box, whatsapp):
     )
     assert "Resposta na fila de envio." in answer.content.decode()
     replies = reception.post(
-        reverse("med_messages:quick_replies", args=(org,)),
+        reverse("med_messages:quick_reply_new", args=(org,)),
         {"title": "Horário", "text": "Atendemos das 8h às 18h.", "idempotency_key": "page-q1"},
         follow=True,
     )

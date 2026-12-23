@@ -1,0 +1,5 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Conversas" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Conversas" %}</h1><p class="page-description">{% translate "As mensagens que os pacientes mandam para o WhatsApp da clínica." %}</p></div>{% if campaigns %}<div class="toolbar"><a class="btn btn-secondary" href="{% url 'med_messages:campaigns' organization_id %}">{% translate "Campanhas" %}</a></div>{% endif %}</div>
+{% url 'med_messages:settings_inbox' organization_id as inbox_url %}{% include "skeleton/web/components/empty-state.html" with message=_("As conversas ainda não estão ligadas.") hint=_("Crie a caixa e escolha quem responde os pacientes. O WhatsApp da clínica também precisa estar ligado.") icon="notifications"|concept_icon action_url=inbox_url action_label=_("Criar caixa") %}
+{% endblock %}

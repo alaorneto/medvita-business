@@ -22,6 +22,10 @@ Nenhum deles tem sessão de usuário. Um usuário de serviço logado na TV abrir
 - **A máscara do painel é do serviço.** A chamada guarda o rótulo pronto (número de chegada ou iniciais) e o nome da sala. O painel não lê mais nada.
 - **O link de check-in vai pela Mensagens.** Ela é achada no registro de serviços (`link_messages` e `send_link`), sem import nem dependência no manifesto. Sem ela, só o QR code e o totem.
 
+- **O totem pergunta uma coisa por vez e volta ao começo sozinho (#229).**
+  - A tela é pública e a próxima pessoa não pode ver o que a anterior digitou nem a resposta dela.
+  - A primeira etapa não consulta o cadastro: uma resposta diferente para um CPF conhecido diria quem é paciente.
+
 ### Fora do escopo
 
 - **Identificação pelo QR code do link no totem:** o totem não tem câmera garantida. O link é aberto no celular do paciente.

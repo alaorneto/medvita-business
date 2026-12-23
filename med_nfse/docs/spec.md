@@ -44,7 +44,7 @@ A NFS-e nacional de cada pagamento do consultório (CNPJ), do pagamento no caixa
 
 - **Tomador.** Com CPF ou CNPJ válido, a nota leva o tomador; sem documento válido, sai sem ele.
 - **Caixa de outro.** Um pagamento de caixa que o ator não lê fica para quem o lê.
-- **Painel.** O painel "NFS-e" na página da conta (`med_finance.charge_panels`) mostra a situação da nota de cada pagamento, e a página do recibo de pagamento (`med_finance.receipt_panels`), a da nota dele.
+- **Painel.** O painel "NFS-e" na página da conta (`med_finance.charge_side_panels`) mostra a situação da nota de cada pagamento, e a página do recibo de pagamento (`med_finance.receipt_panels`), a da nota dele.
 
 **Telas (#231).** "Notas e recibos", no Financeiro, reúne a NFS-e e o Receita Saúde em abas:
 
@@ -83,6 +83,8 @@ Cada nota do pagamento ainda aberta segue o estorno: a emitida e a substituta a 
 - **Fora.** A substituição por decisão do Fisco e o cancelamento por análise fiscal.
 
 **Relatório (#16).** Por mês da emissão, no fuso do consultório: a contagem e o total das notas emitidas e das canceladas, e um ZIP com o XML autorizado de cada nota e o `totais.csv`. O arquivo se chama `nfse-<CNPJ>-<ano>-<mês>.zip`, nunca com o nome de uma pessoa.
+
+**O mês para a contabilidade (#231).** Resultado, no Financeiro, diz quantas notas do período faltam enviar ou foram recusadas e quantos pagamentos estão sem nota, com o link para resolver. O mesmo ZIP do relatório entra nos arquivos do período, com o nome só do período. Só quem lê o livro e o caixa de cada nota vê a conferência e o arquivo.
 
 **Retenção e titular.** A guarda de retenção veta anonimizar o paciente que tem NFS-e emitida, cancelada ou substituída ainda no prazo fiscal: 5 anos contados do primeiro dia do ano seguinte ao do pagamento (CTN, art. 173). O relatório do titular lista o número e a situação de cada nota.
 

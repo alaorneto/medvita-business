@@ -18,6 +18,9 @@ APP_LABEL = "med_packages"
 PACKAGE_DOMAIN = "med_packages.package"
 QUOTE_DOMAIN = "med_packages.quote"
 MEMBERSHIP_DOMAIN = "med_packages.membership"
+# The tab "Financeiro" of the patient, whose second level has "Contas" and "Pacotes" (#231).
+FINANCE_TAB = "med_finance.account"
+# "Pacotes" as a tab of its own, only for who reads the packages and no cash desk: they have no "Financeiro".
 TAB_CODE = "med_packages.tab"
 
 
@@ -127,12 +130,28 @@ def run_cycle(*, actor: Any = None, membership_id: str) -> None:
     schedule_cycle(None, membership, number)
 
 
-def reads_tab(*, actor: Any, patient_id: UUID) -> bool:
-    """``visible`` of the "Pacotes" tab: who reads the book and the patient (NotFound hides it)."""
-    from .service_api import PackagesService
+def reads_packages(*, actor: Any, patient_id: Any = None) -> bool:
+    """``visible`` of "Pacotes" beside "Contas": who reads the book; the page also asks for the patient."""
+    return _book_use(actor) in ("writes", "reads")
 
-    PackagesService().patient_summary(actor=actor, patient_id=patient_id)
-    return True
+
+def reads_a_desk(actor: Any) -> bool:
+    """Whether the patient has the tab "Financeiro" for the person, as ``med_finance`` decides it."""
+    from applications.med_finance.service_api import FinanceService
+    from skeleton.service_api import Forbidden, NotFound, request_memo
+
+    def load() -> bool:
+        try:
+            return bool(FinanceService().desks(actor=actor))
+        except (NotFound, Forbidden):
+            return False
+
+    return request_memo("med_packages.reads_a_desk", actor.pk, load)
+
+
+def needs_own_tab(*, actor: Any, patient_id: Any = None) -> bool:
+    """``visible`` of the tab of its own: the packages without a cash desk, so without "Financeiro"."""
+    return reads_packages(actor=actor) and not reads_a_desk(actor)
 
 
 def setup_done(*, actor: Any) -> bool:
@@ -255,12 +274,21 @@ def contributions() -> tuple[Any, ...]:
 
     return (
         SlotContribution(
+            slot="med_finance.patient_views",
+            name="med_packages.patient_view",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Pacotes"),
+            order=10,
+            visible=reads_packages,
+            url_name="med_packages:patient",
+        ),
+        SlotContribution(
             slot="med_patients.tabs",
             name=TAB_CODE,
             owner_app=APP_LABEL,
             label=gettext_lazy("Pacotes"),
             order=45,
-            visible=reads_tab,
+            visible=needs_own_tab,
             url_name="med_packages:patient",
         ),
         SlotContribution(
@@ -343,7 +371,16 @@ def register_all() -> None:
             "cancelled": (gettext_lazy("Cancelado"), "neutral"),
         },
     )
-    register_setup_step(SetupStep("med_packages.book", gettext("Pacotes"), "med_packages:setup", setup_done, 64))
+    register_setup_step(
+        SetupStep(
+            "med_packages.book",
+            gettext("Pacotes"),
+            "med_packages:setup",
+            setup_done,
+            64,
+            description=gettext_lazy("Sessões pagas antes, planos com cobrança mensal e orçamentos de procedimentos."),
+        )
+    )
     register_navigation_visibility("med_packages:home", menu_visible)
     register_navigation_visibility("med_packages:counter", counter_visible)
     for item in contributions():

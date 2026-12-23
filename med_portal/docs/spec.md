@@ -89,16 +89,19 @@ O nome do paciente só aparece quando a pessoa vê mais de um, ou não é ela me
 - cada um mostra primeiro o título e o dia (no relógio da clínica), depois o profissional, o paciente e o código, nunca o texto;
 - "Baixar PDF" (`documentos/<documento>/<pdf>/`) pede ao Medvita Core o endereço do download do portal (`portal_document_url`, que grava a impressão na trilha do prontuário com a origem `portal`) e redireciona para ele; o PDF assinado vem marcado "Assinado" e tem a preferência;
 - o núcleo pergunta de novo ao Prontuário a cada download: rascunho, documento substituído, de outro paciente ou de uma ligação revogada responde 404, e o endereço só leva `sysid`s;
-- sem PDF gerado pela clínica, o documento aparece com "PDF ainda não gerado pela clínica.".
+- enquanto não há PDF, o documento aparece com "PDF ainda não gerado pela clínica.": a página não mostra o texto, então é o PDF que o paciente lê.
 
 O Receita Saúde não tem PDF aqui: o recibo é emitido e guardado no sistema da Receita Federal, onde o paciente o consulta.
 
-**Aviso de novidade (#194).** Um recibo emitido no caixa (`med_finance.receipt_issued`) ou um documento emitido no prontuário (`med_records.document_issued`) vira um aviso ao paciente, no canal preferido do cadastro, por `PatientService.send_notice` (finalidade `med_patients.contact`, que confere o contato e o consentimento a cada aviso):
+**Aviso de novidade (#194).** Um recibo emitido no caixa (`med_finance.receipt_issued`) ou um documento do prontuário com o PDF pronto vira um aviso ao paciente, no canal preferido do cadastro, por `PatientService.send_notice` (finalidade `med_patients.contact`, que confere o contato e o consentimento a cada aviso):
 
 - só para o paciente com uma ligação ativa (dele, do representante ou de um acompanhante);
 - o texto diz só que há um recibo ou um documento novo no portal e o endereço da página que o lista (Documentos ou Recibos, por `ExternalAccessService.portal_url`), nunca o tipo do documento, o valor ou um nome;
 - um aviso por recibo ou documento (a chave é o registro); a falha do provedor não é tentada de novo: o portal já mostra a novidade;
+- **o documento é avisado quando há o que abrir (#227).** Na emissão (`med_records.document_issued`), um job pede o PDF como quem emitiu, se ninguém o pediu; o pedido fica na trilha do prontuário em nome dele. Todo pedido de PDF (`med_records.document_pdf_requested`) leva a outro job, que espera o PDF ficar pronto por até 6 tentativas, cerca de 15 minutos. Se só há PDF com falha, ninguém é avisado, e um novo pedido da clínica recomeça a espera. Sem acesso ativo ao portal, nada disso roda;
 - a pré-consulta não ganha aviso daqui: o pedido já vai ao paciente com o link dele.
+
+**Contato da clínica (#227).** Toda página do portal, e a do link que remarca ou cancela, termina com "Falar com a clínica" (o telefone, para ligar) e "Como chegar" (o endereço num mapa), do cadastro da Agenda. Sem telefone nem endereço, o pé não aparece. Com mais de uma unidade, a página do link mostra a da consulta, e as do portal mostram todas, porque a Agenda não diz ao portal a unidade de cada consulta. A segunda via do recibo é impressa sem ele.
 
 **Termos e consentimentos (#132).**
 

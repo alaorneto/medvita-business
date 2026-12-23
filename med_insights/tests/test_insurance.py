@@ -108,7 +108,7 @@ def test_without_the_convenios_app_there_is_no_panel(insights, monkeypatch):
     tell(insights, uuid4(), amount=100)
     monkeypatch.setattr(ApplicationService, "is_enabled", lambda self, *, actor, app_id: False)
     assert report(insights) is None
-    page = client(insights.side.finance).get(home(insights), dates())
+    page = client(insights.side.finance).get(numbers(insights))
     assert page.status_code == 200 and "insurance-heading" not in page.content.decode()
 
 
@@ -116,7 +116,7 @@ def test_the_panel_shows_the_operators_to_who_reads_the_money(active):
     guide = uuid4()
     tell(active, guide, amount=30000)
     tell(active, guide, event="reconciled", revision=2, amount=30000, received_amount=22500, glossed_amount=7500)
-    text = client(active.side.finance).get(home(active), dates()).content.decode()
+    text = client(active.side.finance).get(numbers(active)).content.decode()
     for expected in ("Unimed", "R$ 300,00", "R$ 225,00", "R$ 75,00", "25%", "Taxa de glosa"):
         assert expected in text
     assert text.count("do faturado") == 1  # The hint of one figure never shows under the next ones.
@@ -131,11 +131,9 @@ def test_who_reads_no_desk_or_no_board_and_the_other_organization_get_nothing(ac
         InsightsService().insurance(actor=actor, **PERIOD)
 
 
-def home(found):
+def numbers(found) -> str:
+    """The numbers of the tab Financeiro, which load after the page (#232)."""
     from django.urls import reverse
 
-    return reverse("med_insights:home", args=(found.clinic.org_a.pk,))
-
-
-def dates():
-    return {key: value.isoformat() for key, value in PERIOD.items()}
+    period = (value.isoformat() for value in PERIOD.values())
+    return reverse("med_insights:part", args=(found.clinic.org_a.pk, "finance", *period, "all"))

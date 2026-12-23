@@ -30,7 +30,7 @@ from skeleton.service_api import Conflict, InvalidInput, NotFound, Unavailable
 
 from . import services
 from .backends import DELIVERY_STATUSES, InboundMessage, OutgoingMessage, ProviderEvent, SessionMessage, backend_for
-from .models import Conversation, ConversationMessage, Inbox
+from .models import Conversation, ConversationForward, ConversationMessage, Inbox
 
 SEND_JOB = "med_messages.send_conversation"
 RETENTION_JOB = "med_messages.conversation_retention"
@@ -73,6 +73,12 @@ def window_open(conversation: Conversation, now: datetime | None = None) -> bool
     """Whether a free message may go: the patient wrote in the last 24 hours."""
     now = now or timezone.now()
     return conversation.last_inbound_at is not None and conversation.last_inbound_at > now - WINDOW
+
+
+def end_forward(row: ConversationForward, *, returned: bool = False, note: str = "") -> None:
+    """The professional no longer has the conversation (#228): given back, passed on, taken over or over."""
+    row.ended_at, row.returned, row.return_note = timezone.now(), returned, note
+    row.save(update_fields={"ended_at", "returned", "return_note"})
 
 
 def _inbox() -> Inbox | None:
@@ -158,9 +164,18 @@ def receive(messages: Iterable[InboundMessage]) -> int:
             if conversation.status == Conversation.Status.RESOLVED:
                 conversation.status = Conversation.Status.OPEN
                 conversation.assistant_step, conversation.assistant_offer = "", []
+                # A new subject starts at the reception: who had the resolved one reads it no more.
+                for forward in ConversationForward.objects.filter(conversation=conversation, ended_at__isnull=True):
+                    end_forward(forward)
+            if conversation.waiting_since is None:
+                conversation.waiting_since = item.at
             conversation.save()
             if inbox.booking_assistant and conversation.assignee_id is None:
                 booking.answer(conversation, row)
+                if conversation.assistant_step != "handoff":
+                    # The assistant answered: nobody of the clinic is waited for.
+                    conversation.waiting_since = None
+                    conversation.save(update_fields={"waiting_since"})
             new += 1
     return new
 
@@ -335,7 +350,9 @@ def queue(
     )
     row.save()
     conversation.last_message_at = max(conversation.last_message_at, now)
-    conversation.save(update_fields={"last_message_at"})
+    if kind != ConversationMessage.Kind.ASSISTANT:
+        conversation.waiting_since = None  # A person of the clinic answered (#228).
+    conversation.save(update_fields={"last_message_at", "waiting_since"})
     _enqueue(row, attempt=0, run_after=None, actor=actor)
     return row
 
@@ -448,8 +465,8 @@ def send_job(*, message_id: Any) -> None:
 
 def retention_job() -> int:
     """Every day: the text of the messages older than two years is wiped, with the file the patient
-    sent (#211), and the number of a conversation silent for two years with it; returns how many
-    messages were wiped."""
+    sent (#211), the notes of the forwards (#228), and the number of a conversation silent for two
+    years with it; returns how many messages were wiped."""
     limit = timezone.now() - RETENTION
     rows = ConversationMessage.objects.filter(at__lt=limit, redacted_at__isnull=True).order_by("at", "sysid")
     wiped = 0
@@ -459,6 +476,10 @@ def retention_job() -> int:
         _release_media(row)
         row.save(update_fields={"text", "options", "choice", "redacted_at", "media_id", "media_status"})
         wiped += 1
+    notes = ConversationForward.objects.filter(forwarded_at__lt=limit).exclude(note="", return_note="")
+    for forward in notes.order_by("forwarded_at", "sysid")[:1000]:
+        forward.note = forward.return_note = ""
+        forward.save(update_fields={"note", "return_note"})
     for conversation in Conversation.objects.filter(last_message_at__lt=limit).exclude(phone="")[:1000]:
         conversation.phone, conversation.contact_name, conversation.patient_id = "", "", None
         conversation.assistant_step, conversation.assistant_offer = "", []

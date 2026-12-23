@@ -50,6 +50,14 @@ A app divide a receita e as despesas da clínica entre os profissionais, por reg
 - **Equipamentos desligado:** a dimensão de equipamento some das telas, das regras aplicadas e do demonstrativo.
 - **Exclusão:** nada é excluído. A regra sai por `is_active` ou pelo fim da vigência; o membro sai por `is_active`.
 
+## Telas (#232)
+
+- **Repasse** (Financeiro): "Fechamentos", com o período a fechar e a situação das contas a pagar, e "Profissionais e regras", uma parte por vez (receita, profissionais, grupos e despesas). Encerrar uma regra pede confirmação.
+- **Fechar o período:** a página mostra quanto cada um recebe, as contas a pagar, os saldos e o que fica de fora antes do botão. A confirmação leva o `digest` da prévia: se um valor mudou, nada é fechado e a prévia nova aparece. O mesmo envio repetido devolve o fechamento já feito.
+- **Meu repasse** (Meu trabalho): só o do próprio profissional. O período aberto só tem valor para quem lê os caixas de que ele depende; os demais veem que ele ainda não foi fechado.
+- **Saldo baixado:** o valor baixado no Financeiro (`written_off`) não foi recebido e não entra no repasse.
+- **Início:** a linha "Precisa de você" aparece a quem fecha o repasse, só com contagens.
+
 ## Checklist de app nova
 
 | Item | Aqui |

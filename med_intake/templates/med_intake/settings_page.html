@@ -1,5 +1,9 @@
-{% extends "med_patients/settings_base.html" %}{% load i18n %}
+{% extends "med_patients/settings_base.html" %}{% load i18n %}{% comment %}
+A page of Configurações › Prontuário › Pré-consulta (#229): the settings menu on the side, the place over the title and the
+tabs of the area. A page fills ``eyebrow``, ``heading``, ``description``, ``actions`` and ``body``.
+{% endcomment %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Configuração" %} · <a href="{% url 'med_intake:settings' organization_id %}">{% translate "Pré-consulta" %}</a>{% block eyebrow %}{% endblock %}</p><h1>{% block heading %}{% endblock %}</h1>{% block description %}{% endblock %}</div></div>
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% if settings_current.eyebrow %}{{ settings_current.eyebrow }}{% else %}{% translate "Configuração" %} · {% translate "Prontuário" %}{% endif %}{% block eyebrow %}{% endblock %}</p><h1>{% block heading %}{% endblock %}</h1>{% block description %}{% endblock %}</div>{% block actions %}{% endblock %}</div>
+{% translate "Configuração da pré-consulta" as own_label %}{% include "med_patients/_settings_tabs.html" with own_tabs="med_intake/_settings_nav.html" %}
 {% block body %}{% endblock %}
 {% endblock %}

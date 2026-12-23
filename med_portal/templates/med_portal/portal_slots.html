@@ -10,4 +10,5 @@
 <form method="post" id="marcar" class="card mt-4">{% csrf_token %}<input type="hidden" name="key" value="{{ key }}"><input type="hidden" name="de" value="{{ first|date:"Y-m-d" }}">
 {% if patient and picked %}<input type="hidden" name="patient" value="{{ patient.sysid }}"><input type="hidden" name="starts_at" value="{{ picked.isoformat }}"><p class="text-sm/6 text-body">{% translate "Confira e marque. Dá para remarcar ou cancelar depois, no portal." %}</p>{% else %}<p class="text-sm/6 text-body">{% if picked %}{% translate "Escolha para quem é a consulta." %}{% elif patient %}{% translate "Escolha um horário para marcar." %}{% else %}{% translate "Escolha para quem é a consulta e um horário." %}{% endif %}</p>{% endif %}
 <div class="form-actions"><a class="btn btn-secondary" href="{% url 'med_portal_portal:booking' organization_id %}">{% translate "Voltar" %}</a>{% if patient and picked %}<button type="submit" class="btn btn-primary">{% blocktranslate %}Marcar para {{ first_name }}: {{ picked_text }}{% endblocktranslate %}</button>{% endif %}</div></form>
+{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}
 {% endblock %}

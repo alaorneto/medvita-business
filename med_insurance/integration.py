@@ -450,7 +450,18 @@ def register_all() -> None:
     register_charge_origin(ChargeOrigin(APP_LABEL, gettext_lazy("Convênios"), third_party=True))
     register_retention_guard("med_insurance.billing_keeping", keeps_patient)
     register_patient_data_provider("med_insurance.guides", patient_data)
-    register_setup_step(SetupStep("med_insurance.book", gettext("Convênios"), "med_insurance:setup", setup_done, 62))
+    register_setup_step(
+        SetupStep(
+            "med_insurance.book",
+            gettext("Convênios"),
+            "med_insurance:setup",
+            setup_done,
+            62,
+            description=gettext_lazy(
+                "As operadoras que a clínica atende, com a carteirinha do paciente, as guias e os preços."
+            ),
+        )
+    )
     # The guide's and the operator's situations in the five fixed tones of the base (v6, #144).
     register_status(
         GUIDE_DOMAIN,

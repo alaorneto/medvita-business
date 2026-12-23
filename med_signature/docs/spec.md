@@ -95,7 +95,7 @@ O link atende ao contrato do QR code do Validar:
 
 O código é comparado sem espaços, traços ou caixa. A página não mostra paciente, título nem conteúdo. Link desconhecido, alterado ou revogado e POST recebem a recusa neutra do núcleo (404), e o núcleo limita as visitas a 30 por minuto por endereço e por link. Sem `SKELETON_PUBLIC_URL`, a assinatura sai sem a página.
 
-**A1 da clínica.** O administrador envia o `.pfx` e a senha em **Configurações › Assinatura digital**. A app abre o PKCS#12 e confere:
+**A1 da clínica.** O administrador envia o `.pfx` e a senha em **Configuração › Prontuário › Assinatura digital** (#230). A app abre o PKCS#12 e confere:
 
 - a chave RSA, que deve ser a do certificado;
 - o CNPJ, sem CPF;
@@ -121,12 +121,14 @@ A chave é gravada em PKCS#8 no campo cifrado do núcleo. O arquivo e a senha nu
 | Autorização `active` | Token vivo até `expires_at` |
 | Autorização `failed` / `ended` | Recusada ou vencida, com o motivo em código. O token é apagado |
 
+Uma autorização recusada ou vencida deixa sem assinatura o que esperava por ela, e a mensagem diz isso e o que fazer (#230).
+
 Nada é apagado fisicamente.
 
 **Pontos de extensão.**
 
 - `register_setup_step("med_signature.vault", ordem 70)`.
-- O encaixe `skeleton.user_menu`, com a "Assinatura digital" no menu da conta para quem lê o cofre.
+- O encaixe `skeleton.user_menu`, com a "Assinatura digital" no menu da conta para quem lê o cofre. A página fica em Você, no menu da configuração, e a espera da autorização volta sempre a ela (#230).
 - Os encaixes `med_records.report_panels`, `med_records.encounter_panels` e `med_records.document_panels`, com o painel "Assinatura digital" do laudo emitido (`med_signature.report`, #160), do atendimento assinado (`med_signature.encounter`, #97) e do documento emitido (`med_signature.document`, #97), e o domínio de situações `med_signature.document_signature` do `status_badge`.
 - Os jobs `med_signature.prepare_authorization`, `med_signature.exchange_authorization`, `med_signature.sign_document` (como o profissional) e `med_signature.sweep` (periódico, a cada hora).
 - O medidor `med_signature.signature` e o tipo de notificação `med_signature.certificate_expiring`.

@@ -26,6 +26,7 @@ from skeleton.service_api import (
     NotFound,
     ServiceAPI,
     as_uuid,
+    request_memo,
     service_method,
 )
 
@@ -151,6 +152,14 @@ class FinanceReport:
 
 
 @dataclass(frozen=True, slots=True)
+class MonthAmount:
+    """The net received in a month (its first day); the current one goes until today."""
+
+    month: date
+    amount: int
+
+
+@dataclass(frozen=True, slots=True)
 class OperatorIndicators:
     """The guides of one operator (``operator_id`` ``None`` in the total): billed, paid, denied and still open.
 
@@ -219,12 +228,26 @@ def _queryset(model: type, actor: Any, action: str = "read") -> Any:
 
 def _board(actor: Any, *, write: bool = False) -> InsightsBoard:
     """The organization's board: ``NotFound`` when unreadable (or not set up), ``Forbidden`` when only read."""
-    found = _queryset(InsightsBoard, actor, "update" if write else "read").first()
-    if found is None and write and _queryset(InsightsBoard, actor).exists():
-        raise Forbidden()
-    if found is None:
+    if write:
+        found = _queryset(InsightsBoard, actor, "update").first()
+        if found is not None:
+            return found
+        if _queryset(InsightsBoard, actor).exists():
+            raise Forbidden()
         raise NotFound()
-    return found
+    # A tab reads two periods of the agenda and of the money, and each asks for the board: one read per
+    # request (#232). The memo keeps its values, never the model, and ends at the first write.
+    names = tuple(item.attname for item in InsightsBoard._meta.concrete_fields)
+
+    def load() -> tuple[str, tuple[Any, ...]]:
+        rows = _queryset(InsightsBoard, actor)
+        values = rows.values_list(*names).first()
+        if values is None:
+            raise NotFound()
+        return rows.db, tuple(values)
+
+    using, values = request_memo("med_insights.board_row", getattr(actor, "pk", None), load)
+    return InsightsBoard.from_db(using, list(names), list(values))
 
 
 def _writes(actor: Any) -> bool:
@@ -307,8 +330,70 @@ def _plan(actor: Any, schedule_id: UUID, start: date, end: date) -> tuple[int, i
     return open_minutes, planned, capacity, taken
 
 
+@dataclass(frozen=True, slots=True)
+class _Facts:
+    """What the facts of a period add up to, for one schedule or for all of them."""
+
+    appointments: int = 0
+    completed: int = 0
+    no_show: int = 0
+    cancelled: int = 0
+    lead: timedelta = timedelta(0)
+    booked: int = 0  # The appointments with a time ``lead`` adds up.
+    reasons: tuple[tuple[str, int], ...] = ()
+
+    def __add__(self, other: _Facts) -> _Facts:
+        reasons = dict(self.reasons)
+        for reason, count in other.reasons:
+            reasons[reason] = reasons.get(reason, 0) + count
+        return _Facts(
+            self.appointments + other.appointments,
+            self.completed + other.completed,
+            self.no_show + other.no_show,
+            self.cancelled + other.cancelled,
+            self.lead + other.lead,
+            self.booked + other.booked,
+            tuple(reasons.items()),
+        )
+
+
+def _facts_by_schedule(rows: Any) -> dict[UUID, _Facts]:
+    """The facts of each schedule in two queries, whatever the number of schedules (#232)."""
+    from django.db.models import Count, F, Q, Sum
+
+    lead = Q(mode="booked", booked_at__isnull=False) & ~Q(status="cancelled")
+    reasons: dict[UUID, list[tuple[str, int]]] = {}
+    cancelled = rows.filter(status="cancelled").values("schedule_id", "cancel_reason").annotate(count=Count("pk"))
+    for item in cancelled.order_by():
+        reasons.setdefault(item["schedule_id"], []).append((item["cancel_reason"], item["count"]))
+    counts = (
+        rows.values("schedule_id")
+        .annotate(
+            appointments=Count("pk", filter=~Q(status="cancelled")),
+            completed=Count("pk", filter=Q(status="completed")),
+            no_show=Count("pk", filter=Q(status="no_show")),
+            cancelled=Count("pk", filter=Q(status="cancelled")),
+            lead=Sum(F("starts_at") - F("booked_at"), filter=lead),
+            booked=Count("pk", filter=lead),
+        )
+        .order_by()
+    )
+    return {
+        item["schedule_id"]: _Facts(
+            item["appointments"],
+            item["completed"],
+            item["no_show"],
+            item["cancelled"],
+            item["lead"] or timedelta(0),
+            item["booked"],
+            tuple(reasons.get(item["schedule_id"], ())),
+        )
+        for item in counts
+    }
+
+
 def _indicators(
-    rows: Any,
+    facts: _Facts,
     *,
     schedule_id: UUID | None,
     schedule_name: str,
@@ -316,35 +401,13 @@ def _indicators(
     professional_name: str,
     plan: tuple[int, int, int, int],
 ) -> ScheduleIndicators:
-    from django.db.models import Avg, Count, F, Q
-
-    counts = rows.aggregate(
-        appointments=Count("pk", filter=~Q(status="cancelled")),
-        completed=Count("pk", filter=Q(status="completed")),
-        no_show=Count("pk", filter=Q(status="no_show")),
-        cancelled=Count("pk", filter=Q(status="cancelled")),
-    )
-    lead = (
-        rows.filter(mode="booked", booked_at__isnull=False)
-        .exclude(status="cancelled")
-        .aggregate(value=Avg(F("starts_at") - F("booked_at")))["value"]
-    )
     lead_days = None
-    if lead is not None:
-        lead_days = (Decimal(lead.total_seconds()) / Decimal(86400)).quantize(TENTH, rounding=ROUND_HALF_UP)
-    reasons = (
-        rows.filter(status="cancelled")
-        .values("cancel_reason")
-        .annotate(count=Count("pk"))
-        .order_by("-count", "cancel_reason")
-    )
+    if facts.booked:
+        average = Decimal(facts.lead.total_seconds()) / facts.booked
+        lead_days = (average / Decimal(86400)).quantize(TENTH, rounding=ROUND_HALF_UP)
     cancellations = tuple(
-        ReasonCount(
-            item["cancel_reason"],
-            str(CANCEL_REASONS.get(item["cancel_reason"], CANCEL_REASONS["other"])),
-            item["count"],
-        )
-        for item in reasons
+        ReasonCount(reason, str(CANCEL_REASONS.get(reason, CANCEL_REASONS["other"])), count)
+        for reason, count in sorted(facts.reasons, key=lambda item: (-item[1], item[0]))
     )
     open_minutes, planned, capacity, taken = plan
     return ScheduleIndicators(
@@ -352,11 +415,11 @@ def _indicators(
         schedule_name=schedule_name,
         professional_id=professional_id,
         professional_name=professional_name,
-        appointments=counts["appointments"],
-        completed=counts["completed"],
-        no_show=counts["no_show"],
-        cancelled=counts["cancelled"],
-        no_show_rate=_rate(counts["no_show"], counts["completed"] + counts["no_show"]),
+        appointments=facts.appointments,
+        completed=facts.completed,
+        no_show=facts.no_show,
+        cancelled=facts.cancelled,
+        no_show_rate=_rate(facts.no_show, facts.completed + facts.no_show),
         lead_days=lead_days,
         cancellations=cancellations,
         open_minutes=open_minutes,
@@ -516,6 +579,7 @@ class InsightsService(ServiceAPI):
                 raise NotFound()
         names = _professional_names(actor)
         facts = _queryset(AppointmentFact, actor).filter(board=board, starts_at__gte=low, starts_at__lt=high)
+        found = _facts_by_schedule(facts.filter(schedule_id__in=tuple(schedules)))
         rows = []
         totals = [0, 0, 0, 0]
         for key, item in sorted(schedules.items(), key=lambda pair: (pair[1].name.casefold(), str(pair[0]))):
@@ -523,7 +587,7 @@ class InsightsService(ServiceAPI):
             totals = [left + right for left, right in zip(totals, plan, strict=True)]
             rows.append(
                 _indicators(
-                    facts.filter(schedule_id=key),
+                    found.get(key, _Facts()),
                     schedule_id=key,
                     schedule_name=item.name,
                     professional_id=item.professional_id,
@@ -532,7 +596,7 @@ class InsightsService(ServiceAPI):
                 )
             )
         total = _indicators(
-            facts.filter(schedule_id__in=tuple(schedules)),
+            sum(found.values(), _Facts()),
             schedule_id=None,
             schedule_name=gettext("Todas as agendas"),
             professional_id=None,
@@ -638,6 +702,41 @@ class InsightsService(ServiceAPI):
             overdue_count=sum(row.count for row in overdue),
             as_of=today,
         )
+
+    @service_method(read_only=True, since="0.6.0")
+    def received_by_month(self, *, actor: Any, until: date, months: int = 6) -> tuple[MonthAmount, ...]:
+        """The net received in each of the last ``months`` months, the one of ``until`` last (#232).
+
+        Autorização: leitura do quadro, e do financeiro: cada caixa.
+        Erros: NotFound sem quadro ou para quem não lê caixa nenhum; InvalidInput para data inválida
+        ou mais de 12 meses.
+        Efeitos: nenhum.
+        """
+        from applications.med_finance.service_api import FinanceService
+
+        from .periods import month_end, month_start
+
+        _board(actor)
+        if not isinstance(until, date) or isinstance(until, datetime):
+            raise InvalidInput({"until": [gettext("Informe uma data.")]})
+        if type(months) is not int or not 1 <= months <= 12:
+            raise InvalidInput({"months": [gettext("Consulte de 1 a 12 meses.")]})
+        finance = FinanceService()
+        firsts = [month_start(until, back) for back in range(months - 1, -1, -1)]
+        # One report for all the months; month by month only past the lines one report lists.
+        report = finance.receipts_report(actor=actor, start=firsts[0], end=until)
+        if report.truncated:
+            return tuple(
+                MonthAmount(
+                    first, finance.receipts_report(actor=actor, start=first, end=min(until, month_end(first))).net
+                )
+                for first in firsts
+            )
+        zone, net = _zone(actor), dict.fromkeys(firsts, 0)
+        for line in report.lines:
+            if line.status == "registered":
+                net[line.received_at.astimezone(zone).date().replace(day=1)] += line.amount
+        return tuple(MonthAmount(first, net[first]) for first in firsts)
 
     # ---------------------------------------------------------------- health plans (#28)
 

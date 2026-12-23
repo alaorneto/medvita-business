@@ -26,6 +26,8 @@
 | `undo_batch(*, actor, professional_id, batch_key) -> int` | Os recibos ainda enviados do lote voltam a pendente |
 | `monthly_report(*, actor, professional_id, year, month) -> MonthlyReport` | Contagem por situação e totais do mês |
 | `month_summary(*, actor, year, month, professional_id) -> MonthSummary` | O mês por profissional, com a soma de todos (0.6.0) |
+| `period_receipts(*, actor, start, end) -> PeriodReceipts` | Quantos recibos do período há, por emitir e por cancelar, e os pagamentos sem conferir (0.6.0) |
+| `period_receipt_lines(*, actor, start, end) -> tuple[ReceiptInfo, ...]` | Todos os recibos do período, de até 31 dias, com os cancelados e descartados: as linhas do arquivo (0.6.0) |
 
 ## DTOs
 
@@ -48,15 +50,17 @@
   - `register_patient_data_provider("med_health_receipt.receipts")`;
   - `register_setup_step("med_health_receipt.book", order 48)`.
 - **Encaixes:**
-  - `med_finance.charge_side_panels`, na versão do Financeiro que o declara, ou `med_finance.charge_panels` (`med_health_receipt.receipt`);
+  - `med_finance.charge_side_panels` (`med_health_receipt.receipt`);
   - `med_finance.receipt_panels` (`med_health_receipt.payment_receipt`): o Receita Saúde do pagamento que o recibo prova;
   - `med_patients.home_pending` (`med_health_receipt.home_receipts`, ordem 351);
   - `med_nfse.fiscal_tabs` e `med_nfse.report_views`, por nome.
-- **Financeiro:** `register_payment_consequence("med_health_receipt.receipt")`, na versão que o oferece.
+- **Financeiro (Medvita Core 0.32):**
+  - `register_payment_consequence("med_health_receipt.receipt")`: o que o estorno faz com o recibo;
+  - `register_month_checks("med_health_receipt.month")` e `register_month_files("med_health_receipt.month")`: em Resultado, os recibos por emitir e por cancelar, só em número, e o CSV do relatório para o período.
 
 A app não publica eventos nem oferece registries.
 
 ## Histórico de versões
 
-- 0.6.0: a lista de todos os profissionais, os lotes em aberto, o resumo do mês e as abas de "Notas e recibos" (#231).
+- 0.6.0: a lista de todos os profissionais, os lotes em aberto, o resumo do mês e as abas de "Notas e recibos" (#231); a conferência e o arquivo do período em Resultado.
 - 0.1.0: primeira versão (epic #75).

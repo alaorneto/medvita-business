@@ -5,13 +5,13 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.42.0,<0.43.0"
+    "skeleton": ">=0.43.0,<0.44.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.31.1,<0.32.0",
-    "io.medvita.patients": ">=0.31.1,<0.32.0",
-    "io.medvita.scheduling": ">=0.31.1,<0.32.0",
+    "io.medvita.finance": ">=0.33.1,<0.34.0",
+    "io.medvita.patients": ">=0.33.1,<0.34.0",
+    "io.medvita.scheduling": ">=0.33.1,<0.34.0",
     "io.medvita.signature": ">=0.3.0,<1.0.0"
   },
   "description": "NFS-e nacional de cada pagamento do consultório (CNPJ): conferência do pagamento, envio da DPS assinada ao emissor nacional, DANFSe, cancelamento no estorno e o relatório do mês para a contabilidade.",
@@ -100,5 +100,5 @@
     },
     "urls": "applications.med_nfse.urls"
   },
-  "version": "0.5.2"
+  "version": "0.6.0"
 }

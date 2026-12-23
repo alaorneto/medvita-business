@@ -5,13 +5,13 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.42.0,<0.43.0"
+    "skeleton": ">=0.43.0,<0.44.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.31.1,<0.32.0",
-    "io.medvita.records": ">=0.31.1,<0.32.0",
-    "io.medvita.scheduling": ">=0.31.1,<0.32.0"
+    "io.medvita.patients": ">=0.33.1,<0.34.0",
+    "io.medvita.records": ">=0.33.1,<0.34.0",
+    "io.medvita.scheduling": ">=0.33.1,<0.34.0"
   },
   "description": "Teleconsulta conforme a Resolução CFM 2.314/2022: sala de vídeo por consulta, termo de concordância antes de cada chamada, registro no prontuário e envio dos documentos assinados.",
   "files": [],
@@ -80,11 +80,12 @@
         {
           "id": "settings",
           "kind": "custom",
-          "label": "Teleconsulta",
-          "order": 30,
+          "label": "Teleconsultas",
+          "order": 70,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.messages",
           "url_name": "med_telehealth:settings"
         }
       ],
@@ -100,15 +101,7 @@
     "default_enabled": false,
     "documentation_root": "docs",
     "model_ui": [],
-    "navigation": [
-      {
-        "action": "read",
-        "label": "Teleconsultas",
-        "subject": "Atendimento",
-        "table_key": "med_telehealth.telehealth",
-        "url_name": "med_telehealth:home"
-      }
-    ],
+    "navigation": [],
     "portal_urls": "applications.med_telehealth.portal_urls",
     "public_links": [
       {
@@ -152,5 +145,5 @@
     },
     "urls": "applications.med_telehealth.urls"
   },
-  "version": "0.5.2"
+  "version": "0.6.0"
 }

@@ -597,6 +597,18 @@ class PortalService(ServiceAPI):
         """
         return Portal.objects.exists()
 
+    @service_method(read_only=True, since="0.6.0")
+    def is_in_use(self, *, actor: Any) -> bool:
+        """Whether patients enter the portal: it is set up and somebody was already invited or signed up (#227).
+
+        The core has no read of its own switch of the portal (Pessoas externas), but it refuses an
+        invitation while it is off: a link is the proof that it was on.
+        Autorização: nenhuma além do contexto (só diz se existe).
+        Erros: nenhum além do contrato.
+        Efeitos: nenhum.
+        """
+        return Portal.objects.exists() and PortalLink.objects.exists()
+
     # ---------------------------------------------------------------- links
 
     @service_method(read_only=True, since="0.4.0")

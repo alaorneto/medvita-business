@@ -1,0 +1,19 @@
+import skeleton.common.migration_operations
+from django.db import migrations
+
+
+class Migration(migrations.Migration):
+
+    dependencies = [
+        ('med_prescription', '0011_encounter'),
+        ('sk_audit', '0002_record_infrastructure'),
+    ]
+
+    operations = [
+        skeleton.common.migration_operations.InstallRecordInfrastructure(
+            app_label='med_prescription',
+            model_name='prescription',
+            specification={'columns': [{'name': 'sysid', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'created_at', 'sensitive': False, 'type': 'DateTimeField'}, {'name': 'updated_at', 'sensitive': False, 'type': 'DateTimeField'}, {'name': 'created_by', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'updated_by', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'deleted_by', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'deleted_at', 'sensitive': False, 'type': 'DateTimeField'}, {'name': 'revision', 'sensitive': False, 'type': 'PositiveBigIntegerField'}, {'name': 'organization_id', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'pad_id', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'chart_id', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'patient_id', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'author', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'status', 'sensitive': False, 'type': 'CharField'}, {'name': 'items', 'sensitive': True, 'type': 'JSONField'}, {'name': 'kind', 'sensitive': False, 'type': 'CharField'}, {'name': 'justification', 'sensitive': True, 'type': 'CharField'}, {'name': 'document_id', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'issued_at', 'sensitive': False, 'type': 'DateTimeField'}, {'name': 'encounter_id', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'link_id', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'link_expires_at', 'sensitive': False, 'type': 'DateTimeField'}, {'name': 'sent_at', 'sensitive': False, 'type': 'DateTimeField'}, {'name': 'sent_channel', 'sensitive': False, 'type': 'CharField'}], 'guard_version': 2, 'immutable_fields': ['pad_id', 'chart_id', 'patient_id', 'author', 'encounter_id'], 'scope': 'organization', 'sensitive_fields': ['items', 'justification']},
+            replaces={'columns': [{'name': 'sysid', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'created_at', 'sensitive': False, 'type': 'DateTimeField'}, {'name': 'updated_at', 'sensitive': False, 'type': 'DateTimeField'}, {'name': 'created_by', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'updated_by', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'deleted_by', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'deleted_at', 'sensitive': False, 'type': 'DateTimeField'}, {'name': 'revision', 'sensitive': False, 'type': 'PositiveBigIntegerField'}, {'name': 'organization_id', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'pad_id', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'chart_id', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'patient_id', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'author', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'status', 'sensitive': False, 'type': 'CharField'}, {'name': 'items', 'sensitive': True, 'type': 'JSONField'}, {'name': 'kind', 'sensitive': False, 'type': 'CharField'}, {'name': 'justification', 'sensitive': True, 'type': 'CharField'}, {'name': 'document_id', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'issued_at', 'sensitive': False, 'type': 'DateTimeField'}, {'name': 'link_id', 'sensitive': False, 'type': 'UUIDField'}, {'name': 'link_expires_at', 'sensitive': False, 'type': 'DateTimeField'}, {'name': 'sent_at', 'sensitive': False, 'type': 'DateTimeField'}, {'name': 'sent_channel', 'sensitive': False, 'type': 'CharField'}], 'guard_version': 2, 'immutable_fields': ['pad_id', 'chart_id', 'patient_id', 'author'], 'scope': 'organization', 'sensitive_fields': ['items', 'justification']},
+        ),
+    ]

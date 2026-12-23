@@ -1,0 +1,9 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{{ title }}</h1><p class="page-description">{{ subject_label }}</p></div></div>
+<form method="post" class="card">{% csrf_token %}{% for name, value in hidden %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+<p class="confirmation">{{ message }}</p>{% include "skeleton/web/components/consequences.html" %}
+<div class="form-grid mt-4"><div class="field field-span-6"><label for="retired-reason">{% translate "Motivo da baixa" %}</label><select id="retired-reason" name="retired_reason" required><option value="">{% translate "Escolha" %}</option>{% for code, label in retired_reasons %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</select></div>
+<div class="field field-span-6"><label for="retire-note">{% translate "Observação" %} <span class="optional">{% translate "(opcional)" %}</span></label><input id="retire-note" name="reason" maxlength="200" autocomplete="off"></div></div>
+<div class="form-actions"><a class="btn btn-secondary" href="{{ cancel_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-danger">{% include "skeleton/web/components/icon.html" with name="archive" class="size-4" only %}{{ submit_label }}</button></div></form>
+{% endblock %}

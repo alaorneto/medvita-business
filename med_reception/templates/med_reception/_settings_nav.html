@@ -1,0 +1,1 @@
+{% load i18n skeleton_format %}<a href="{% url 'med_reception:settings_devices' organization_id %}"{% if settings_section == "devices" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="calendar"|concept_icon class="size-4" only %}{% translate "Painel e totem da recepção" %}</a>

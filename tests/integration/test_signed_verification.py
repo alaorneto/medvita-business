@@ -114,7 +114,7 @@ def test_the_page_asks_the_code_and_then_shows_who_signed_and_when(signing, prin
     assert refused.status_code == 401 and "Código incorreto" in refused.content.decode()
     shown = visitor.get(path_of(page), {"_secretCode": f" {CODE.lower()[:5]}-{CODE.lower()[5:]} "})
     html = shown.content.decode()
-    assert shown.status_code == 200 and "Documento assinado digitalmente" in html
+    assert shown.status_code == 200 and "Assinatura válida" in html and "Falar com a clínica" in html
     # The signer as the certificate names them, without the CPF of the e-CPF.
     assert "ANA MEDICA" in html and pki.CPF not in html and "Validar" in html
     # Nothing of the laudo: not its title, the patient nor the content.

@@ -1,0 +1,3 @@
+{% extends "med_reception/settings_page.html" %}{% load i18n %}{% block title %}{% blocktranslate with name=device.name %}Revogar {{ name }}{% endblocktranslate %} · {{ site_name }}{% endblock %}
+{% block heading %}{% blocktranslate with name=device.name %}Revogar {{ name }}{% endblocktranslate %}{% endblock %}
+{% block body %}<div class="max-w-3xl">{% include "skeleton/web/components/confirm-card.html" with message=_("O endereço deste dispositivo deixa de funcionar na próxima atualização.") submit_label=_("Revogar dispositivo") %}</div>{% endblock %}

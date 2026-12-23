@@ -1,0 +1,4 @@
+{% extends "med_messages/settings_page.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Novo lembrete" %} · {% translate "Configuração" %} · {{ site_name }}{% endblock %}
+{% block heading %}{% translate "Novo lembrete" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "Vale para as consultas marcadas a partir de agora." %}</p>{% endblock %}
+{% block body %}<form method="post" class="card max-w-3xl">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}<div class="form-actions"><a class="btn btn-secondary" href="{% url 'med_messages:settings_reminders' organization_id %}">{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Criar lembrete" %}</button></div></form>{% endblock %}

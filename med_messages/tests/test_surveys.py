@@ -200,8 +200,11 @@ def test_the_settings_turn_the_survey_on_and_only_the_admin_sees_the_report(read
     assert created.status_code == 302
     with ready.clinic.as_user(ready.side.admin) as actor:
         assert [row.hours_after for row in MessagesService().survey_rules(actor=actor)] == [4]
-    report = admin.get(reverse("med_messages:survey_report", args=(org,)))
+    report = admin.get(reverse("med_messages:settings_surveys", args=(org,)))
     assert report.status_code == 200 and "Nenhuma resposta no período." in report.content.decode()
+    assert "Agenda da Dra. Ana" in report.content.decode()
+    old = admin.get(reverse("med_messages:survey_report", args=(org,)))
+    assert old.url == reverse("med_messages:settings_surveys", args=(org,))
     reception = Client()
     reception.force_login(ready.side.reception)
-    assert reception.get(reverse("med_messages:survey_report", args=(org,))).status_code in (403, 404)
+    assert reception.get(reverse("med_messages:settings_surveys", args=(org,))).status_code in (403, 404)

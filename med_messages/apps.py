@@ -24,6 +24,7 @@ class MedMessagesConfig(AppConfig):
         from .models import (
             Campaign,
             Conversation,
+            ConversationForward,
             ConversationMessage,
             Inbox,
             Message,
@@ -147,9 +148,22 @@ class MedMessagesConfig(AppConfig):
                     "last_inbound_at",
                     "last_message_at",
                     "unread",
+                    "waiting_since",
                 ),
                 personal_fields=("phone", "contact_name"),
                 access_parent="inbox",
+            )
+        )
+        register(
+            TableSpec(
+                model=ConversationForward,
+                description=gettext_lazy("As conversas encaminhadas a um profissional, cada uma só a quem a recebeu."),
+                label=gettext_lazy("Conversas encaminhadas"),
+                # The notes are the clinic's own: only the conversation's page shows them.
+                read_fields=("owner", "visibility", "forwarded_at", "ended_at"),
+                write_fields=(),
+                personal_fields=("note", "return_note"),
+                expose_api=True,
             )
         )
         register(

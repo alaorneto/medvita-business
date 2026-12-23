@@ -1,7 +1,7 @@
 {% extends "med_patients/setup_step.html" %}{% load i18n %}{% block title %}{% translate "Pré-consulta" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
 {% block heading %}{% translate "Pré-consulta" %}{% endblock %}
-{% block description %}<p class="page-description">{% translate "Cria os formulários que o paciente responde antes da consulta, começando pela “Anamnese geral”, que a clínica pode mudar depois. Nada do que o paciente informa entra no cadastro ou no prontuário sem a equipe revisar." %}</p>{% endblock %}
-{% block body %}{% if done %}<section class="card max-w-3xl mb-6"><p>{% translate "A Pré-consulta está configurada." %}</p></section>
-{% else %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "med_intake/_fields.html" %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
-{% include "med_patients/_setup_actions.html" %}
+{% block description %}<p class="page-description">{% translate "Ligue quando quiser. Não é preciso para começar a atender." %}</p>{% endblock %}
+{% block body %}{% if done %}<section class="card max-w-3xl mb-6"><p>{% translate "Os formulários já foram criados. Eles ficam em Configurações › Prontuário › Pré-consulta." %}</p></section>
+<div class="form-actions max-w-3xl"><a class="btn btn-secondary" href="{% url 'med_patients:clinic_setup' organization_id %}">{% translate "Voltar à configuração da clínica" %}</a><a class="btn btn-primary" href="{% url 'med_intake:settings_forms' organization_id %}">{% translate "Abrir os formulários" %}</a></div>
+{% else %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}<h2 class="card-heading">{% translate "Pré-consulta" %}</h2><p class="helptext mb-4">{% translate "Começa pela Anamnese geral, que pode ser mudada depois. Nada entra no prontuário sem revisão." %}</p>{% include "skeleton/web/components/form-errors.html" %}{% include "med_intake/_fields.html" %}<div class="form-actions"><a class="btn btn-secondary" href="{% url 'med_patients:clinic_setup' organization_id %}">{% translate "Agora não" %}</a><button type="submit" class="btn btn-primary">{% translate "Criar formulários" %}</button></div></form>{% endif %}
 {% endblock %}

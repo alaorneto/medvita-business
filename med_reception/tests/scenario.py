@@ -67,7 +67,19 @@ class Scenario:
         with self.clinic.as_user(self.side.reception) as actor:
             return PatientService().create(actor=actor, data=PatientInput(**values))
 
-    def book(self, hour: int, patient: Any = None) -> Any:
+    def walk_in_mondays(self) -> None:
+        """From now on the Mondays are in the order of arrival, with no time for each patient."""
+        scheduling = SchedulingService()
+        with self.clinic.as_user(self.side.reception) as actor:
+            schedule = scheduling.schedule(actor=actor, schedule_id=self.schedule.sysid)
+            scheduling.set_availability(
+                actor=actor,
+                schedule_id=schedule.sysid,
+                rules=(AvailabilityRuleInput(0, 8 * 60, 12 * 60, date(2026, 1, 1), mode="walk_in"),),
+                expected_revision=schedule.revision,
+            )
+
+    def book(self, hour: int, patient: Any = None, **values: Any) -> Any:
         with self.clinic.as_user(self.side.reception) as actor:
             booked = SchedulingService().book(
                 actor=actor,
@@ -76,6 +88,7 @@ class Scenario:
                 appointment_type_id=self.kind.sysid,
                 starts_at=self.at(hour),
                 idempotency_key=self.key("book"),
+                **values,
             )
         run_pending_jobs()
         return booked

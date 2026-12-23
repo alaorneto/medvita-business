@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
+from typing import Any
 
 from django import template
+from django.utils.translation import ngettext
 
 register = template.Library()
 
@@ -47,3 +50,24 @@ def bar(value: object) -> str:
     if not isinstance(value, Decimal):
         return "0"
     return str(min(value, Decimal(100)))
+
+
+@register.filter
+def goal_left(goal: Any) -> str:
+    """What is missing for the goal: "R$ 1.300,00", "12 consultas" or "—" when it was reached or is not read."""
+    if goal.achieved is None or goal.achieved >= goal.target:
+        return "—"
+    left = goal.target - goal.achieved
+    if goal.metric == "revenue":
+        return reais(left)
+    return ngettext("%(count)d consulta", "%(count)d consultas", left) % {"count": left}
+
+
+@register.filter
+def goal_state(goal: Any, today: date) -> str:
+    """The state of a goal on ``today``: reached, running, missed (the month is over) or out of the month."""
+    if not goal.is_active:
+        return "out"
+    if goal.achieved is not None and goal.achieved >= goal.target:
+        return "reached"
+    return "missed" if (goal.month.year, goal.month.month) < (today.year, today.month) else "running"

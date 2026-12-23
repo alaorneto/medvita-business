@@ -172,14 +172,14 @@ RECORD_PANELS = {
 # Why a signature failed, as the panel says it.
 SIGNATURE_ERRORS = {
     "authorization_required": gettext_lazy("o provedor recusou a sessão; autorize de novo"),
-    "certificate_expired": gettext_lazy("o certificado venceu"),
-    "certificate_inactive": gettext_lazy("a conta não está ativa"),
+    "certificate_expired": gettext_lazy("o certificado venceu; renove-o no provedor"),
+    "certificate_inactive": gettext_lazy("a conta não está ativa; autorize de novo"),
     "certificate_not_yet_valid": gettext_lazy("o certificado ainda não vale"),
-    "document_changed": gettext_lazy("o PDF não confere mais com o selo"),
-    "document_unavailable": gettext_lazy("o PDF não está disponível"),
-    "quota_exceeded": gettext_lazy("a cota de assinaturas acabou"),
-    "not_pdf": gettext_lazy("o arquivo não é um PDF"),
-    "timed_out": gettext_lazy("o provedor não respondeu a tempo"),
+    "document_changed": gettext_lazy("o PDF não confere mais com o selo; gere outro PDF e assine de novo"),
+    "document_unavailable": gettext_lazy("o PDF não está disponível; gere outro PDF e assine de novo"),
+    "quota_exceeded": gettext_lazy("a cota de assinaturas acabou; fale com quem administra a clínica"),
+    "not_pdf": gettext_lazy("o arquivo não é um PDF; gere outro PDF e assine de novo"),
+    "timed_out": gettext_lazy("o provedor não respondeu a tempo; assine de novo"),
 }
 # The states of a document signature in the base's five tones.
 SIGNATURE_STATUS = "med_signature.document_signature"
@@ -301,7 +301,16 @@ def register_all() -> None:
         },
     )
     register_setup_step(
-        SetupStep("med_signature.vault", gettext("Assinatura digital"), "med_signature:setup", setup_done, 70)
+        SetupStep(
+            "med_signature.vault",
+            gettext("Assinatura digital"),
+            "med_signature:setup",
+            setup_done,
+            70,
+            description=gettext_lazy(
+                "O certificado que assina os documentos do prontuário e a nota fiscal da clínica."
+            ),
+        )
     )
     for contribution in contributions():
         contribute(contribution)

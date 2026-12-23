@@ -63,8 +63,43 @@ def test_the_catalog_adds_an_item_and_a_minimum(scenario):
         },
         follow=True,
     )
-    assert "Mínimo gravado." in response.content.decode()
-    assert "Abaixo do mínimo" in client.get(url(scenario, "home")).content.decode()
+    text = response.content.decode()
+    assert "Mínimo gravado." in text and "Gaze estéril" in text and "5 pct" in text
+    text = client.get(url(scenario, "home")).content.decode()
+    assert "Abaixo do mínimo" in text
+    # The row takes to the entry with the item and the place already chosen, and says what is there.
+    form = client.get(url(scenario, "purchase"), {"item": scenario.gauze.sysid, "location": scenario.pharmacy.sysid})
+    assert "Gaze estéril · há 0 pct e o mínimo é 5 pct." in form.content.decode()
+    assert form.context["form"].initial["location"] == str(scenario.pharmacy.sysid)
+
+
+def test_a_refused_item_keeps_what_was_typed(scenario):
+    response = page(scenario).post(
+        url(scenario, "catalog"),
+        {"action": "add_location", "name": "Farmácia", "idempotency_key": "l1"},
+    )
+    text = response.content.decode()
+    assert response.status_code == 400 and "Já existe um local com esse nome." in text and 'value="Farmácia"' in text
+
+
+def test_the_list_filters_searches_and_shows_the_statement(scenario):
+    scenario.buy(quantity="10")
+    scenario.buy(quantity="4", location=scenario.room)
+    client = page(scenario)
+    text = client.get(url(scenario, "home")).content.decode()
+    assert text.count("Gaze estéril</a>") == 2
+    text = client.get(url(scenario, "home"), {"state": "expired"}).content.decode()
+    assert "Nenhum item com estes filtros." in text
+    text = client.post(url(scenario, "home"), {"q": "vacina"}).content.decode()
+    assert "Nenhum item com estes filtros." in text
+    text = client.get(url(scenario, "movements"), {"item": scenario.gauze.sysid}).content.decode()
+    assert "há 14 pct" in text and "+4 pct" in text and "todos os locais" in text
+    text = client.get(
+        url(scenario, "movements"), {"item": scenario.gauze.sysid, "location": scenario.room.sysid}
+    ).content.decode()
+    assert "há 4 pct" in text and "+10 pct" not in text
+    # The desk has the stock under Balcão, with its own address.
+    assert client.get(url(scenario, "counter")).status_code == 200
 
 
 def test_a_count_is_opened_counted_and_closed_from_the_pages(scenario):
@@ -76,15 +111,33 @@ def test_a_count_is_opened_counted_and_closed_from_the_pages(scenario):
     count = response.context["count"]
     (line,) = count.lines
     response = client.post(
-        url(scenario, "count", count.sysid), {"action": "close", f"counted_{line.sysid}": "3"}, follow=True
+        url(scenario, "count", count.sysid), {"action": "review", f"counted_{line.sysid}": "3"}, follow=True
     )
+    text = response.content.decode()
+    assert "Fechar o inventário" in text and "-1 pct" in text and "1 ajuste entra no estoque." in text
+    assert scenario.balance() == 4  # Nothing changes before the confirmation.
+    preview = response.context["preview"]
+    close = url(scenario, "close_count", count.sysid)
+    data = {"expected_revision": str(preview.count.revision), "digest": preview.digest}
+    # What arrived meanwhile changes the difference: the page asks to check it again.
+    scenario.buy(quantity="2")
+    response = client.post(close, data, follow=True)
+    assert "mudou desde que esta página abriu" in response.content.decode() and scenario.balance() == 6
+    preview = response.context["preview"]
+    data = {"expected_revision": str(preview.count.revision), "digest": preview.digest}
+    response = client.post(close, data, follow=True)
     assert "Inventário fechado; as diferenças viraram ajustes." in response.content.decode()
     assert scenario.balance() == 3
+    # A second click closes nothing again.
+    response = client.post(close, data, follow=True)
+    assert "O inventário já foi fechado." in response.content.decode() and scenario.balance() == 3
+    assert page(scenario, scenario.side.doctor).get(close).status_code == 404
 
 
 def test_the_doctor_reads_but_does_not_buy_and_the_setup_is_done(scenario):
     client = page(scenario, scenario.side.doctor)
     assert client.get(url(scenario, "home")).status_code == 200
     assert client.get(url(scenario, "purchase")).status_code == 404
+    assert "Registrar entrada" not in client.get(url(scenario, "home")).content.decode()
     admin = page(scenario, scenario.side.admin)
     assert "O estoque está configurado." in admin.get(url(scenario, "setup")).content.decode()

@@ -1,7 +1,8 @@
-{% extends "account/base_entrance.html" %}{% load i18n %}{% block head_title %}{% translate "Não receber mais campanhas" %}{% endblock %}
-{% block content %}<h1>{% translate "Não receber mais campanhas" %}</h1>
-{% if done %}<p class="mt-4 text-sm/6 text-body" role="status">{% if clinic %}{% blocktranslate %}Pronto: você não vai mais receber campanhas de {{ clinic }}. Os lembretes das suas consultas continuam.{% endblocktranslate %}{% else %}{% translate "Pronto: você não vai mais receber campanhas da clínica. Os lembretes das suas consultas continuam." %}{% endif %}</p>
+{% extends "account/base_entrance.html" %}{% load i18n %}{% block head_title %}{% translate "Não receber mais divulgação" %}{% endblock %}
+{% block content %}<h1>{% translate "Não receber mais divulgação" %}</h1>
+{% if done %}<p class="mt-4 text-sm/6 text-body" role="status">{% if clinic %}{% blocktranslate %}Pronto: você não vai mais receber divulgação de {{ clinic }}. Os lembretes das suas consultas continuam.{% endblocktranslate %}{% else %}{% translate "Pronto: você não vai mais receber divulgação da clínica. Os lembretes das suas consultas continuam." %}{% endif %}</p>
 {% elif closed %}<p class="mt-4 text-sm/6 text-body" role="status">{{ closed }}</p>
-{% else %}<p class="mt-1.5 text-sm/6 text-body">{% if clinic %}{% blocktranslate %}Toque no botão para parar as mensagens de divulgação de {{ clinic }}. Os lembretes das suas consultas continuam.{% endblocktranslate %}{% else %}{% translate "Toque no botão para parar as mensagens de divulgação da clínica. Os lembretes das suas consultas continuam." %}{% endif %}</p>
-<form method="post" class="mt-4">{% csrf_token %}<button type="submit" class="btn btn-primary">{% translate "Não quero mais receber" %}</button></form>{% endif %}
+{% else %}<p class="mt-1.5 text-sm/6 text-body">{% if clinic %}{% blocktranslate %}Toque no botão para não receber mais divulgação de {{ clinic }}. Os lembretes das suas consultas continuam.{% endblocktranslate %}{% else %}{% translate "Toque no botão para não receber mais divulgação da clínica. Os lembretes das suas consultas continuam." %}{% endif %}</p>
+<form method="post" class="mt-4">{% csrf_token %}<button type="submit" class="btn btn-primary w-full">{% translate "Não quero mais receber" %}</button></form>{% endif %}
+{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}
 {% endblock %}

@@ -1,8 +1,14 @@
-{% extends "account/base_entrance.html" %}{% load i18n %}{% block head_title %}{% translate "Check-in da consulta" %}{% endblock %}
-{% block content %}<h1>{% translate "Check-in da consulta" %}</h1>
-<p class="mt-1.5 text-sm/6 text-body">{% if clinic %}{{ clinic }} · {% endif %}{% blocktranslate %}consulta de hoje às {{ time }}{% endblocktranslate %}</p>
-{% if arrived %}<p class="mt-4 text-body" role="status">{% translate "Chegada registrada. Aguarde ser chamado no painel." %}</p>
-{% elif refused == "not_today" %}<p class="mt-4 text-body" role="alert">{% translate "O check-in só abre no dia da consulta." %}</p>
-{% elif refused %}<p class="mt-4 text-body" role="alert">{% translate "Não foi possível registrar a chegada. Procure a recepção." %}</p>
-{% else %}<p class="mt-4 text-body">{% translate "Já está na clínica? Avise que chegou." %}</p><form method="post" class="mt-4">{% csrf_token %}<button type="submit" class="btn btn-primary">{% translate "Cheguei" %}</button></form>{% endif %}
+{% extends "account/base_entrance.html" %}{% load i18n %}{% block head_title %}{% if arrived %}{% translate "Chegada registrada" %}{% else %}{% translate "Você já chegou?" %}{% endif %}{% endblock %}
+{% block content %}{% if arrived %}<h1>{% translate "Pronto, sua chegada está registrada" %}</h1>
+<p class="mt-4 text-lg font-semibold text-heading" role="status">{% include "med_reception/_panel_label.html" %}</p>
+<p class="mt-2 text-body">{% if arrived_time %}{% blocktranslate with time=arrived_time %}Chegada registrada às {{ time }}. Aguarde sentado, de olho no painel.{% endblocktranslate %}{% else %}{% translate "Aguarde sentado, de olho no painel." %}{% endif %}</p>
+{% elif can_tell %}<h1>{% translate "Você já chegou?" %}</h1>
+<p class="mt-1.5 text-body">{% blocktranslate %}Sua consulta é hoje, às {{ time }}.{% endblocktranslate %}</p>
+<p class="mt-4 text-body">{% translate "Quando estiver na clínica, toque no botão. Depois, aguarde ser chamado no painel." %}</p>
+<form method="post" class="mt-6 flex justify-end">{% csrf_token %}<button type="submit" class="btn btn-primary">{% translate "Cheguei" %}</button></form>
+{% elif not today %}<h1>{% translate "Ainda não é o dia da consulta" %}</h1>
+<p class="mt-4 text-body"{% if refused %} role="alert"{% endif %}>{% blocktranslate with day=day|date:"d/m/Y" %}Sua consulta é em {{ day }}, às {{ time }}. Abra esta página de novo no dia, quando chegar à clínica.{% endblocktranslate %}</p>
+{% else %}<h1>{% translate "Fale com a recepção" %}</h1>
+<p class="mt-4 text-body"{% if refused %} role="alert"{% endif %}>{% translate "Não foi possível registrar a sua chegada por aqui. A recepção resolve para você." %}</p>{% endif %}
+{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}
 {% endblock %}

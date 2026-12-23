@@ -22,7 +22,8 @@ A receita estruturada do prontuário: os itens, a busca no catálogo da Anvisa, 
 4. Nenhum produto do catálogo nem substância controlada é apagado: o que sai do arquivo fica `listed=False`.
 5. As exceções dos adendos ficam em `tools/refdata_controlled.py`, com o número de cada adendo; mudar uma regra é mudar a ferramenta e gerar o CSV de novo, nunca editar o CSV à mão.
 6. O link do paciente (#104) existe só na resposta que o emitiu: a receita guarda o `sysid` do link do núcleo e a validade, nunca o token nem o endereço de e-mail; o e-mail não leva medicamento nem diagnóstico.
-7. Um favorito (#134) é só de quem o salvou, e o serviço filtra pelo dono em toda chamada. Ele guarda só os itens prescritos, nunca paciente, prontuário ou receita.
+7. A receita liga-se só a um atendimento do próprio prontuário (#230), e o vínculo não muda. As contribuições nos encaixes do Prontuário mostram quantos medicamentos há, nunca quais.
+8. Um favorito (#134) é só de quem o salvou, e o serviço filtra pelo dono em toda chamada. Ele guarda só os itens prescritos, nunca paciente, prontuário ou receita.
 
 ## Testes e especificação
 

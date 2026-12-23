@@ -42,6 +42,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -52,6 +53,7 @@ from django.conf import settings
 from django.http import HttpResponse
 from django.test import Client
 from django.urls import NoReverseMatch, Resolver404, get_resolver, resolve, reverse
+from django.utils import timezone
 
 from applications.med_assistant.tests import scenario as assistant
 from applications.med_equipment.tests import scenario as equipment
@@ -64,7 +66,9 @@ from applications.med_interop.tests import labs as interop_labs
 from applications.med_interop.tests import scenario as interop
 from applications.med_interop.tests import test_lab_results as interop_results
 from applications.med_inventory.tests import scenario as inventory
+from applications.med_messages.service_api import InboxService
 from applications.med_messages.tests import scenario as messages
+from applications.med_messages.tests import test_campaigns as campaigns
 from applications.med_messages.tests import test_deliveries as deliveries
 from applications.med_messages.tests import test_inbox as inbox
 from applications.med_nfse.tests import scenario as nfse
@@ -74,6 +78,7 @@ from applications.med_payout.tests import scenario as payout
 from applications.med_portal.tests import scenario as portal
 from applications.med_prescription.tests import scenario as prescription
 from applications.med_reception.tests import scenario as reception
+from applications.med_records.service_api import RecordsService
 from applications.med_signature import backends as signature_backends
 from applications.med_signature.tests import scenario as signature
 from applications.med_telehealth.tests import scenario as telehealth
@@ -116,7 +121,7 @@ MIN_ROUTES = {
     "med_intake": 11,
     "med_interop": 10,
     "med_inventory": 7,
-    "med_messages": 13,
+    "med_messages": 20,
     "med_nfse": 4,
     "med_online_payments": 3,
     "med_packages": 4,
@@ -341,6 +346,17 @@ def _messages(clinic, request) -> Prepared:
         deliveries.post(ready, inbox.received(inbox.text("wamid.in", inbox.WA_PATIENT, "Bom dia"))).status_code == 200
     )
     run_pending_jobs()
+    # And forwarded to the professional (#228), who reaches it from a list of their own.
+    (conversation,) = inbox.conversations(ready)
+    with clinic.as_user(clinic.a.reception) as actor:
+        InboxService().forward(
+            actor=actor,
+            conversation_id=conversation.sysid,
+            to_user_id=clinic.a.doctor.pk,
+            expected_revision=conversation.revision,
+        )
+    # A campaign still to go: only then does the list lead to the page that cancels it.
+    campaigns.schedule(ready, send_at=timezone.now() + timedelta(days=1))
     return Prepared(
         (
             url(clinic, "med_messages:patient", patient.sysid),
@@ -417,9 +433,14 @@ def _portal(clinic, request) -> Prepared:
 def _prescription(clinic, request) -> Prepared:
     ready = request.getfixturevalue("prescription_ready")
     draft = ready.start()
+    with ready.doctor() as doctor:
+        encounter = RecordsService().start_encounter(actor=doctor, chart_id=ready.chart_id, idempotency_key="budget")
+    in_encounter = (ready.patient_id, ready.chart_id, encounter.header.sysid)
     return Prepared(
         (
             url(clinic, "med_prescription:edit", draft.header.sysid),
+            url(clinic, "med_prescription:new_in_encounter", *in_encounter),
+            url(clinic, "med_records:encounter_edit", encounter.header.sysid),
             url(clinic, "med_patients:detail", ready.patient_id),
         )
     )

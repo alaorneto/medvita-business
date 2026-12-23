@@ -1,5 +1,5 @@
 {% extends "med_intake/settings_page.html" %}{% load i18n %}{% block title %}{% blocktranslate with number=published.version.number %}Versão {{ number }}{% endblocktranslate %} · {{ form_row.name }} · {{ site_name }}{% endblock %}
-{% block eyebrow %} · <a href="{% url 'med_intake:form' organization_id form_row.sysid %}">{{ form_row.name }}</a>{% endblock %}
+{% block eyebrow %} · <a href="{% url 'med_intake:settings_forms' organization_id %}">{% translate "Pré-consulta" %}</a> · <a href="{% url 'med_intake:form' organization_id form_row.sysid %}">{{ form_row.name }}</a>{% endblock %}
 {% block heading %}{% blocktranslate with name=published.version.name number=published.version.number %}{{ name }}, versão {{ number }}{% endblocktranslate %}{% endblock %}
 {% block description %}<p class="page-description">{% blocktranslate with date=published.version.published_at|date:"SHORT_DATETIME_FORMAT" %}Publicada em {{ date }}. Uma versão publicada nunca muda: quem a recebeu responde exatamente estas perguntas.{% endblocktranslate %}</p>{% endblock %}
 {% block body %}{% for item in sections %}<section class="mb-8" aria-labelledby="section-{{ item.section.key }}"><h2 id="section-{{ item.section.key }}" class="mb-2">{{ item.section.title }}</h2>{% include "med_intake/_questions.html" with editable=False %}</section>{% endfor %}

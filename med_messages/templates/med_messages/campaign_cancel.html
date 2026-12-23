@@ -1,0 +1,6 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Cancelar envio" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'med_messages:inbox' organization_id %}">{% translate "Conversas" %}</a></li><li><a href="{% url 'med_messages:campaigns' organization_id %}">{% translate "Campanhas" %}</a></li><li><span aria-current="page">{% translate "Cancelar envio" %}</span></li></ol></nav>
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Cancelar o envio desta campanha?" %}</h1><p class="page-description">{{ row.item.name }} · {{ row.segment }} · {{ row.item.send_at|moment }}</p></div></div>
+<form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ row.item.revision }}">{% include "skeleton/web/components/consequences.html" %}<div class="form-actions"><a class="btn btn-secondary" href="{% url 'med_messages:campaigns' organization_id %}">{% translate "Voltar" %}</a><button type="submit" class="btn btn-danger">{% translate "Cancelar envio" %}</button></div></form>
+{% endblock %}
