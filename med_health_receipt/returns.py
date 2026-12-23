@@ -90,9 +90,11 @@ def _day(cell: str) -> date | None:
     else:
         day, month, year = found[1], found[2], found[3] if len(found[3]) == 4 else f"20{found[3]}"
     try:
-        return date(int(year), int(month), int(day))
+        made = date(int(year), int(month), int(day))
     except ValueError:
         return None
+    # A year no receipt has is not a day, and the edges of the calendar have no clinic's midnight.
+    return made if 2000 <= made.year < 2100 else None
 
 
 def _amount(cell: str) -> int | None:

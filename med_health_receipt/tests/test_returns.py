@@ -154,6 +154,12 @@ def test_two_equal_payments_take_one_number_each_by_the_description_when_it_is_t
     )
 
 
+@pytest.mark.parametrize("day", ["01/01/0001", "31/12/9999", "31/02/2026", "9999-12-31"])
+def test_a_day_no_receipt_has_is_not_read(day):
+    (row,) = returns.read(f"529.111.26.00001;{day};250,00;{PATIENT_CPF}\n".encode())
+    assert row.days == ()
+
+
 def test_a_missing_or_repeated_number_is_left_out():
     lines = f";04/05/2026;250,00;{PATIENT_CPF}\n529.111.26.00001;04/05/2026;250,00;{PATIENT_CPF}\n529.111.26.00001;04/05/2026;250,00;{PATIENT_CPF}\n"
     assert outcome(f"Recibo;Data;Valor;CPF\n{lines}") == (
@@ -366,6 +372,7 @@ def test_the_page_refuses_what_it_did_not_check(scenario):
     client, target = page(scenario), url(scenario, "batch_return")
     empty = client.post(target, {})
     assert empty.status_code == 400
+    assert upload(client, target, b"529.111.26.00001;31/12/9999;250,00\n").status_code == 400
     refused = upload(client, target, b"%PDF-1.7")
     assert refused.status_code == 400 and "sem converter" in refused.content.decode()
     checked = upload(client, target, answer(made))
