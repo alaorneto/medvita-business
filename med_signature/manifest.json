@@ -5,12 +5,12 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.43.0,<0.44.0"
+    "skeleton": ">=0.44.0,<0.45.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.34.0,<0.35.0",
-    "io.medvita.records": ">=0.34.0,<0.35.0"
+    "io.medvita.patients": ">=0.35.0,<0.36.0",
+    "io.medvita.records": ">=0.35.0,<0.36.0"
   },
   "description": "Cofre de certificados ICP-Brasil: a autorização do profissional no certificado em nuvem e o A1 da clínica para a NFS-e, usados só pelo titular ou pelo sistema.",
   "files": [
