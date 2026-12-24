@@ -9,9 +9,9 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.33.1,<0.34.0",
-    "io.medvita.records": ">=0.33.1,<0.34.0",
-    "io.medvita.scheduling": ">=0.33.1,<0.34.0"
+    "io.medvita.patients": ">=0.34.0,<0.35.0",
+    "io.medvita.records": ">=0.34.0,<0.35.0",
+    "io.medvita.scheduling": ">=0.34.0,<0.35.0"
   },
   "description": "Assistente de IA no atendimento, opcional: com o consentimento do paciente, a consulta gravada vira rascunho das seções, que o médico revisa e salva; e o resumo do histórico do paciente, pedido pelo médico. Nada é assinado pela app.",
   "files": [],
