@@ -2,6 +2,16 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.9.0](https://github.com/alaorneto/medvita-business/compare/v0.8.0...v0.9.0) — 2026-12-24
+
+### ⚠ Mudanças incompatíveis
+
+- **deps:** move to the Medvita Core v0.34.0 (PR [#269](https://github.com/alaorneto/medvita-business/pull/269)) — `!` em c19c169: move to the Medvita Core v0.34.0; BREAKING CHANGE em c19c169: the apps now require the Medvita Core 0.34 and no longer; `!` em título do PR: move to the Medvita Core v0.34.0; label `breaking-change`; O Medvita Business passa a exigir o Medvita Core 0.34 e deixa de instalar ao lado do 0.33. Atualize os dois juntos.
+
+### Manutenção
+
+- Subir o Medvita Business para o Medvita Core v0.34.0 ([#268](https://github.com/alaorneto/medvita-business/issues/268)) — PR [#269](https://github.com/alaorneto/medvita-business/pull/269)
+
 ## [0.8.0](https://github.com/alaorneto/medvita-business/compare/v0.7.0...v0.8.0) — 2026-12-23
 
 ### Funcionalidades
