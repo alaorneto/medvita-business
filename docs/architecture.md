@@ -34,7 +34,7 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
 
 ## A suíte
 
-O Medvita Business é instalado, atualizado e removido inteiro, como o Medvita Core ([suíte de apps](https://github.com/alaorneto/skeleton/blob/v0.44.0/docs/concepts.md#suíte-de-apps) do núcleo, #270):
+O Medvita Business é instalado, atualizado e removido inteiro, como o Medvita Core ([suíte de apps](https://github.com/alaorneto/skeleton/blob/v0.45.0/docs/concepts.md#suíte-de-apps) do núcleo, #270):
 
 - **Na instância:** o operador instala a suíte em `/platform/updates/` e marca, no mesmo plano, as apps que quer. A Assinatura digital vai sempre. Para acrescentar uma app depois, ele a marca ao atualizar a suíte.
 - **Na plataforma:** a disponibilidade é da suíte, e uma organização a recebe ou a perde inteira. Para vender apps separadas, o pacote do produto (`AppBundle` do núcleo) cita a suíte e os opcionais que traz.
