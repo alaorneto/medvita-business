@@ -5,13 +5,13 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.43.0,<0.44.0"
+    "skeleton": ">=0.44.0,<0.45.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.34.0,<0.35.0",
-    "io.medvita.patients": ">=0.34.0,<0.35.0",
-    "io.medvita.scheduling": ">=0.34.0,<0.35.0"
+    "io.medvita.finance": ">=0.35.0,<0.36.0",
+    "io.medvita.patients": ">=0.35.0,<0.36.0",
+    "io.medvita.scheduling": ">=0.35.0,<0.36.0"
   },
   "description": "Pacotes de sessões pré-pagos, planos recorrentes com a conta de cada ciclo e orçamentos de procedimentos convertidos em conta.",
   "files": [],
