@@ -41,7 +41,7 @@ Se a publicação parar no meio, apague da release os `.skapp` e o `.sksuite` qu
 
 ## Das apps avulsas para a suíte
 
-Até a v0.8.0 cada app era publicada avulsa (`med_<nome>-<versão>.skapp`). Essas versões continuam no índice, com os mesmos pacotes, mas a instância não as oferece mais sozinhas: uma app que é membro de uma suíte do índice só é instalada por ela.
+Até a v0.9.0 cada app era publicada avulsa (`med_<nome>-<versão>.skapp`). Essas versões continuam no índice, com os mesmos pacotes, mas a instância não as oferece mais sozinhas: uma app que é membro de uma suíte do índice só é instalada por ela.
 
 Numa instância que já tem apps avulsas, a suíte aparece com o botão "Completar a suíte". **Marque ali as apps que já estão instaladas** e as novas que quiser: o núcleo v0.43.0 não as marca sozinho. O plano as atualiza, instala a Assinatura digital se ela falta e as passa para a suíte. Os dados e a configuração ficam, e a app que uma clínica já usava continua ligada nela. Duas coisas mudam:
 

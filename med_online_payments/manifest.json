@@ -145,5 +145,5 @@
     "urls": "applications.med_online_payments.urls"
   },
   "suite": "io.medvita.business",
-  "version": "0.8.0"
+  "version": "0.9.0"
 }
