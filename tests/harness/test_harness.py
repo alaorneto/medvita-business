@@ -338,23 +338,12 @@ def test_an_app_out_of_step_with_the_suite_stops_the_publication(problem: str) -
         publish_packages.check_suite(suite, manifests, version)
 
 
-def _packages(root: Path, **directories: dict[str, bytes]) -> tuple[Path, Path, Path]:
-    for name in ("built", "published", "upload"):
-        (root / name).mkdir()
-        for file, data in directories.get(name, {}).items():
-            (root / name / file).write_bytes(data)
-    return root / "built", root / "published", root / "upload"
-
-
-def test_an_incomplete_release_gets_only_what_is_missing(tmp_path: Path) -> None:
-    built = {"a.skapp": b"a", "b.skapp": b"b", "s.sksuite": b"s"}
-    paths = _packages(tmp_path, built=built, published={"a.skapp": b"a"})
-    assert publish_packages.missing_packages(*paths) == ["b.skapp", "s.sksuite"]
-    assert {path.name: path.read_bytes() for path in paths[2].iterdir()} == {"b.skapp": b"b", "s.sksuite": b"s"}
-
-
-def test_a_published_package_of_another_build_stops_the_publication(tmp_path: Path) -> None:
-    paths = _packages(tmp_path, built={"a.skapp": b"a", "b.skapp": b"b"}, published={"b.skapp": b"other"})
-    with pytest.raises(publish_packages.PublishError, match=r"b\.skapp"):
-        publish_packages.missing_packages(*paths)
-    assert not list(paths[2].iterdir())
+def test_a_release_is_published_whole_or_not_at_all(tmp_path: Path) -> None:
+    names = ["a.skapp", "b.skapp", "s.sksuite"]
+    assert publish_packages.already_published(tmp_path, names) is False
+    for name in names[:2]:
+        (tmp_path / name).write_bytes(b"x")
+        with pytest.raises(publish_packages.PublishError, match="apague"):
+            publish_packages.already_published(tmp_path, names)
+    (tmp_path / names[2]).write_bytes(b"x")
+    assert publish_packages.already_published(tmp_path, names) is True

@@ -37,20 +37,20 @@ A instância instala e atualiza a suíte em `/platform/updates/`, com este repos
 - A release tem `io.medvita.<nome>-<versão>.skapp` para cada app, `io.medvita.business-<versão>.sksuite` e `katua-tech.pub.pem`, e a release Latest tem o `skeleton-index.json`.
 - Em `/platform/updates/`, a fonte deste repositório mostra a suíte Medvita Business na versão nova, e nenhuma app dela aparece em "Disponíveis para instalar".
 
-Se a publicação parar no meio, rode-a de novo com a tag. O `.sksuite` fixa o conteúdo de cada app, então ela monta a suíte de novo, confere que os pacotes já publicados saem idênticos e anexa só o que falta. Se algum sair diferente, ela para sem anexar nada: publique a versão seguinte.
+Se a publicação parar no meio, apague da release os `.skapp` e o `.sksuite` que ela já tem e rode-a de novo com a tag. Ela recusa completar o que falta: o `.sksuite` fixa o conteúdo de cada app, e cada montagem gera arquivos diferentes. Apagar é seguro enquanto o índice não foi anexado, porque ele vai por último e sem ele nenhuma instância vê os pacotes. Se só o índice faltou, basta rodar de novo.
 
 ## Das apps avulsas para a suíte
 
 Até a v0.8.0 cada app era publicada avulsa (`med_<nome>-<versão>.skapp`). Essas versões continuam no índice, com os mesmos pacotes, mas a instância não as oferece mais sozinhas: uma app que é membro de uma suíte do índice só é instalada por ela.
 
-Numa instância que já tem apps avulsas, a suíte aparece com o botão "Completar a suíte", com as apps instaladas já marcadas. O plano as atualiza, instala a Assinatura digital se ela falta e as passa para a suíte. Os dados e a configuração ficam, e a app que uma clínica já usava continua ligada nela. Duas coisas mudam:
+Numa instância que já tem apps avulsas, a suíte aparece com o botão "Completar a suíte". **Marque ali as apps que já estão instaladas** e as novas que quiser: o núcleo v0.43.0 não as marca sozinho. O plano as atualiza, instala a Assinatura digital se ela falta e as passa para a suíte. Os dados e a configuração ficam, e a app que uma clínica já usava continua ligada nela. Duas coisas mudam:
 
 - a disponibilidade passa a ser uma só, a mais restritiva entre as das apps instaladas: confira-a em seguida, em Aplicativos instalados;
 - para ligar mais uma app, a clínica ativa antes a suíte.
 
 ## Ensaio
 
-O job `packages` do CI roda a mesma rotina em todo PR, com uma chave descartável: publica a suíte e as apps, completa uma release sem o `.sksuite`, publica de novo sem remontar nada e renova o índice. Nada sai do job. Na sua máquina (Linux, macOS ou WSL), com o núcleo instalado:
+O job `packages` do CI roda a mesma rotina em todo PR, com uma chave descartável: publica a suíte e as apps, recusa uma release sem o `.sksuite`, publica de novo sem remontar nada e renova o índice. Nada sai do job. Na sua máquina (Linux, macOS ou WSL), com o núcleo instalado:
 
 ```bash
 python -m skeleton.system.packages keygen --private-key var/ensaio.pem --public-key var/ensaio.pub.pem

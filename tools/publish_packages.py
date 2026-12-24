@@ -9,14 +9,13 @@ Usado pelo workflow `publish.yml` e ensaiado pelo job `packages` do CI com uma c
 - `published/`: os `.skapp` e o `.sksuite` que a release da tag já tem; são conferidos e indexados,
   nunca trocados;
 - `previous/skeleton-index.json`: o índice anterior, cujas entradas continuam no novo;
-- `upload/`: só os pacotes montados agora, que faltam na release;
+- `upload/`: os pacotes montados agora, vazio quando a release já os tem;
 - `index/`: o índice assinado e a chave pública.
 
 `publish` monta tudo de uma vez com `build-suite`: um `.skapp` por app e o `.sksuite`, que fixa o digest de
-cada uma. Toda app `med_*` com `manifest.json` precisa ser membro da suíte. Numa release incompleta, a
-suíte é montada de novo, cada pacote já publicado tem de sair idêntico, e só o que falta vai para
-`upload/`. `renew` só assina o índice anterior de novo, com outra validade. Precisa do núcleo instalado e
-das ferramentas de `tools/`.
+cada uma. Toda app `med_*` com `manifest.json` precisa ser membro da suíte. Uma release com só parte dos
+pacotes reprova. `renew` só assina o índice anterior de novo, com outra validade. Precisa do núcleo
+instalado e das ferramentas de `tools/`.
 """
 
 from __future__ import annotations
@@ -109,20 +108,16 @@ def check_index(index: dict, expected: dict[str, str]) -> list[str]:
     return lines
 
 
-def missing_packages(built: Path, published: Path, upload: Path) -> list[str]:
-    """Leva para `upload` o que falta na release; reprova se um pacote publicado difere do montado agora.
-
-    O `.sksuite` fixa o digest de cada membro: completar uma release com pacotes de outra montagem deixaria
-    a suíte apontando para bytes que ninguém publicou.
+def already_published(published: Path, names: list[str]) -> bool:
+    """Se a release já tem todos os pacotes. Só parte deles reprova: o `.sksuite` fixa o digest de cada app, e
+    cada montagem do núcleo gera bytes diferentes; completar juntaria pacotes de montagens distintas.
     """
-    files = sorted(built.iterdir())
-    for path in files:
-        if (published / path.name).is_file() and _sha256(published / path.name) != _sha256(path):
-            raise PublishError(f"{path.name}: o pacote publicado não é o que esta tag monta; nada foi anexado")
-    missing = [path for path in files if not (published / path.name).is_file()]
-    for path in missing:
-        shutil.move(path, upload / path.name)
-    return [path.name for path in missing]
+    found = [name for name in names if (published / name).is_file()]
+    if found and len(found) != len(names):
+        raise PublishError(
+            f"a release tem {len(found)} dos {len(names)} pacotes; apague dela os .skapp e o .sksuite e publique de novo"
+        )
+    return bool(found)
 
 
 def _sha256(path: Path) -> str:
@@ -170,17 +165,20 @@ def publish(command: str, tag: str, ref: str, work: Path, private_key: Path, pub
         check_suite(suite, manifests, version)
         packages = {f"{manifest['app_id']}-{version}.skapp": package for package, manifest in manifests.items()}
         suite_name = f"{suite['suite_id']}-{version}.sksuite"
-        if all((published / name).is_file() for name in (*packages, suite_name)):
+        source = upload
+        if already_published(published, [*packages, suite_name]):
+            source = published
             print("a suíte e as apps já estão publicadas, nada é montado de novo", flush=True)
         else:
             # Fora da raiz da suíte, como o build-suite exige: o diretório de trabalho pode estar dentro dela.
             with tempfile.TemporaryDirectory() as directory:
                 built = Path(directory) / "suite"
                 _build(manifests, ref, built, private_key)
-                for name in missing_packages(built, published, upload):
-                    print(f"{name}: montado", flush=True)
+                for path in sorted(built.iterdir()):
+                    shutil.move(path, upload / path.name)
+                    print(f"{path.name}: montado", flush=True)
         for name in (*packages, suite_name):
-            artifact = published / name if (published / name).is_file() else upload / name
+            artifact = source / name
             _packages("validate", "--trust-store", str(trust), str(artifact))
             inspected = json.loads(_packages("inspect", "--trust-store", str(trust), str(artifact)))
             if name in packages:
