@@ -2,6 +2,16 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.11.0](https://github.com/alaorneto/medvita-business/compare/v0.10.0...v0.11.0) — 2026-12-24
+
+### ⚠ Mudanças incompatíveis
+
+- **deps:** move to Skeleton v0.44.0 and the Medvita Core v0.35.0 (PR [#273](https://github.com/alaorneto/medvita-business/pull/273)) — `!` em ccad36a: move to Skeleton v0.44.0 and the Medvita Core v0.35.0; BREAKING CHANGE em ccad36a: Upgrade Skeleton to 0.44.x and the Medvita Core to 0.35.x; `!` em título do PR: move to Skeleton v0.44.0 and the Medvita Core v0.35.0; label `breaking-change`; A suíte passa a exigir o Skeleton 0.44 e o Medvita Core 0.35 e deixa de instalar ao lado das versões anteriores
+
+### Manutenção
+
+- Subir para o Skeleton v0.44.0 e o Medvita Core v0.35.0 ([#272](https://github.com/alaorneto/medvita-business/issues/272)) — PR [#273](https://github.com/alaorneto/medvita-business/pull/273)
+
 ## [0.10.0](https://github.com/alaorneto/medvita-business/compare/v0.9.0...v0.10.0) — 2026-12-24
 
 ### ⚠ Mudanças incompatíveis
