@@ -211,5 +211,6 @@
     },
     "urls": "applications.med_messages.urls"
   },
+  "suite": "io.medvita.business",
   "version": "0.8.0"
 }

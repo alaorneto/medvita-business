@@ -1,6 +1,6 @@
 # Arquitetura
 
-Medvita Business é um repositório com várias apps do Skeleton. Cada app é um pacote publicado sozinho (`.skapp`), contratado sozinho e ativado por organização; todas andam num só trem de versão.
+Medvita Business é uma suíte de apps do Skeleton (`io.medvita.business`, no `suite.json` da raiz). Cada app é um pacote `.skapp`, e a suíte tem o seu, o `.sksuite`, que fixa o conteúdo de cada uma. Todas andam num só trem de versão.
 
 ## Lugar na suíte
 
@@ -21,6 +21,7 @@ A seta aponta para quem se instala por cima. Uma camada usa a de baixo pelo `ser
 ```text
 medvita-business/                <- raiz do repositório git; não é pacote Python
   AGENTS.md  LICENSE  README.md  pyproject.toml
+  suite.json  icon.svg <- o manifesto e o ícone da suíte
   .github/             <- dev-workflow, CI, modelos de issue e PR
   .claude/skills/dev-workflow/
   conftest.py          <- harness de testes: banco descartável por worker e a fixture clinic
@@ -30,6 +31,18 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
   var/                 <- checkout do Medvita Core na tag fixada (ignorado pelo Git)
   med_<nome>/          <- uma app por diretório, no formato das apps do Medvita Core
 ```
+
+## A suíte
+
+O Medvita Business é instalado, atualizado e removido inteiro, como o Medvita Core ([suíte de apps](https://github.com/alaorneto/skeleton/blob/v0.43.0/docs/concepts.md#suíte-de-apps) do núcleo, #270):
+
+- **Na instância:** o operador instala a suíte em `/platform/updates/` e marca, no mesmo plano, as apps que quer. A Assinatura digital vai sempre. Para acrescentar uma app depois, ele a marca ao atualizar a suíte.
+- **Na plataforma:** a disponibilidade é da suíte, e uma organização a recebe ou a perde inteira. Para vender apps separadas, o pacote do produto (`AppBundle` do núcleo) cita a suíte e os opcionais que traz.
+- **Na organização:** quem gere os aplicativos ativa a suíte, o que liga a Assinatura digital, e depois liga cada opcional que usa. Desativar a suíte desliga todas, sem apagar dados.
+
+A Assinatura digital é a obrigatória porque o núcleo exige ao menos uma, um membro obrigatório não pode depender de um opcional, e a NFS-e e a Interoperabilidade dependem dela. As outras são opcionais porque cada clínica usa só parte delas.
+
+O menu não muda: o trilho continua por assunto ([abaixo](#posicionamento-no-menu-lateral-v6)).
 
 ## Apps planejadas
 

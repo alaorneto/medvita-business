@@ -111,6 +111,7 @@ Todos a partir da raiz, com o virtualenv e as variáveis carregados.
 | Orçamento das telas (#142) | `python -m pytest tests/test_page_budget.py -q -s`, sozinho e sem `-n` (veja abaixo) |
 | Lint | `ruff check .` e `ruff format --check .` |
 | Diagnóstico de um pacote | `python -m skeleton.system.packages doctor med_<nome> --git-ref HEAD` (só enxerga o que está commitado; sem `--git-ref`, reprova o `.gitattributes` da app, que é `export-ignore`) |
+| Diagnóstico da suíte (#270) | `python -m skeleton.system.packages suite-doctor . --git-ref HEAD --bundled-app calendar --bundled-app ledger`: `suite.json`, versão e publicador de todas as apps e o `doctor` de cada uma |
 | Conteúdo de um `.skapp` | `python tools/check_package.py <arquivo>.skapp med_<nome>`: reprova arquivo de desenvolvimento, do repositório ou de outra app, e pacote sem `LICENSE` |
 
 O `build` do pacote precisa de um sistema de arquivos POSIX (`os.O_NOFOLLOW`); no Windows, ele roda só no CI ou no WSL.

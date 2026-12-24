@@ -20,6 +20,7 @@ Em divergência, vale o do núcleo; depois, o do Medvita Core. Este arquivo guar
 ## Fronteiras do repositório
 
 - A raiz não é pacote Python. Cada app é um diretório com o nome do pacote (`med_<nome>`) e o `manifest.json` na raiz dele; `app_id` `io.medvita.<nome>`, `publisher` `katua-tech`.
+- As apps daqui formam a suíte `io.medvita.business` (`suite.json`), instalada, atualizada e removida como unidade. Toda app nova declara `"suite": "io.medvita.business"` no manifesto e entra em `members.optional`. Só a Assinatura digital é obrigatória: um membro obrigatório é ligado em toda clínica que ativa a suíte e nunca depende de um opcional. `package suite-doctor . --git-ref HEAD` passa antes do PR.
 - As apps daqui dependem das apps do Medvita Core e, entre si, só no sentido declarado em `docs/architecture.md` (o cofre de certificados e a assinatura, por exemplo, são da Assinatura digital e servem à Prescrição, à NFS-e e à Interoperabilidade).
 - Uma app só importa de outra o `service_api` dela. O sentido contrário é feito por eventos de domínio do núcleo e pelos registries exportados no `service_api`.
 - Quando uma app precisa de um ponto de extensão que o Medvita Core não tem, a mudança é uma issue no Medvita Core; nunca se contorna lendo modelo de outra app.
@@ -30,7 +31,7 @@ Em divergência, vale o do núcleo; depois, o do Medvita Core. Este arquivo guar
 
 As telas e os painéis das apps do Medvita Business seguem o sistema de design **v6** (Base Skeleton + Extensão Medvita em `medvita-core/DESIGN.md`, pranchas `E0`–`E2`, `B02`–`B05`, `M2a`–`M2b`; issue #145):
 
-- **Trilho por assunto, nunca por suíte:** nenhuma app entra num grupo "Medvita Business" nem ganha cor ou selo de suíte. Cada app entra no grupo do seu assunto (**Atendimento**, **Relacionamento** ou **Gestão**; apps não contratadas não aparecem no menu; planos e add-ons ficam em **Configurações › Plano e aplicativos**).
+- **Trilho por assunto, nunca por suíte:** a suíte agrupa a instalação e a ativação, não o menu. Nenhuma app entra num grupo "Medvita Business" nem ganha cor ou selo de suíte. Cada app entra no grupo do seu assunto (**Atendimento**, **Relacionamento** ou **Gestão**; apps não contratadas não aparecem no menu; planos e add-ons ficam em **Configurações › Plano e aplicativos**).
 - **Painel de extensão sem selo de suíte (`E2`):** quando uma app do Business aparece numa tela do Core, o painel é um cartão com o nome do aplicativo e uma ação secundária — **sem marcador "Business"** ("para quem usa, é tudo Medvita").
 - **Cinco tons de estado fixos da base:** usar sempre `status_badge`/`marker` nos cinco tons fixos (nunca `<span class="badge">` manual nem `Em andamento` atrelado à cor de marca).
 - **Padrões de domínio (`E2`):** conversa em bolhas planas com borda e canal sempre escrito em texto (nunca só ícone); gráficos em azul da marca + comparação em ardósia/identidade, sem arco-íris e com valores em texto; painel lateral para correções contextuais (`M2b`).
@@ -62,7 +63,7 @@ nenhuma mudança versionada sem issue; nunca `--no-verify`; ninguém edita a ver
 Próprio deste repositório:
 
 - Issues e PRs têm a seção "Segurança e contrato do AGENTS.md"; o label `security` marca impacto em isolamento, autorização, dados de saúde, auditoria ou segredos.
-- As apps daqui andam num só trem de versão: a automação escreve o mesmo número em todos os manifestos (cada app nova entra em `[[versioning.files]]` no epic dela). Ninguém edita `version` nem o changelog.
+- As apps daqui andam num só trem de versão: a automação escreve o mesmo número no `suite.json` e em todos os manifestos (cada app nova entra em `[[versioning.files]]` no epic dela). Ninguém edita `version` nem o changelog.
 - Um PR por epic; cada epic parte da branch do anterior enquanto o anterior não está na `main`.
 
 ## Proibido

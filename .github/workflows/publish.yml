@@ -1,6 +1,6 @@
-# Publica os pacotes .skapp de todas as apps daqui numa tag de versão, assinados pela chave do publicador
-# katua-tech, com o índice que a fonte GitHub do núcleo lê (docs/releasing.md). A tag e a GitHub Release
-# são criadas pelo workflow "Versão e release" (dev-workflow); este só anexa os arquivos.
+# Publica numa tag de versão a suíte Medvita Business (.sksuite) e um pacote .skapp por app, assinados pela
+# chave do publicador katua-tech, com o índice que a fonte GitHub do núcleo lê (docs/releasing.md). A tag e a
+# GitHub Release são criadas pelo workflow "Versão e release" (dev-workflow); este só anexa os arquivos.
 #
 # A montagem é de tools/publish_packages.py, da própria tag e com o núcleo que ela fixa no ci.yml; o CI
 # ensaia a mesma rotina em todo PR. Uma tag anterior à rotina não é publicada.
@@ -112,8 +112,8 @@ jobs:
           set -euo pipefail
           mkdir -p "${WORK}/published" "${WORK}/previous"
           assets="$(gh release view "${TAG}" --json assets --jq '.assets[].name')"
-          if grep -q '\.skapp$' <<< "${assets}"; then
-            gh release download "${TAG}" --pattern '*.skapp' --dir "${WORK}/published"
+          if grep -qE '\.(skapp|sksuite)$' <<< "${assets}"; then
+            gh release download "${TAG}" --pattern '*.skapp' --pattern '*.sksuite' --dir "${WORK}/published"
           fi
           # O índice anterior é o da release Latest ou, se ela não tiver, o mais novo que existe. Uma falha ao
           # baixar reprova: seguir sem ele tiraria do índice as versões já publicadas.
@@ -159,7 +159,7 @@ jobs:
           # Só os pacotes montados agora e sem --clobber: um pacote publicado nunca é trocado. O índice vai por
           # último, para nunca apontar um pacote que ainda não está na release.
           shopt -s nullglob
-          new=("${WORK}"/upload/*.skapp)
+          new=("${WORK}"/upload/*.skapp "${WORK}"/upload/*.sksuite)
           if [ "${#new[@]}" -gt 0 ]; then gh release upload "${TAG}" "${new[@]}"; fi
           gh release upload "${TAG}" "${WORK}/index/katua-tech.pub.pem" --clobber
           gh release upload "${LATEST:-${TAG}}" "${WORK}/index/${INDEX}" --clobber

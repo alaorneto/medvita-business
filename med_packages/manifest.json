@@ -97,5 +97,6 @@
     },
     "urls": "applications.med_packages.urls"
   },
+  "suite": "io.medvita.business",
   "version": "0.8.0"
 }

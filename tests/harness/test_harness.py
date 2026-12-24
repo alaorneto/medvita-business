@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import tomllib
 from pathlib import Path
 from types import ModuleType
 
@@ -291,3 +292,69 @@ def test_the_index_points_each_package_to_its_release() -> None:
     for wrong in ("med_nfse-0.4.0.skapp", "v0.4.0/x/med_nfse-0.4.0.skapp"):
         with pytest.raises(publish_packages.PublishError, match="artefato fora"):
             publish_packages.check_index(_index(wrong), {})
+
+
+def test_the_index_also_points_the_suite_to_its_release() -> None:
+    suite = {"suite_id": "io.medvita.business", "version": "0.4.0", "digest": "c3"}
+    package, artifact = "v0.4.0/io.medvita.nfse-0.4.0.skapp", "v0.4.0/io.medvita.business-0.4.0.sksuite"
+    index = _index(package)
+    with pytest.raises(publish_packages.PublishError, match="ausente do índice"):
+        publish_packages.check_index(index, {package: "a1", artifact: "c3"})
+    index["catalog"]["suites"] = [suite | {"artifact": artifact}]
+    assert publish_packages.check_index(index, {package: "a1", artifact: "c3"}) == [
+        f"io.medvita.business 0.4.0 {artifact} c3",
+        f"io.medvita.nfse 0.4.0 {package} a1",
+    ]
+
+
+# A suíte (#270)
+
+
+def _suite() -> dict:
+    return json.loads((ROOT / "suite.json").read_text(encoding="utf-8"))
+
+
+def test_every_app_here_is_a_member_of_the_suite() -> None:
+    publish_packages.check_suite(_suite(), publish_packages.app_manifests(), _suite()["version"])
+
+
+def test_the_automation_writes_the_version_of_the_suite_and_of_every_member() -> None:
+    config = tomllib.loads((ROOT / ".github" / "dev-workflow.toml").read_text(encoding="utf-8"))
+    written = {item["path"] for item in config["versioning"]["files"]}
+    assert {"suite.json", *(f"{package}/manifest.json" for package in publish_packages.app_manifests())} <= written
+
+
+@pytest.mark.parametrize("problem", ["version", "not listed", "not declared", "listed without an app"])
+def test_an_app_out_of_step_with_the_suite_stops_the_publication(problem: str) -> None:
+    suite, manifests = _suite(), publish_packages.app_manifests()
+    version = "9.9.9" if problem == "version" else suite["version"]
+    if problem == "not listed":
+        suite["members"]["optional"].remove("io.medvita.nfse")
+    elif problem == "not declared":
+        del manifests["med_nfse"]["suite"]
+    elif problem == "listed without an app":
+        suite["members"]["optional"].append("io.medvita.ghost")
+    with pytest.raises(publish_packages.PublishError, match=r"suite\.json"):
+        publish_packages.check_suite(suite, manifests, version)
+
+
+def _packages(root: Path, **directories: dict[str, bytes]) -> tuple[Path, Path, Path]:
+    for name in ("built", "published", "upload"):
+        (root / name).mkdir()
+        for file, data in directories.get(name, {}).items():
+            (root / name / file).write_bytes(data)
+    return root / "built", root / "published", root / "upload"
+
+
+def test_an_incomplete_release_gets_only_what_is_missing(tmp_path: Path) -> None:
+    built = {"a.skapp": b"a", "b.skapp": b"b", "s.sksuite": b"s"}
+    paths = _packages(tmp_path, built=built, published={"a.skapp": b"a"})
+    assert publish_packages.missing_packages(*paths) == ["b.skapp", "s.sksuite"]
+    assert {path.name: path.read_bytes() for path in paths[2].iterdir()} == {"b.skapp": b"b", "s.sksuite": b"s"}
+
+
+def test_a_published_package_of_another_build_stops_the_publication(tmp_path: Path) -> None:
+    paths = _packages(tmp_path, built={"a.skapp": b"a", "b.skapp": b"b"}, published={"b.skapp": b"other"})
+    with pytest.raises(publish_packages.PublishError, match=r"b\.skapp"):
+        publish_packages.missing_packages(*paths)
+    assert not list(paths[2].iterdir())

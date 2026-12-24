@@ -143,6 +143,9 @@ jobs:
           cache: pip
           cache-dependency-path: .github/workflows/ci.yml
       - run: bash tools/install_core.sh
+      - name: Suíte (suite.json e os manifestos das apps)
+        # Todo membro na versão e no publicador da suíte, e o diagnóstico de cada app com as outras à vista.
+        run: python -m skeleton.system.packages suite-doctor . --git-ref HEAD --bundled-app calendar --bundled-app ledger
       - name: Diagnóstico, pacote e ensaio de publicação de cada app
         # Toda app daqui (med_*) e a app de referência, a partir da árvore commitada (git archive, que
         # respeita o export-ignore). A chave é descartável, do próprio job: os pacotes não são
@@ -179,10 +182,11 @@ jobs:
           test "${built}" -gt 0
           ls -l "${RUNNER_TEMP}/dist"
       - name: Ensaio da publicação (tools/publish_packages.py)
-        # A rotina do publish.yml, com a chave descartável e a versão atual dos manifestos: publica todas
-        # as apps, publica de novo sem remontar nenhuma e renova o índice. Nada sai do job.
+        # A rotina do publish.yml, com a chave descartável e a versão atual da suíte: publica a suíte e as
+        # apps, completa uma release que ficou sem o .sksuite, publica de novo sem remontar nada e renova o
+        # índice. Nada sai do job.
         run: |
-          tag="v$(python -c 'import json; print(json.load(open("med_messages/manifest.json"))["version"])')"
+          tag="v$(python -c 'import json; print(json.load(open("suite.json"))["version"])')"
           work="${RUNNER_TEMP}/publish"
           rehearse() {
             python tools/publish_packages.py "$1" --tag "${tag}" --ref HEAD --work "${work}" \
@@ -191,8 +195,13 @@ jobs:
           rehearse publish
           mkdir -p "${work}/published" "${work}/previous"
           mv "${work}"/upload/*.skapp "${work}/published/"
+          sleep 1  # A geração do índice é a hora em segundos e tem de crescer.
+          mv "${work}/index/skeleton-index.json" "${work}/previous/"
+          rehearse publish
+          test "$(ls "${work}/upload")" = "io.medvita.business-${tag#v}.sksuite"
+          mv "${work}"/upload/*.sksuite "${work}/published/"
           for command in publish renew; do
-            sleep 1  # A geração do índice é a hora em segundos e tem de crescer.
+            sleep 1
             mv "${work}/index/skeleton-index.json" "${work}/previous/"
             rehearse "${command}"
             test -z "$(ls -A "${work}/upload")"

@@ -1,0 +1,42 @@
+{
+  "manifest_version": 1,
+  "kind": "suite",
+  "suite_id": "io.medvita.business",
+  "name": "Medvita Business",
+  "description": "O que vai além do Medvita Core: assinatura digital, prescrição, telemedicina, mensagens, portal do paciente, convênios, documentos fiscais e gestão da clínica.",
+  "version": "0.8.0",
+  "publisher": "katua-tech",
+  "compatibility": {
+    "skeleton": ">=0.43.0,<0.44.0",
+    "python": ">=3.12,<3.15"
+  },
+  "members": {
+    "required": [
+      "io.medvita.signature"
+    ],
+    "optional": [
+      "io.medvita.prescription",
+      "io.medvita.intake",
+      "io.medvita.telehealth",
+      "io.medvita.assistant",
+      "io.medvita.interop",
+      "io.medvita.reception",
+      "io.medvita.messages",
+      "io.medvita.portal",
+      "io.medvita.packages",
+      "io.medvita.inventory",
+      "io.medvita.health_receipt",
+      "io.medvita.nfse",
+      "io.medvita.online_payments",
+      "io.medvita.insurance",
+      "io.medvita.payout",
+      "io.medvita.equipment",
+      "io.medvita.insights"
+    ]
+  },
+  "dependencies": {},
+  "conflicts": {},
+  "documentation_root": "docs",
+  "icon": "icon.svg",
+  "configuration": []
+}
