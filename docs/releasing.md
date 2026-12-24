@@ -1,6 +1,6 @@
 # Publicação
 
-As apps do Medvita Business andam num só trem de versão: têm sempre a mesma versão, escrita pela automação nos manifestos. Ninguém edita a versão nem o `CHANGELOG.md` à mão.
+As apps do Medvita Business formam uma suíte e andam num só trem de versão: a suíte e as apps têm sempre a mesma versão, escrita pela automação no `suite.json` e nos manifestos. Ninguém edita a versão nem o `CHANGELOG.md` à mão.
 
 ## O que o responsável cadastra uma vez
 
@@ -16,8 +16,8 @@ A chave privada fica numa máquina confiável, fora do Git. Uma chave diferente 
 ## Como uma versão sai
 
 1. Um PR com o label `release` entra na `main`. O check "Verificação do PR" mostra antes a prévia da versão.
-2. O workflow **Versão e release** calcula o número, escreve a versão nos manifestos, atualiza o `CHANGELOG.md` e cria a tag `v<versão>` e a GitHub Release.
-3. O workflow **Publicação dos pacotes** (`.github/workflows/publish.yml`) roda quando o anterior termina. Ele pega a release final mais nova que ainda não tem `.skapp`, instala o núcleo que a tag fixa no `ci.yml` dela e chama `tools/publish_packages.py`, que monta um `.skapp` por app, assina, confere e gera o índice. No fim, anexa os pacotes, a chave pública e o índice.
+2. O workflow **Versão e release** calcula o número, escreve a versão no `suite.json` e nos manifestos, atualiza o `CHANGELOG.md` e cria a tag `v<versão>` e a GitHub Release.
+3. O workflow **Publicação dos pacotes** (`.github/workflows/publish.yml`) roda quando o anterior termina. Ele pega a release final mais nova que ainda não tem `.skapp`, instala o núcleo que a tag fixa no `ci.yml` dela e chama `tools/publish_packages.py`, que monta com `build-suite` um `.skapp` por app e o `.sksuite` da suíte, assina, confere e gera o índice. No fim, anexa os pacotes, a chave pública e o índice.
 
 Sem a chave cadastrada, o passo 3 só avisa e a release fica sem pacotes. Depois de cadastrar, publique à mão: `gh workflow run publish.yml -f tag=v<versão>`. Uma pré-release também é publicada à mão, e entra no canal dela (`alpha`, `beta` ou `rc`).
 
@@ -25,23 +25,32 @@ As versões v0.1.0 a v0.5.0 são anteriores a essa rotina e não têm pacotes.
 
 ## O índice
 
-A instância instala e atualiza as apps pela aba "Fontes" de `/platform/updates/`, com este repositório cadastrado, o publicador `katua-tech` e o canal `stable`. As apps do Medvita Core, de que estas dependem, vêm da fonte do repositório do Core. O agente lê o `skeleton-index.json` da release marcada **Latest** no GitHub e baixa cada pacote da release que a entrada aponta (`<tag>/<arquivo>`). Por isso:
+A instância instala e atualiza a suíte em `/platform/updates/`, com este repositório cadastrado na aba "Fontes", o publicador `katua-tech` e o canal `stable`. As apps do Medvita Core, de que estas dependem, vêm da fonte do repositório do Core. O agente lê o `skeleton-index.json` da release marcada **Latest** no GitHub e baixa cada pacote da release que a entrada aponta (`<tag>/<arquivo>`). Por isso:
 
 - o índice é acumulado: o novo leva as entradas do anterior e vai sempre para a release Latest, mesmo quando a versão publicada é de manutenção;
-- um pacote publicado nunca é montado de novo nem trocado: numa release que já tem os `.skapp`, eles são baixados, conferidos e indexados;
+- um pacote publicado nunca é montado de novo nem trocado: numa release que já tem os `.skapp` e o `.sksuite`, eles são baixados, conferidos e indexados;
 - o índice vale 120 dias e é renovado no dia 1 de cada mês. Para renovar à mão, `gh workflow run publish.yml` sem tag. O GitHub desliga o agendamento depois de 60 dias sem atividade no repositório, e um índice vencido bloqueia a fonte (`catalogue_verification_failed`).
 
 ## Como conferir
 
 - `gh run list --workflow publish.yml --limit 1` termina com sucesso.
-- A release tem `med_<nome>-<versão>.skapp` para cada app e `katua-tech.pub.pem`, e a release Latest tem o `skeleton-index.json`.
-- Em `/platform/updates/`, a fonte deste repositório lista as apps na versão nova.
+- A release tem `io.medvita.<nome>-<versão>.skapp` para cada app, `io.medvita.business-<versão>.sksuite` e `katua-tech.pub.pem`, e a release Latest tem o `skeleton-index.json`.
+- Em `/platform/updates/`, a fonte deste repositório mostra a suíte Medvita Business na versão nova, e nenhuma app dela aparece em "Disponíveis para instalar".
 
-Se a publicação parar no meio, rode-a de novo com a tag: ela monta só o que falta.
+Se a publicação parar no meio, apague da release os `.skapp` e o `.sksuite` que ela já tem e rode-a de novo com a tag. Ela recusa completar o que falta: o `.sksuite` fixa o conteúdo de cada app, e cada montagem gera arquivos diferentes. Apagar é seguro enquanto o índice não foi anexado, porque ele vai por último e sem ele nenhuma instância vê os pacotes. Se só o índice faltou, basta rodar de novo.
+
+## Das apps avulsas para a suíte
+
+Até a v0.9.0 cada app era publicada avulsa (`med_<nome>-<versão>.skapp`). Essas versões continuam no índice, com os mesmos pacotes, mas a instância não as oferece mais sozinhas: uma app que é membro de uma suíte do índice só é instalada por ela.
+
+Numa instância que já tem apps avulsas, a suíte aparece com o botão "Completar a suíte". **Marque ali as apps que já estão instaladas** e as novas que quiser: o núcleo v0.43.0 não as marca sozinho. O plano as atualiza, instala a Assinatura digital se ela falta e as passa para a suíte. Os dados e a configuração ficam, e a app que uma clínica já usava continua ligada nela. Duas coisas mudam:
+
+- a disponibilidade passa a ser uma só, a mais restritiva entre as das apps instaladas: confira-a em seguida, em Aplicativos instalados;
+- para ligar mais uma app, a clínica ativa antes a suíte.
 
 ## Ensaio
 
-O job `packages` do CI roda a mesma rotina em todo PR, com uma chave descartável: publica todas as apps, publica de novo sem remontar nenhuma e renova o índice. Nada sai do job. Na sua máquina (Linux, macOS ou WSL), com o núcleo instalado:
+O job `packages` do CI roda a mesma rotina em todo PR, com uma chave descartável: publica a suíte e as apps, recusa uma release sem o `.sksuite`, publica de novo sem remontar nada e renova o índice. Nada sai do job. Na sua máquina (Linux, macOS ou WSL), com o núcleo instalado:
 
 ```bash
 python -m skeleton.system.packages keygen --private-key var/ensaio.pem --public-key var/ensaio.pub.pem

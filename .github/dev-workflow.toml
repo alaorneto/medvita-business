@@ -220,14 +220,19 @@ search = '"version": "{current}"'
 path = "med_insurance/manifest.json"
 search = '"version": "{current}"'
 
+# O manifesto da suíte repete a versão das apps: package suite-doctor reprova quando divergem (#270).
+[[versioning.files]]
+path = "suite.json"
+search = '"version": "{current}"'
+
 # Contratos que outras apps consomem. Remover um arquivo pede major (minor em 0.x).
 [[versioning.public_surfaces]]
 name = "API de serviços das apps"
 globs = ["med_*/service_api.py", "med_*/extension.py"]
 
 [[versioning.public_surfaces]]
-name = "Manifestos das apps"
-globs = ["med_*/manifest.json"]
+name = "Manifestos das apps e da suíte"
+globs = ["med_*/manifest.json", "suite.json"]
 
 [[versioning.public_surfaces]]
 name = "Migrations das apps"

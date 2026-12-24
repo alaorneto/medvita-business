@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/alaorneto/medvita-business/actions/workflows/ci.yml/badge.svg)](https://github.com/alaorneto/medvita-business/actions/workflows/ci.yml)
 
-Medvita Business é o pacote da suíte Medvita que reúne tudo o que vai além do [Medvita Core](https://github.com/alaorneto/medvita-core): documentos fiscais e clínicos com validade legal, comunicação com o paciente, convênios, pagamento online e o que é de clínica (pessoa jurídica). Ele roda sobre o [Skeleton](https://github.com/alaorneto/skeleton) e se instala por cima do Medvita Core; cada app é publicada como um pacote `.skapp` assinado, contratada sozinha e ativada por organização.
+Medvita Business é o pacote da suíte Medvita que reúne tudo o que vai além do [Medvita Core](https://github.com/alaorneto/medvita-core): documentos fiscais e clínicos com validade legal, comunicação com o paciente, convênios, pagamento online e o que é de clínica (pessoa jurídica). Ele roda sobre o [Skeleton](https://github.com/alaorneto/skeleton) e se instala por cima do Medvita Core; as apps formam uma suíte assinada, instalada num plano só, em que o operador escolhe as que quer, e cada organização liga as que usa.
 
 ## Apps planejadas
 

@@ -1,4 +1,4 @@
-"""Monta, assina e indexa os pacotes `.skapp` de todas as apps daqui, para uma tag de versão.
+"""Monta, assina e indexa a suíte daqui (`suite.json`) e as apps dela, para uma tag de versão.
 
     python tools/publish_packages.py publish --tag v0.4.0 --work DIR --private-key K --public-key P
     python tools/publish_packages.py renew --tag v0.4.0 --work DIR --private-key K --public-key P
@@ -6,18 +6,22 @@
 Usado pelo workflow `publish.yml` e ensaiado pelo job `packages` do CI com uma chave descartável
 (`--ref HEAD`). Não fala com o GitHub: quem baixa e anexa os arquivos é o workflow. Em `DIR`:
 
-- `published/`: os `.skapp` que a release da tag já tem; são conferidos e indexados, nunca remontados;
+- `published/`: os `.skapp` e o `.sksuite` que a release da tag já tem; são conferidos e indexados,
+  nunca trocados;
 - `previous/skeleton-index.json`: o índice anterior, cujas entradas continuam no novo;
-- `upload/`: só os pacotes montados agora, que faltam na release;
+- `upload/`: os pacotes montados agora, vazio quando a release já os tem;
 - `index/`: o índice assinado e a chave pública.
 
-`publish` cobre toda app `med_*` com `manifest.json`: uma app nova entra sozinha. `renew` só assina o
-índice anterior de novo, com outra validade. Precisa do núcleo instalado e das ferramentas de `tools/`.
+`publish` monta tudo de uma vez com `build-suite`: um `.skapp` por app e o `.sksuite`, que fixa o digest de
+cada uma. Toda app `med_*` com `manifest.json` precisa ser membro da suíte. Uma release com só parte dos
+pacotes reprova. `renew` só assina o índice anterior de novo, com outra validade. Precisa do núcleo
+instalado e das ferramentas de `tools/`.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -29,6 +33,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLISHER = "katua-tech"
+# As first-party do núcleo de que as apps daqui e as do Medvita Core dependem (tools/devenv.py).
+BUNDLED = ("calendar", "ledger")
 PUBLIC_KEY = f"{PUBLISHER}.pub.pem"
 INDEX = "skeleton-index.json"
 VALID_DAYS = 120
@@ -65,6 +71,17 @@ def check_versions(manifests: dict[str, dict], version: str) -> None:
             raise PublishError(f"{package}: o manifesto diz {found}, e a tag pede {(package, version, PUBLISHER)}")
 
 
+def check_suite(suite: dict, manifests: dict[str, dict], version: str) -> None:
+    """A suíte está na versão da tag e tem como membros exatamente as apps daqui."""
+    if (suite["version"], suite["publisher"]) != (version, PUBLISHER):
+        raise PublishError(f"suite.json diz {suite['version']} de {suite['publisher']}, e a tag pede {version}")
+    members = {*suite["members"]["required"], *suite["members"]["optional"]}
+    apps = {manifest["app_id"] for manifest in manifests.values() if manifest.get("suite") == suite["suite_id"]}
+    outside = {manifest["app_id"] for manifest in manifests.values()} - apps
+    if members != apps or outside:
+        raise PublishError(f"suite.json e os manifestos discordam: {sorted((members ^ apps) | outside)}")
+
+
 def check_package(inspected: dict, manifest: dict) -> None:
     """O pacote é o da app e da versão esperadas, assinado pelo publicador."""
     fields = ("app_id", "version", "publisher", "package_name")
@@ -76,16 +93,35 @@ def check_package(inspected: dict, manifest: dict) -> None:
 def check_index(index: dict, expected: dict[str, str]) -> list[str]:
     """Todo artefato em `<tag>/<arquivo>`, e cada pacote de `expected` (artefato → digest) no índice."""
     lines, digests = [], {}
-    for entry in sorted(index["catalog"]["entries"], key=lambda item: (item["component_id"], item["version"])):
+    catalog = index["catalog"]
+    components = [(entry["component_id"], entry) for entry in catalog["entries"]]
+    components += [(suite["suite_id"], suite) for suite in catalog.get("suites", [])]
+    for component, entry in sorted(components, key=lambda item: (item[0], item[1]["version"])):
         tag, _, name = entry["artifact"].partition("/")
         if not tag or not name or "/" in name:
             raise PublishError(f"artefato fora de <tag>/<arquivo>: {entry['artifact']}")
         digests[entry["artifact"]] = entry["digest"]
-        lines.append(f"{entry['component_id']} {entry['version']} {entry['artifact']} {entry['digest']}")
+        lines.append(f"{component} {entry['version']} {entry['artifact']} {entry['digest']}")
     for artifact, digest in expected.items():
         if digests.get(artifact) != digest:
             raise PublishError(f"{artifact}: ausente do índice ou com outro digest")
     return lines
+
+
+def already_published(published: Path, names: list[str]) -> bool:
+    """Se a release já tem todos os pacotes. Só parte deles reprova: o `.sksuite` fixa o digest de cada app, e
+    cada montagem do núcleo gera bytes diferentes; completar juntaria pacotes de montagens distintas.
+    """
+    found = [name for name in names if (published / name).is_file()]
+    if found and len(found) != len(names):
+        raise PublishError(
+            f"a release tem {len(found)} dos {len(names)} pacotes; apague dela os .skapp e o .sksuite e publique de novo"
+        )
+    return bool(found)
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _run(*command: str) -> str:
@@ -100,12 +136,15 @@ def _packages(*command: str) -> str:
     return _run("-m", "skeleton.system.packages", *command)
 
 
-def _build(package: str, ref: str, target: Path, private_key: Path) -> None:
+def _build(manifests: dict[str, dict], ref: str, target: Path, private_key: Path) -> None:
     with tempfile.TemporaryDirectory() as directory:
-        fetched = _run("tools/app_wheels.py", "fetch", package, "--dest", directory).splitlines()
-        wheels = [argument for wheel in fetched for argument in ("--wheel", wheel)]
-        arguments = ("--app-root", package, "--git-ref", ref, "--output", str(target))
-        _packages("build", *arguments, "--private-key", str(private_key), *wheels)
+        wheels: list[str] = []
+        for package, manifest in manifests.items():
+            fetched = _run("tools/app_wheels.py", "fetch", package, "--dest", str(Path(directory) / package))
+            wheels += [item for wheel in fetched.splitlines() for item in ("--wheel", f"{manifest['app_id']}={wheel}")]
+        bundled = [argument for name in BUNDLED for argument in ("--bundled-app", name)]
+        arguments = (".", "--git-ref", ref, "--output-dir", str(target), "--private-key", str(private_key))
+        _packages("build-suite", *arguments, *bundled, *wheels)
 
 
 def publish(command: str, tag: str, ref: str, work: Path, private_key: Path, public_key: Path) -> None:
@@ -121,22 +160,32 @@ def publish(command: str, tag: str, ref: str, work: Path, private_key: Path, pub
     artifacts, expected = [], {}
     if command == "publish":
         manifests = app_manifests()
+        suite = json.loads((ROOT / "suite.json").read_text(encoding="utf-8"))
         check_versions(manifests, version)
-        for package, manifest in manifests.items():
-            name = f"{package}-{version}.skapp"
-            artifact = published / name
-            if artifact.is_file():
-                print(f"{name}: já publicado, não é montado de novo", flush=True)
-            else:
-                artifact = upload / name
-                _build(package, ref, artifact, private_key)
-                print(f"{name}: montado", flush=True)
-            _run("tools/check_package.py", str(artifact), package)
+        check_suite(suite, manifests, version)
+        packages = {f"{manifest['app_id']}-{version}.skapp": package for package, manifest in manifests.items()}
+        suite_name = f"{suite['suite_id']}-{version}.sksuite"
+        source = upload
+        if already_published(published, [*packages, suite_name]):
+            source = published
+            print("a suíte e as apps já estão publicadas, nada é montado de novo", flush=True)
+        else:
+            # Fora da raiz da suíte, como o build-suite exige: o diretório de trabalho pode estar dentro dela.
+            with tempfile.TemporaryDirectory() as directory:
+                built = Path(directory) / "suite"
+                _build(manifests, ref, built, private_key)
+                for path in sorted(built.iterdir()):
+                    shutil.move(path, upload / path.name)
+                    print(f"{path.name}: montado", flush=True)
+        for name in (*packages, suite_name):
+            artifact = source / name
             _packages("validate", "--trust-store", str(trust), str(artifact))
             inspected = json.loads(_packages("inspect", "--trust-store", str(trust), str(artifact)))
-            check_package(inspected, manifest)
+            if name in packages:
+                _run("tools/check_package.py", str(artifact), packages[name])
+                check_package(inspected, manifests[packages[name]])
             artifacts.append(str(artifact))
-            expected[f"{tag}/{name}"] = inspected["digest"]
+            expected[f"{tag}/{name}"] = _sha256(artifact)
 
     previous = work / "previous" / INDEX
     if command == "renew" and not previous.is_file():
