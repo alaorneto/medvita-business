@@ -294,5 +294,5 @@
     "urls": "applications.med_signature.urls"
   },
   "suite": "io.medvita.business",
-  "version": "0.11.0"
+  "version": "0.12.0"
 }

@@ -89,5 +89,5 @@
     "urls": "applications.med_insights.urls"
   },
   "suite": "io.medvita.business",
-  "version": "0.11.0"
+  "version": "0.12.0"
 }
