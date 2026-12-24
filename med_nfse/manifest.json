@@ -101,5 +101,5 @@
     "urls": "applications.med_nfse.urls"
   },
   "suite": "io.medvita.business",
-  "version": "0.9.0"
+  "version": "0.10.0"
 }

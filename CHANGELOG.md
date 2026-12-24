@@ -2,6 +2,16 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.10.0](https://github.com/alaorneto/medvita-business/compare/v0.9.0...v0.10.0) — 2026-12-24
+
+### ⚠ Mudanças incompatíveis
+
+- **suite:** publish Medvita Business as a signed suite (PR [#271](https://github.com/alaorneto/medvita-business/pull/271)) — label `breaking-change`; As 18 apps passam a ser instaladas e atualizadas pela suíte Medvita Business e deixam de ser oferecidas uma a uma; quem já tem apps avulsas precisa marcá-las em "Completar a suíte", e a disponibilidade por organização passa a ser uma só para todas
+
+### Funcionalidades
+
+- Publicar o Medvita Business como suíte ([#270](https://github.com/alaorneto/medvita-business/issues/270)) — PR [#271](https://github.com/alaorneto/medvita-business/pull/271)
+
 ## [0.9.0](https://github.com/alaorneto/medvita-business/compare/v0.8.0...v0.9.0) — 2026-12-24
 
 ### ⚠ Mudanças incompatíveis
