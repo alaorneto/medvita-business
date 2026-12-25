@@ -20,7 +20,7 @@ Em divergência, vale o do núcleo; depois, o do Medvita Core. Este arquivo guar
 ## Fronteiras do repositório
 
 - A raiz não é pacote Python. Cada app é um diretório com o nome do pacote (`med_<nome>`) e o `manifest.json` na raiz dele; `app_id` `io.medvita.<nome>`, `publisher` `katua-tech`.
-- As apps daqui formam a suíte `io.medvita.business` (`suite.json`), instalada, atualizada e removida como unidade. Toda app nova declara `"suite": "io.medvita.business"` no manifesto e entra em `members.optional`. Só a Assinatura digital é obrigatória: um membro obrigatório é ligado em toda clínica que ativa a suíte e nunca depende de um opcional. `package suite-doctor . --git-ref HEAD` passa antes do PR.
+- As apps daqui formam a suíte `io.medvita.business` (`suite.json`), instalada, atualizada e removida como unidade. Toda app nova declara `"suite": "io.medvita.business"` no manifesto e entra em `members.required`: as apps da suíte são instaladas e ativadas todas juntas, e `members.optional` fica vazio (#276). `package suite-doctor . --git-ref HEAD` passa antes do PR.
 - As apps daqui dependem das apps do Medvita Core e, entre si, só no sentido declarado em `docs/architecture.md` (o cofre de certificados e a assinatura, por exemplo, são da Assinatura digital e servem à Prescrição, à NFS-e e à Interoperabilidade).
 - Uma app só importa de outra o `service_api` dela. O sentido contrário é feito por eventos de domínio do núcleo e pelos registries exportados no `service_api`.
 - Quando uma app precisa de um ponto de extensão que o Medvita Core não tem, a mudança é uma issue no Medvita Core; nunca se contorna lendo modelo de outra app.

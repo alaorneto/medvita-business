@@ -12,9 +12,7 @@
   },
   "members": {
     "required": [
-      "io.medvita.signature"
-    ],
-    "optional": [
+      "io.medvita.signature",
       "io.medvita.prescription",
       "io.medvita.intake",
       "io.medvita.telehealth",
@@ -32,7 +30,8 @@
       "io.medvita.payout",
       "io.medvita.equipment",
       "io.medvita.insights"
-    ]
+    ],
+    "optional": []
   },
   "dependencies": {},
   "conflicts": {},

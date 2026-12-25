@@ -329,11 +329,11 @@ def test_an_app_out_of_step_with_the_suite_stops_the_publication(problem: str) -
     suite, manifests = _suite(), publish_packages.app_manifests()
     version = "9.9.9" if problem == "version" else suite["version"]
     if problem == "not listed":
-        suite["members"]["optional"].remove("io.medvita.nfse")
+        suite["members"]["required"].remove("io.medvita.nfse")
     elif problem == "not declared":
         del manifests["med_nfse"]["suite"]
     elif problem == "listed without an app":
-        suite["members"]["optional"].append("io.medvita.ghost")
+        suite["members"]["required"].append("io.medvita.ghost")
     with pytest.raises(publish_packages.PublishError, match=r"suite\.json"):
         publish_packages.check_suite(suite, manifests, version)
 
