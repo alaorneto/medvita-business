@@ -4,8 +4,8 @@
 
 Valem integralmente aqui, e não são repetidos:
 
-- o `AGENTS.md` do Skeleton, na tag da release do núcleo instalada (`SKELETON_REF` em `.github/workflows/ci.yml`): <https://github.com/alaorneto/skeleton/blob/v0.45.0/AGENTS.md>;
-- o `AGENTS.md` do Medvita Core, na tag da release instalada (`MEDVITA_CORE_REF` em `.github/workflows/ci.yml`): <https://github.com/alaorneto/medvita-core/blob/v0.36.0/AGENTS.md>, e o sistema de design **v6** em `DESIGN.md` do Medvita Core (`alaorneto/medvita-core#329`). As regras da suíte (camadas, acesso por contêiner, relações entre apps, dinheiro, datas, texto visível, interface v6, dados pessoais e de saúde, retenção, testes) são as de lá.
+- o `AGENTS.md` do Skeleton, na tag da release do núcleo instalada (`SKELETON_REF` em `.github/workflows/ci.yml`): <https://github.com/alaorneto/skeleton/blob/v0.46.0/AGENTS.md>;
+- o `AGENTS.md` do Medvita Core, na tag da release instalada (`MEDVITA_CORE_REF` em `.github/workflows/ci.yml`): <https://github.com/alaorneto/medvita-core/blob/v0.37.0/AGENTS.md>, e o sistema de design **v6** em `DESIGN.md` do Medvita Core (`alaorneto/medvita-core#329`). As regras da suíte (camadas, acesso por contêiner, relações entre apps, dinheiro, datas, texto visível, interface v6, dados pessoais e de saúde, retenção, testes) são as de lá.
 
 Em divergência, vale o do núcleo; depois, o do Medvita Core. Este arquivo guarda só o que é próprio do Medvita Business.
 
@@ -24,6 +24,7 @@ Em divergência, vale o do núcleo; depois, o do Medvita Core. Este arquivo guar
 - As apps daqui dependem das apps do Medvita Core e, entre si, só no sentido declarado em `docs/architecture.md` (o cofre de certificados e a assinatura, por exemplo, são da Assinatura digital e servem à Prescrição, à NFS-e e à Interoperabilidade).
 - Uma app só importa de outra o `service_api` dela. O sentido contrário é feito por eventos de domínio do núcleo e pelos registries exportados no `service_api`.
 - Quando uma app precisa de um ponto de extensão que o Medvita Core não tem, a mudança é uma issue no Medvita Core; nunca se contorna lendo modelo de outra app.
+- O que uma app precisa da instância (chaveiro, email, endereço público, segredo da plataforma) vai em `runtime.requirements` do manifesto dela, com o motivo: o agente confere antes de instalar, atualizar ou retirar. Só o que a app não funciona sem é obrigatório; o resto é `recommended` (`tests/test_instance_requirements.py`).
 - `tests/` da raiz guarda os cenários que cruzam apps; `tools/` guarda scripts de desenvolvimento, que nunca entram num pacote.
 - Toda tela das apps daqui responde no orçamento de 300 ms do núcleo (`SKELETON_REQUEST_BUDGET_MS`): `tests/test_page_budget.py` percorre as telas de cada app, pelo cenário dela, e reprova a que passa. Uma app nova entra nele (`PREPARE` e `MIN_ROUTES`) na issue que a cria; uma tela acima do orçamento só passa em `KNOWN_OVER`, com a issue que a corrige, e essa lista só diminui (`docs/development.md`).
 

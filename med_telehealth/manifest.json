@@ -5,13 +5,13 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.45.0,<0.46.0"
+    "skeleton": ">=0.46.0,<0.47.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.36.0,<0.37.0",
-    "io.medvita.records": ">=0.36.0,<0.37.0",
-    "io.medvita.scheduling": ">=0.36.0,<0.37.0"
+    "io.medvita.patients": ">=0.37.0,<0.38.0",
+    "io.medvita.records": ">=0.37.0,<0.38.0",
+    "io.medvita.scheduling": ">=0.37.0,<0.38.0"
   },
   "description": "Teleconsulta conforme a Resolução CFM 2.314/2022: sala de vídeo por consulta, termo de concordância antes de cada chamada, registro no prontuário e envio dos documentos assinados.",
   "files": [],
@@ -115,6 +115,29 @@
       {
         "scope": "document",
         "label": "Documento da teleconsulta"
+      }
+    ],
+    "requirements": [
+      {
+        "setting": "APP_SECRET_ENCRYPTION_KEYS",
+        "reason": "Cifra a credencial do servidor de vídeo."
+      },
+      {
+        "setting": "SKELETON_PUBLIC_URL",
+        "level": "recommended",
+        "reason": "Forma o link da sala enviado ao paciente e ao profissional."
+      },
+      {
+        "secret": "jitsi_domain",
+        "reason": "Endereço do servidor de vídeo das consultas."
+      },
+      {
+        "secret": "jitsi_app_id",
+        "reason": "Identifica a plataforma no servidor de vídeo."
+      },
+      {
+        "secret": "jitsi_app_secret",
+        "reason": "Assina o acesso de cada participante à sala."
       }
     ],
     "secret_fields": [

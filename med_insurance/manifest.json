@@ -5,13 +5,13 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.45.0,<0.46.0"
+    "skeleton": ">=0.46.0,<0.47.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.36.0,<0.37.0",
-    "io.medvita.patients": ">=0.36.0,<0.37.0",
-    "io.medvita.scheduling": ">=0.36.0,<0.37.0"
+    "io.medvita.finance": ">=0.37.0,<0.38.0",
+    "io.medvita.patients": ">=0.37.0,<0.38.0",
+    "io.medvita.scheduling": ">=0.37.0,<0.38.0"
   },
   "description": "Faturamento de convênios: operadoras pelo registro ANS, tabelas de preço por procedimento TUSS, a carteirinha do paciente ligada à operadora e as guias de consulta e SP/SADT das consultas realizadas, cada uma com a conta no Financeiro.",
   "files": [],
@@ -101,6 +101,12 @@
         "subject": "Gestão",
         "table_key": "med_insurance.insurancebook",
         "url_name": "med_insurance:home"
+      }
+    ],
+    "requirements": [
+      {
+        "setting": "APP_SECRET_ENCRYPTION_KEYS",
+        "reason": "Cifra a senha do webservice de cada operadora."
       }
     ],
     "service_api": {

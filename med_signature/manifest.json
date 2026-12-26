@@ -5,12 +5,12 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.45.0,<0.46.0"
+    "skeleton": ">=0.46.0,<0.47.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.36.0,<0.37.0",
-    "io.medvita.records": ">=0.36.0,<0.37.0"
+    "io.medvita.patients": ">=0.37.0,<0.38.0",
+    "io.medvita.records": ">=0.37.0,<0.38.0"
   },
   "description": "Cofre de certificados ICP-Brasil: a autorização do profissional no certificado em nuvem e o A1 da clínica para a NFS-e, usados só pelo titular ou pelo sistema.",
   "files": [
@@ -269,6 +269,25 @@
           "_secretCode"
         ],
         "scope": "verify"
+      }
+    ],
+    "requirements": [
+      {
+        "setting": "APP_SECRET_ENCRYPTION_KEYS",
+        "reason": "Cifra a chave privada de cada certificado e a sessão no provedor de assinatura."
+      },
+      {
+        "setting": "SKELETON_PUBLIC_URL",
+        "level": "recommended",
+        "reason": "Forma o endereço de retorno do provedor e a página de verificação do documento assinado."
+      },
+      {
+        "secret": "safeid_client_id",
+        "reason": "Identifica a plataforma no SafeID para assinar em nuvem."
+      },
+      {
+        "secret": "safeid_client_secret",
+        "reason": "Autentica a plataforma no SafeID para assinar em nuvem."
       }
     ],
     "secret_fields": [

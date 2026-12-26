@@ -5,12 +5,12 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.45.0,<0.46.0"
+    "skeleton": ">=0.46.0,<0.47.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.36.0,<0.37.0",
-    "io.medvita.scheduling": ">=0.36.0,<0.37.0"
+    "io.medvita.patients": ">=0.37.0,<0.38.0",
+    "io.medvita.scheduling": ">=0.37.0,<0.38.0"
   },
   "description": "Mensagens aos pacientes (lembrete, confirmação, lista de espera, pesquisa e retorno) pelo canal e pelo consentimento de contato do cadastro do Medvita Core, e campanhas a quem consentiu com marketing.",
   "files": [],
@@ -134,6 +134,30 @@
       {
         "code": "whatsapp",
         "label": "Situação das mensagens do WhatsApp"
+      }
+    ],
+    "requirements": [
+      {
+        "setting": "APP_SECRET_ENCRYPTION_KEYS",
+        "reason": "Cifra o token do WhatsApp, os avisos recebidos e o texto das mensagens na fila."
+      },
+      {
+        "setting": "EMAIL_URL",
+        "level": "recommended",
+        "reason": "Envia as mensagens do canal de email."
+      },
+      {
+        "setting": "SKELETON_PUBLIC_URL",
+        "level": "recommended",
+        "reason": "Forma os links de confirmação, oferta, pesquisa e descadastro nas mensagens."
+      },
+      {
+        "secret": "whatsapp_app_secret",
+        "reason": "Confere a assinatura dos avisos que o WhatsApp envia."
+      },
+      {
+        "secret": "whatsapp_verify_token",
+        "reason": "Confirma ao WhatsApp o endereço que recebe os avisos."
       }
     ],
     "navigation": [
