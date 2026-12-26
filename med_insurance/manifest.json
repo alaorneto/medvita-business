@@ -118,5 +118,5 @@
     "urls": "applications.med_insurance.urls"
   },
   "suite": "io.medvita.business",
-  "version": "0.13.0"
+  "version": "0.14.0"
 }

@@ -2,6 +2,16 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.14.0](https://github.com/alaorneto/medvita-business/compare/v0.13.0...v0.14.0) — 2026-12-26
+
+### ⚠ Mudanças incompatíveis
+
+- **suite:** declare what the apps need from the instance (PR [#279](https://github.com/alaorneto/medvita-business/pull/279)) — `!` em e26f23c: declare what the apps need from the instance; BREAKING CHANGE em e26f23c: Upgrade Skeleton to 0.46.x and the Medvita Core to 0.37.x together with these apps.; `!` em título do PR: declare what the apps need from the instance; label `breaking-change`; a suíte passa a exigir o Skeleton >=0.46.0,<0.47.0 e o Medvita Core >=0.37.0,<0.38.0; o serviço das apps não muda
+
+### Funcionalidades
+
+- Declarar o que as apps exigem da instância e subir para o Skeleton v0.46.0 ([#278](https://github.com/alaorneto/medvita-business/issues/278)) — PR [#279](https://github.com/alaorneto/medvita-business/pull/279)
+
 ## [0.13.0](https://github.com/alaorneto/medvita-business/compare/v0.12.0...v0.13.0) — 2026-12-26
 
 ### ⚠ Mudanças incompatíveis
