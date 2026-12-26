@@ -36,11 +36,11 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
 
 O Medvita Business é instalado, atualizado e removido inteiro, como o Medvita Core ([suíte de apps](https://github.com/alaorneto/skeleton/blob/v0.45.0/docs/concepts.md#suíte-de-apps) do núcleo, #270):
 
-- **Na instância:** o operador instala a suíte em `/platform/updates/` e marca, no mesmo plano, as apps que quer. A Assinatura digital vai sempre. Para acrescentar uma app depois, ele a marca ao atualizar a suíte.
-- **Na plataforma:** a disponibilidade é da suíte, e uma organização a recebe ou a perde inteira. Para vender apps separadas, o pacote do produto (`AppBundle` do núcleo) cita a suíte e os opcionais que traz.
-- **Na organização:** quem gere os aplicativos ativa a suíte, o que liga a Assinatura digital, e depois liga cada opcional que usa. Desativar a suíte desliga todas, sem apagar dados.
+- **Na instância:** o operador instala a suíte em `/platform/updates/`, e as 18 apps vão no mesmo plano, sem nada a marcar. Uma app nova chega com a atualização da suíte.
+- **Na plataforma:** a disponibilidade é da suíte, e uma organização a recebe ou a perde inteira. O pacote do produto (`AppBundle` do núcleo) cita a suíte e traz as 18 apps; elas não são vendidas separadas.
+- **Na organização:** quem gere os aplicativos ativa a suíte, o que liga as 18 apps de uma vez. Desligar uma sozinha é recusado; desativar a suíte desliga todas, sem apagar dados.
 
-A Assinatura digital é a obrigatória porque o núcleo exige ao menos uma, um membro obrigatório não pode depender de um opcional, e a NFS-e e a Interoperabilidade dependem dela. As outras são opcionais porque cada clínica usa só parte delas.
+Todos os membros são obrigatórios, como no Medvita Core e no Medvita Nutri: uma suíte é um produto só (#276). Ligada não quer dizer configurada: a credencial, o consentimento e o passo de configuração de cada app continuam exigidos antes do uso, e quem vê cada tela é decidido pelos perfis. Entre as apps, a dependência opcional continua valendo: numa clínica que tinha só parte da suíte e ainda não a ativou de novo, uma app pode estar ligada sem a outra.
 
 O menu não muda: o trilho continua por assunto ([abaixo](#posicionamento-no-menu-lateral-v6)).
 
@@ -85,7 +85,7 @@ Laudo de exame não é app daqui: a emissão é do prontuário do Medvita Core (
 
 No sistema de design **v6** (`DESIGN.md` do Medvita Core, pranchas `E0` e `E2`, tela `C15`), o trilho agrupa aplicativos **por assunto, nunca por suíte**, com 2 a 5 itens por grupo e sem exibir aplicativos não contratados:
 
-| Grupo no trilho | Apps do Business (quando contratadas e ativas) |
+| Grupo no trilho | Apps do Business (com a suíte ativa) |
 |---|---|
 | **Atendimento** | Mensagens (`med_messages`, de quem atende o balcão), Pré-consulta (`med_intake`), Assistente (`med_assistant`) e Interoperabilidade (`med_interop`), além de apps clínicas que criam registros de atendimento |
 | **Balcão** | Pacotes (`med_packages`) e Estoque (`med_inventory`), de quem trabalha na recepção |

@@ -30,7 +30,7 @@ Cada item vale "quando couber": a `docs/spec.md` da app diz quais se aplicam e p
 | Encaixes | `SlotContribution` nos encaixes das telas do Core, provada com `assert_slot_contract`. Na **v6** (`E2`), o painel de extensão é um cartão com o nome do aplicativo e uma ação secundária, **sem marcador "Business" nem selo de suíte** ("para quem usa, é tudo Medvita") | A app põe painel, aba ou ação nas telas do paciente, da agenda, do prontuário ou do caixa |
 | Consumidores de evento | `register_consumer(...)` no `ready()`, idempotente pelo `sysid` | A app reage ao que acontece em outra app; o consumidor roda sem ator e registra o pendente, que uma ação de quem lê completa |
 | Integração externa | Interface de backend da app, dublê nos testes, job do núcleo com idempotência e nova tentativa | A app fala com governo, operadora, provedor ou PSP; antes, uma issue de investigação que termina num ADR (`AGENTS.md`) |
-| Suíte | `"suite": "io.medvita.business"` no manifesto, o `app_id` em `members.optional` do `suite.json` e o manifesto em `[[versioning.files]]` | Sempre |
+| Suíte | `"suite": "io.medvita.business"` no manifesto, o `app_id` em `members.required` do `suite.json` (nenhum membro é opcional, #276) e o manifesto em `[[versioning.files]]` | Sempre |
 | Conformidade | Linha da app em [`docs/compliance.md`](compliance.md) | Sempre |
 
 ## O que as apps daqui vão oferecer

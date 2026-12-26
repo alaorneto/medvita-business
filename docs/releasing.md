@@ -43,10 +43,18 @@ Se a publicação parar no meio, apague da release os `.skapp` e o `.sksuite` qu
 
 Até a v0.9.0 cada app era publicada avulsa (`med_<nome>-<versão>.skapp`). Essas versões continuam no índice, com os mesmos pacotes, mas a instância não as oferece mais sozinhas: uma app que é membro de uma suíte do índice só é instalada por ela.
 
-Numa instância que já tem apps avulsas, a suíte aparece com o botão "Completar a suíte". **Marque ali as apps que já estão instaladas** e as novas que quiser: o núcleo v0.43.0 não as marca sozinho. O plano as atualiza, instala a Assinatura digital se ela falta e as passa para a suíte. Os dados e a configuração ficam, e a app que uma clínica já usava continua ligada nela. Duas coisas mudam:
+Numa instância que já tem apps avulsas, a suíte aparece com o botão "Completar a suíte". Não há nada a marcar: o plano atualiza as que já estão instaladas, instala as que faltam e passa todas para a suíte. Os dados e a configuração ficam, e a app que uma clínica já usava continua ligada nela. Duas coisas mudam:
 
 - a disponibilidade passa a ser uma só, a mais restritiva entre as das apps instaladas: confira-a em seguida, em Aplicativos instalados;
-- para ligar mais uma app, a clínica ativa antes a suíte.
+- para ligar as que faltam, a clínica ativa a suíte, que liga todas.
+
+## Da suíte com opcionais para a suíte inteira
+
+Da v0.10.0 à v0.12.0 só a Assinatura digital era obrigatória, e o operador marcava as outras. Desde a versão seguinte todas são obrigatórias (#276). Em quem já tem a suíte:
+
+- **Na instância:** "Atualizar a suíte" instala também as apps que tinham ficado de fora.
+- **Na organização:** nenhuma app ligada é desligada. Uma clínica que tinha só parte delas vê a suíte como **Desligada**, em Aplicativos, até alguém clicar em "Ativar a suíte", que liga as que faltam. Até lá, as que já estavam ligadas continuam funcionando, mas nenhuma pode ser ligada ou desligada sozinha.
+- **Nos pacotes do produto (`AppBundle`):** um pacote que cita a suíte passa a trazer as 18 apps. Confira os preços e a descrição dele antes de atualizar; salvar o pacote de novo tira dele a lista antiga de opcionais.
 
 ## Ensaio
 
