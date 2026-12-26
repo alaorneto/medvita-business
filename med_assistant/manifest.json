@@ -120,5 +120,5 @@
     "urls": "applications.med_assistant.urls"
   },
   "suite": "io.medvita.business",
-  "version": "0.12.0"
+  "version": "0.13.0"
 }

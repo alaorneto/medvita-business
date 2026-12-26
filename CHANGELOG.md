@@ -2,6 +2,16 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.13.0](https://github.com/alaorneto/medvita-business/compare/v0.12.0...v0.13.0) — 2026-12-26
+
+### ⚠ Mudanças incompatíveis
+
+- **suite:** make every app a required member of the suite (PR [#277](https://github.com/alaorneto/medvita-business/pull/277)) — `!` em 79c22f8: make every app a required member of the suite; BREAKING CHANGE em 79c22f8: updating the suite installs every app, and an app can no longer be turned off alone. A clinic with only part of the apps on sees the suite off until it activates it again; an AppBundle that names the suite now brings all 18 apps.; `!` em título do PR: make every app a required member of the suite; label `breaking-change`; As 18 apps passam a ser obrigatórias na suíte: a atualização instala as que faltavam, uma app não é mais desligada sozinha e uma clínica com só parte delas precisa ativar a suíte de novo para ligar o resto
+
+### Melhorias
+
+- Tornar obrigatórias todas as apps da suíte Medvita Business ([#276](https://github.com/alaorneto/medvita-business/issues/276)) — PR [#277](https://github.com/alaorneto/medvita-business/pull/277)
+
 ## [0.12.0](https://github.com/alaorneto/medvita-business/compare/v0.11.0...v0.12.0) — 2026-12-24
 
 ### ⚠ Mudanças incompatíveis
