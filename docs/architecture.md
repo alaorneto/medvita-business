@@ -34,7 +34,7 @@ medvita-business/                <- raiz do repositório git; não é pacote Pyt
 
 ## A suíte
 
-O Medvita Business é instalado, atualizado e removido inteiro, como o Medvita Core ([suíte de apps](https://github.com/alaorneto/skeleton/blob/v0.45.0/docs/concepts.md#suíte-de-apps) do núcleo, #270):
+O Medvita Business é instalado, atualizado e removido inteiro, como o Medvita Core ([suíte de apps](https://github.com/alaorneto/skeleton/blob/v0.46.0/docs/concepts.md#suíte-de-apps) do núcleo, #270):
 
 - **Na instância:** o operador instala a suíte em `/platform/updates/`, e as 18 apps vão no mesmo plano, sem nada a marcar. Uma app nova chega com a atualização da suíte.
 - **Na plataforma:** a disponibilidade é da suíte, e uma organização a recebe ou a perde inteira. O pacote do produto (`AppBundle` do núcleo) cita a suíte e traz as 18 apps; elas não são vendidas separadas.
