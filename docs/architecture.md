@@ -87,7 +87,8 @@ No sistema de design **v6** (`DESIGN.md` do Medvita Core, pranchas `E0` e `E2`, 
 
 | Grupo no trilho | Apps do Business (com a suíte ativa) |
 |---|---|
-| **Atendimento** | Mensagens (`med_messages`, de quem atende o balcão), Pré-consulta (`med_intake`), Assistente (`med_assistant`) e Interoperabilidade (`med_interop`), além de apps clínicas que criam registros de atendimento |
+| **Atendimento** | Pré-consulta (`med_intake`), além de apps clínicas que criam registros de atendimento |
+| **Apoio** | Assistente (`med_assistant`), Interoperabilidade (`med_interop`) e Mensagens (`med_messages`, para quem atende o balcão) |
 | **Balcão** | Pacotes (`med_packages`) e Estoque (`med_inventory`), de quem trabalha na recepção |
 | **Meu trabalho** | Mensagens (`med_messages`), do profissional: só as conversas encaminhadas a ele (#228); Meu repasse (`med_payout`, #232) |
 | **Financeiro** | Notas e recibos (`med_nfse` e `med_health_receipt`, #231), Pacotes (`med_packages`) e Repasse (`med_payout`), além de apps fiscais e financeiras |

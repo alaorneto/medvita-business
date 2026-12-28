@@ -73,6 +73,7 @@
     "navigation": [
       {
         "action": "read",
+        "icon": "insights",
         "label": "Indicadores",
         "order": 510,
         "subject": "Gestão",

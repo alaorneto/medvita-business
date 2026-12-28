@@ -80,8 +80,10 @@
     "navigation": [
       {
         "action": "read",
+        "icon_svg": "icons/menu.svg",
         "label": "Assistente",
-        "subject": "Atendimento",
+        "order": 610,
+        "subject": "Apoio",
         "table_key": "med_assistant.assistant",
         "url_name": "med_assistant:home"
       }

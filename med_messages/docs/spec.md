@@ -124,7 +124,7 @@ Nada é apagado fisicamente.
 - Encaixe `med_scheduling.appointment_panels`: o painel "Mensagens" da consulta (`med_messages.appointment_panel`, ordem 60, #92).
 - `register_notice_sender("whatsapp")` do Medvita Core (#184): os avisos que outras apps pedem pelo `send_notice`.
 - Encaixe próprio `med_messages.conversation_panels` (#228): cartões de outras apps ao lado da conversa de um paciente.
-- Aviso `med_messages.conversation_forwarded` e a entrada "Mensagens" do menu, em Atendimento para quem lê a caixa e em Meu trabalho para o profissional, com o total que espera (#228).
+- Aviso `med_messages.conversation_forwarded` e a entrada "Mensagens" do menu, em Apoio para quem lê a caixa e em Meu trabalho para o profissional, com o total que espera (#228).
 - `register_patient_data_provider("med_messages.messages")`, com a contagem por situação no relatório do titular.
 - Consumidores dos eventos de consulta da agenda, o job `med_messages.send`, os medidores de consumo, os links públicos `med_messages.answer` e `med_messages.offer`, o consumidor `med_messages.offer_on_cancelled`, o job `med_messages.offer_next`, o link `med_messages.survey`, o consumidor `med_messages.survey_on_completed`, o consumidor `med_messages.notice_on_return` (#128), a finalidade de consentimento `med_messages.marketing`, o job `med_messages.campaign_run`, o link `med_messages.unsubscribe` (#129), o webhook `med_messages.whatsapp` e o job `med_messages.whatsapp_status` (#92), o job `med_messages.check_whatsapp` (#228) e, no manifesto, o host `graph.facebook.com`, o segredo `whatsapp_token`, os escopos `answer`, `offer` e `survey` e a tela de administração "Mensagens".
 

@@ -103,6 +103,7 @@
     "navigation": [
       {
         "action": "update",
+        "icon": "billing",
         "label": "Conciliação",
         "order": 450,
         "subject": "Financeiro",

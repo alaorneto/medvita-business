@@ -96,6 +96,7 @@
     "navigation": [
       {
         "action": "read",
+        "icon_svg": "icons/menu.svg",
         "label": "Estoque",
         "order": 520,
         "subject": "Gestão",
@@ -104,6 +105,7 @@
       },
       {
         "action": "read",
+        "icon_svg": "icons/menu.svg",
         "label": "Estoque",
         "order": 330,
         "subject": "Balcão",

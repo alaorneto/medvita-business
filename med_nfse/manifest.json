@@ -81,6 +81,7 @@
     "navigation": [
       {
         "action": "read",
+        "icon_svg": "icons/menu.svg",
         "label": "Notas e recibos",
         "order": 420,
         "subject": "Financeiro",

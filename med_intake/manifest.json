@@ -101,6 +101,7 @@
     "navigation": [
       {
         "action": "read",
+        "icon": "tasks",
         "label": "Pré-consulta",
         "order": 140,
         "subject": "Atendimento",

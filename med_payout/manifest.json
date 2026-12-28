@@ -102,6 +102,7 @@
     "navigation": [
       {
         "action": "read",
+        "icon_svg": "icons/menu.svg",
         "label": "Repasse",
         "order": 440,
         "subject": "Financeiro",
@@ -110,6 +111,7 @@
       },
       {
         "action": "read",
+        "icon_svg": "icons/menu.svg",
         "label": "Meu repasse",
         "order": 220,
         "subject": "Meu trabalho",

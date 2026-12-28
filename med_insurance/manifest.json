@@ -97,6 +97,7 @@
     "navigation": [
       {
         "action": "read",
+        "icon_svg": "icons/menu.svg",
         "label": "Convênios",
         "subject": "Gestão",
         "table_key": "med_insurance.insurancebook",

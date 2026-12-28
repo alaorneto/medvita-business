@@ -74,6 +74,7 @@
     "navigation": [
       {
         "action": "read",
+        "icon_svg": "icons/menu.svg",
         "label": "Pacotes",
         "table_key": "med_packages.packagebook",
         "order": 430,
@@ -82,6 +83,7 @@
       },
       {
         "action": "read",
+        "icon_svg": "icons/menu.svg",
         "label": "Pacotes",
         "table_key": "med_packages.packagebook",
         "order": 320,

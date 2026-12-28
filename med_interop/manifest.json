@@ -121,8 +121,10 @@
     "navigation": [
       {
         "action": "read",
+        "icon_svg": "icons/menu.svg",
         "label": "Interoperabilidade",
-        "subject": "Atendimento",
+        "order": 620,
+        "subject": "Apoio",
         "table_key": "med_interop.interopbook",
         "url_name": "med_interop:home"
       }
