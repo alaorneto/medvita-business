@@ -113,5 +113,5 @@
     "urls": "applications.med_equipment.urls"
   },
   "suite": "io.medvita.business",
-  "version": "0.14.0"
+  "version": "0.14.1"
 }

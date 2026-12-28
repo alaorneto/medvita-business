@@ -2,6 +2,12 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.14.1](https://github.com/alaorneto/medvita-business/compare/v0.14.0...v0.14.1) — 2026-12-28
+
+### Correções
+
+- Corrija os ícones do menu e agrupe as ferramentas de apoio ([#280](https://github.com/alaorneto/medvita-business/issues/280)) — PR [#281](https://github.com/alaorneto/medvita-business/pull/281)
+
 ## [0.14.0](https://github.com/alaorneto/medvita-business/compare/v0.13.0...v0.14.0) — 2026-12-26
 
 ### ⚠ Mudanças incompatíveis
