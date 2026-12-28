@@ -1,6 +1,6 @@
 # Assistente
 
-O assistente de IA no atendimento, opcional (#50), no grupo **Atendimento** do trilho. As decisões estão em [adr.md](adr.md); o contrato do serviço, em [service-api.md](service-api.md).
+O assistente de IA no atendimento, opcional (#50), no grupo **Apoio** do trilho. As decisões estão em [adr.md](adr.md); o contrato do serviço, em [service-api.md](service-api.md).
 
 ## Contract
 

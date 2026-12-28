@@ -96,6 +96,7 @@
     "navigation": [
       {
         "action": "read",
+        "icon_svg": "icons/menu.svg",
         "label": "Equipamentos",
         "order": 530,
         "subject": "Gestão",

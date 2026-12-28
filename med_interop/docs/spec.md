@@ -1,5 +1,7 @@
 # Interoperabilidade
 
+A entrada Interoperabilidade fica no grupo **Apoio** do menu lateral.
+
 O envio à RNDS de cada dose de vacina aplicada na clínica: o RIA-R, um `Bundle` FHIR R4 do tipo `document` com uma `Composition` e uma `Immunization`. As decisões de canal estão em [adr.md](adr.md) (ADR 1); o contrato do serviço em [service-api.md](service-api.md).
 
 ## Contract

@@ -165,8 +165,8 @@
         "action": "read",
         "icon": "email",
         "label": "Mensagens",
-        "subject": "Atendimento",
-        "order": 135,
+        "order": 630,
+        "subject": "Apoio",
         "table_key": "med_messages.inbox",
         "url_name": "med_messages:inbox"
       },
